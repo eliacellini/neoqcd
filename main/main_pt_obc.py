@@ -29,6 +29,7 @@ from neoqcd.distributedPT import (
 from neoqcd.flow import FlowPars
 from neoqcd.mcmc import DefectMCMCAdapter, HBOR, quiesce_for_capture
 import neoqcd.fused as fused
+import neoqcd.fused_residual as fused_residual
 import neoqcd.fused_smearing as fused_smearing
 import neoqcd.topology as topology
 from neoqcd.ladder import parse_ladder, validate_ladder
@@ -366,6 +367,9 @@ class DefectSNFProtocolLayer(torch.nn.Module):
             self.frame_pars.defect = defect
         self._graphs = {}
 
+    def _graphs_on(self, x):
+        return self.use_cuda_graphs and x.is_cuda and not torch.is_grad_enabled()
+
     def _frame(self):
         # flow_pars with the defect coordinates of the input; subclasses without set_frame use flow_pars
         frame = self.__dict__.get("frame_pars")
@@ -447,6 +451,9 @@ class DefectSNFProtocolLayer(torch.nn.Module):
         self.layer.smearing.jac_shape = (int(local_batch),) + tuple(old_shape[1:])
         return old_shape
 
+    def _restore_local_jac_shape(self, old_shape):
+        self.layer.smearing.jac_shape = old_shape
+
     def _run_blocks(self, kind, small, bc, delta_bc):
         """The patch map of `kind` ("forward"/"inverse") without any host-device sync, for capture."""
         smearing = self.layer.smearing
@@ -487,7 +494,7 @@ class DefectSNFProtocolLayer(torch.nn.Module):
                         with DeferredChecks() as checks:
                             static_out, static_logdet = self._run_blocks(kind, static_small, static_bc, static_delta)
             finally:
-                self.layer.smearing.jac_shape = old_jac_shape
+                self._restore_local_jac_shape(old_jac_shape)
         except Exception as err:  # noqa: BLE001 - any capture failure means eager from now on
             import warnings
             warnings.warn(f"CUDA graph capture of the smearing layer {kind} failed, running eagerly: "
@@ -530,7 +537,7 @@ class DefectSNFProtocolLayer(torch.nn.Module):
         bc = self._normalize_parameter(bc, bs, x.device)
         delta_bc = self._normalize_parameter(delta_bc, bs, x.device)
         work_dtype = x.real.dtype if torch.is_complex(x) else x.dtype
-        if self.use_cuda_graphs and x.is_cuda and not torch.is_grad_enabled():
+        if self._graphs_on(x):
             graphed = self._graphed("forward", x, bc, delta_bc)
             if graphed is not None:
                 return graphed[0], graphed[1].to(dtype=work_dtype)
@@ -568,7 +575,7 @@ class DefectSNFProtocolLayer(torch.nn.Module):
         bc = self._normalize_parameter(bc, bs, x.device)
         delta_bc = self._normalize_parameter(delta_bc, bs, x.device)
         work_dtype = x.real.dtype if torch.is_complex(x) else x.dtype
-        if self.use_cuda_graphs and x.is_cuda and not torch.is_grad_enabled() and not kwargs:
+        if self._graphs_on(x) and not kwargs:
             graphed = self._graphed("inverse", x, bc, delta_bc)
             if graphed is not None:
                 return graphed[0], graphed[1].to(dtype=work_dtype)
@@ -619,11 +626,37 @@ class ResidualDefectSNFProtocolLayer(DefectSNFProtocolLayer):
             )
         return semantics
 
+    # CUDA graphs (--cuda-graphs) only with the kernels of neoqcd.fused_residual (--fused-kernels): the torch path
+    # reads the device (masks, inverse checks), which a capture does not allow.
+    def _graphs_on(self, x):
+        return (self.use_cuda_graphs and x.is_cuda and not torch.is_grad_enabled()
+                and bool(self.layer.use_fused_kernels))
+
+    def _set_local_jac_shape(self, local_batch: int):
+        return None  # the residual layer has no fixed-batch Jacobian shape
+
+    def _restore_local_jac_shape(self, old_shape):
+        pass
+
+    def _run_blocks(self, kind, small, bc, delta_bc):
+        """The patch map of `kind` ("forward"/"inverse") without host-device syncs once its masks are planned (the
+        kernels' path of ResidualNormalizingFlows), for capture; the inverse residual goes to DeferredChecks."""
+        mask, dmask = self.flow_pars.small_mask[-1], self.flow_pars.smeared_defect_mask[-1]
+        if kind == "forward":
+            out, _, logdet = self.layer(small, mask, dmasking=True, dmask=dmask, beta=bc, delta_beta=delta_bc)
+        else:
+            out, _, logdet = self.layer.inverse(small, mask, dmasking=True, dmask=dmask, beta=bc, delta_beta=delta_bc)
+        return out, logdet
+
     def forward(self, x: torch.Tensor, bc: torch.Tensor, delta_bc: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         bs = int(x.shape[0])
         bc = self._normalize_parameter(bc, bs, x.device)
         delta_bc = self._normalize_parameter(delta_bc, bs, x.device)
         work_dtype = x.real.dtype if torch.is_complex(x) else x.dtype
+        if self._graphs_on(x):
+            graphed = self._graphed("forward", x, bc, delta_bc)
+            if graphed is not None:
+                return graphed[0], graphed[1].to(dtype=work_dtype)
 
         small_cfgs = self._frame().defect.cut_defect(x, buffer=self.flow_pars.patch_buffer)
         small_cfgs, _, logdet = self.layer(
@@ -843,8 +876,9 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Run every HB+OR sweep (equilibrium and protocol) through the fused CUDA kernel of neoqcd.fused, "
         "and the stout steps of the smearing layers where no gradient is recorded (forward and fixed-iteration "
-        "inverse) through those of neoqcd.fused_smearing (built with nvcc at the start of the run, cached in "
-        "$NEOQCD_KERNEL_CACHE). Equal to the torch paths to rounding, so statistically, not bitwise, "
+        "inverse) through those of neoqcd.fused_smearing, and the per-link map and inverse of the residual layer "
+        "(--nf-layer-type residual) through those of neoqcd.fused_residual (built with nvcc at the start of the "
+        "run, cached in $NEOQCD_KERNEL_CACHE). Equal to the torch paths to rounding, so statistically, not bitwise, "
         "equivalent runs; the torch paths run where a kernel does not apply.",
     )
     parser.add_argument(
@@ -1613,6 +1647,9 @@ def main(args: argparse.Namespace) -> None:
     if args.algorithm in FLOW_ALGORITHMS and type(nf_layer) is DefectSNFProtocolLayer:
         nf_layer.use_cuda_graphs = bool(args.cuda_graphs)
         nf_layer.graph_logdet = str(args.graph_logdet)
+    if args.algorithm in FLOW_ALGORITHMS and type(nf_layer) is ResidualDefectSNFProtocolLayer:
+        # captured only on the kernels' path (ResidualDefectSNFProtocolLayer._graphs_on)
+        nf_layer.use_cuda_graphs = bool(args.cuda_graphs) and bool(args.fused_kernels)
     if bool(args.fused_kernels):
         # Every HBOR and every Smearing of the run (class attributes). Rank 0 builds the libraries first,
         # the others then load them from the shared cache instead of compiling them concurrently. Loading
@@ -1620,21 +1657,31 @@ def main(args: argparse.Namespace) -> None:
         # CUDA graph capture of the smearing layer (--cuda-graphs) launches them.
         HBOR.use_fused_kernels = True
         Smearing.use_fused_kernels = True
-        fused_status = smearing_status = (False, f"device {device.type}")
+        ResidualNormalizingFlows.use_fused_kernels = True
+        fused_status = smearing_status = residual_status = (False, f"device {device.type}")
+        uses_residual = args.algorithm in FLOW_ALGORITHMS and str(args.nf_layer_type or "").lower() == "residual"
         if device.type == "cuda":
             if rank == 0:
                 fused_status = fused.backend_status("cuda", device)
                 smearing_status = fused_smearing.backend_status("cuda", device)
+                if uses_residual:
+                    residual_status = fused_residual.backend_status("cuda", device)
             if world_size > 1:
                 dist.barrier()
             if rank != 0:
                 fused_status = fused.backend_status("cuda", device)
                 smearing_status = fused_smearing.backend_status("cuda", device)
+                if uses_residual:
+                    residual_status = fused_residual.backend_status("cuda", device)
         if rank == 0:
             ok, where = fused_status
             smearing_ok, smearing_where = smearing_status
-            print(f"fused_kernels=on  hbor={'cuda' if ok else 'torch'}  hbor_library={where}  "
-                  f"smearing={'cuda' if smearing_ok else 'torch'}  smearing_library={smearing_where}", flush=True)
+            line = (f"fused_kernels=on  hbor={'cuda' if ok else 'torch'}  hbor_library={where}  "
+                    f"smearing={'cuda' if smearing_ok else 'torch'}  smearing_library={smearing_where}")
+            if uses_residual:
+                residual_ok, residual_where = residual_status
+                line += f"  residual={'cuda' if residual_ok else 'torch'}  residual_library={residual_where}"
+            print(line, flush=True)
     if rank == 0 and bool(args.cuda_graphs):
         print("cuda_graphs=on", flush=True)
         if world_size > 1 and os.environ.get("NCCL_ASYNC_ERROR_HANDLING", "1") != "0":
