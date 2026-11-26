@@ -79,6 +79,85 @@ def ladder_action(flow_pars, domain, beta, defect_mask, volume, configs, paramet
     return result
 
 
+class DefectLocalAction:
+    """The defect-ladder action on the plaquettes that hold a link of the defect or a link the field can move.
+
+    S_loc(U; c) = -beta/N sum_P w_P(c) Re tr P over those plaquettes. It differs from ladder_action by a term
+    that depends on neither c nor those links, so it gives the same swap differences S(U; c') - S(U; c), the
+    same dS/dc, the same F.grad S for a field F supported on those links, and the same link gradient there:
+    everything the replica swaps and the path-gradient loss use. Its cost is that of the defect patch, not
+    of the lattice (the whole-lattice action ran out of memory in the PG loss at 30^4).
+
+    The field's links are those of its patch: every direction at the sites of defect.cut_defect(buffer).
+    The plaquettes are gathered by flat link ids as DefectMCMCAdapter._defect_plaquette_tables (x + mu =
+    roll(+1), as in sun.plaquette_retr)."""
+
+    def __init__(self, flow_pars, beta, defect_mask, defect, buffer, device):
+        D = int(flow_pars.D)
+        self.D, self.N, self.beta = D, int(flow_pars.N), float(beta)
+        mask = defect_mask.to(device=device, dtype=torch.float64)
+        lattice = tuple(mask.shape[2:])
+        support = mask[1] != 0  # the defect links (kappa = c)
+        t, s, b = int(defect.time_slice), int(defect.space_slice), int(buffer)
+        box = torch.zeros(lattice, dtype=torch.bool, device=device)
+        box[(slice(t - b, t + b),) + tuple(slice(s - b, s + int(defect.dsize) + b) for _ in range(D - 1))] = True
+        support = support | box.unsqueeze(0)
+        V = int(box.numel())
+        ids = torch.arange(V, device=device).reshape(lattice)
+        shift = lambda axis: torch.roll(ids, 1, dims=axis).flatten()
+        k0, k1 = mask[0].flatten(), mask[1].flatten()
+        self.tables = []
+        for nu in range(1, D):
+            for mu in range(nu):
+                holds = (support[mu] | torch.roll(support[nu], 1, dims=mu) | torch.roll(support[mu], 1, dims=nu)
+                         | support[nu])
+                sites = holds.flatten().nonzero().squeeze(-1)
+                table = torch.stack((mu * V + sites, nu * V + shift(mu)[sites], mu * V + shift(nu)[sites],
+                                     nu * V + sites))
+                # kappa of each link of each plaquette: k0 + k1 c
+                self.tables.append((table, k0[table], k1[table]))
+        self.n_plaquettes = sum(int(table.shape[1]) for table, _, _ in self.tables)
+
+    def __call__(self, configs, parameter):
+        p = torch.as_tensor(parameter, dtype=configs.real.dtype, device=configs.device).reshape(-1)
+        if p.numel() == 1:
+            p = p.expand(configs.shape[0])
+        elif p.numel() != configs.shape[0]:
+            raise ValueError(f"parameter must be scalar or have shape ({configs.shape[0]},)")
+        flat = sun.flat_links(configs, self.D)
+        total = configs.real.new_zeros(configs.shape[0])
+        for table, k0, k1 in self.tables:
+            U = flat.index_select(1, table.flatten()).unflatten(1, table.shape)
+            U_mu, U_nu_xpmu, U_mu_xpnu, U_nu = U.unbind(1)
+            # Re tr (U_mu U_nu(x+mu)) (U_nu U_mu(x+nu))^dagger, as sun.plaquette_retr
+            retr = (sun.SUN_mul(U_mu, U_nu_xpmu) * sun.SUN_mul(U_nu, U_mu_xpnu).conj()).real.sum((-2, -1))
+            weight = (k0.to(p.dtype) + k1.to(p.dtype) * p.view(-1, 1, 1)).prod(dim=1)
+            total = total + (weight * retr).sum(-1)
+        return -self.beta / self.N * total
+
+    def table(self, configs, parameters):
+        """(B, len(parameters)) actions at every coupling of the ladder, for the swaps: the plaquettes are
+        evaluated once and only their weights change."""
+        c = torch.as_tensor(parameters, dtype=configs.real.dtype, device=configs.device).reshape(-1)
+        flat = sun.flat_links(configs, self.D)
+        total = configs.real.new_zeros((configs.shape[0], c.numel()))
+        for table, k0, k1 in self.tables:
+            U = flat.index_select(1, table.flatten()).unflatten(1, table.shape)
+            U_mu, U_nu_xpmu, U_mu_xpnu, U_nu = U.unbind(1)
+            retr = (sun.SUN_mul(U_mu, U_nu_xpmu) * sun.SUN_mul(U_nu, U_mu_xpnu).conj()).real.sum((-2, -1))
+            weight = (k0.to(c.dtype).unsqueeze(-1) + k1.to(c.dtype).unsqueeze(-1) * c).prod(dim=0)  # (n, K)
+            total = total + retr @ weight
+        return -self.beta / self.N * total
+
+
+def _local_action(field, flow_pars, domain, beta, defect_mask, device, enabled=True):
+    """A DefectLocalAction for a defect field that acts on a patch (it has .defect and .buffer), else None."""
+    defect, buffer = getattr(field, "defect", None), getattr(field, "buffer", None)
+    if not enabled or domain != "defect" or defect_mask is None or defect is None or buffer is None:
+        return None
+    return DefectLocalAction(flow_pars, beta, defect_mask, defect, buffer, device)
+
+
 class CNFREXTrainer:
     """Train a parameter-conditioned drift on persistent replica-exchange samples."""
 
@@ -98,6 +177,7 @@ class CNFREXTrainer:
         initial_cfgs=None,
         chunk_size=None,
         directions_per_term=1,
+        local_action=True,
     ):
         self.field = field
         self.flow_pars = flow_pars
@@ -138,6 +218,8 @@ class CNFREXTrainer:
             raise ValueError("beta must be finite and non-negative")
 
         self.volume = int(flow_pars.T) * int(flow_pars.L) ** (int(flow_pars.D) - 1)
+        # swaps and the PG loss on the defect patch only (local_action=False: the whole-lattice action)
+        self.local_action = _local_action(field, flow_pars, self.domain, self.beta, defect_mask, device, local_action)
         self.parity = 0
         self.n_updates = 0
         shape = (
@@ -165,7 +247,15 @@ class CNFREXTrainer:
             self.updates.append(update)
 
     def action(self, configs, parameter):
-        """Wilson action along beta or defect parameter, differentiable in parameter."""
+        """The action the swaps and the PG loss use, differentiable in parameter: DefectLocalAction for a defect
+        field on a patch (exact for them, up to a term independent of the parameter and of the field's links),
+        else the whole-lattice Wilson action."""
+        if self.local_action is not None:
+            return self.local_action(configs, parameter)
+        return self.full_action(configs, parameter)
+
+    def full_action(self, configs, parameter):
+        """Wilson action of the whole lattice along beta or defect parameter, differentiable in parameter."""
         return ladder_action(self.flow_pars, self.domain, self.beta, self.defect_mask, self.volume, configs, parameter)
 
     def _sweep(self):
@@ -323,6 +413,7 @@ class DistributedCNFREXTrainer:
         chunk_size=None,
         directions_per_term=1,
         swap_parity="alternating",
+        local_action=True,
     ):
         self.field = field
         self.flow_pars = flow_pars
@@ -367,6 +458,9 @@ class DistributedCNFREXTrainer:
             self.rank, self.world_size, self.device,
         )
         self.volume = int(flow_pars.T) * int(flow_pars.L) ** (int(flow_pars.D) - 1)
+        # swaps and the PG loss on the defect patch only (local_action=False: the whole-lattice action)
+        self.local_action = _local_action(field, flow_pars, self.domain, self.beta, defect_mask, self.device,
+                                          local_action)
         self.n_updates = 0
         shape = (self.batch_size, int(flow_pars.D), int(flow_pars.T),
                  *([int(flow_pars.L)] * (int(flow_pars.D) - 1)), int(flow_pars.N))
@@ -375,7 +469,15 @@ class DistributedCNFREXTrainer:
         self.update = HBOR(flow_pars, beta=self.beta, defect_par=1.0)
 
     def action(self, configs, parameter):
-        """Wilson action along beta or defect parameter, differentiable in parameter."""
+        """The action the swaps and the PG loss use, differentiable in parameter: DefectLocalAction for a defect
+        field on a patch (exact for them, up to a term independent of the parameter and of the field's links),
+        else the whole-lattice Wilson action."""
+        if self.local_action is not None:
+            return self.local_action(configs, parameter)
+        return self.full_action(configs, parameter)
+
+    def full_action(self, configs, parameter):
+        """Wilson action of the whole lattice along beta or defect parameter, differentiable in parameter."""
         return ladder_action(self.flow_pars, self.domain, self.beta, self.defect_mask, self.volume, configs, parameter)
 
     def _labels(self):
@@ -403,7 +505,10 @@ class DistributedCNFREXTrainer:
                 for _ in range(self.updates_per_replica):
                     self.x = self.update(self.x, mask, defect)
             with record_function("rex.swap"):
-                table = torch.stack([self.action(self.x, p) for p in self.parameters], dim=1)
+                if self.local_action is not None:
+                    table = self.local_action.table(self.x, self.parameters)
+                else:
+                    table = torch.stack([self.full_action(self.x, p) for p in self.parameters], dim=1)
                 return self.pt.step(local_actions=table)
 
     def warmup(self, sweeps=1):

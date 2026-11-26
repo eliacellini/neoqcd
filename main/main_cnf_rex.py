@@ -76,6 +76,9 @@ def parse_args(argv=None):
     p.add_argument("--grad-clip-norm", type=float, default=1.0)
     p.add_argument("--pg-chunk-size", type=int, default=0,
                    help="Chains per path-gradient chunk to bound memory (0: all chains of a rung at once)")
+    p.add_argument("--pg-action", choices=("local", "full"), default="local",
+                   help="action of the swaps and the PG loss for a defect field on a patch: the plaquettes of the "
+                        "defect and of the field's links (local, exact for them) or the whole lattice (full)")
     p.add_argument("--pg-direction-batch", type=int, choices=(1, 2, 4, 8), default=1,
                    help="Generator directions per divergence term: more is faster and uses more memory")
     p.add_argument("--profile-epoch", type=int, default=0,
@@ -164,7 +167,7 @@ def evaluate(field, trainer, args):
     lo, hi = c[0], c[-1]
     layer = CNFProtocolLayer(field, n_steps=args.integration_steps)
     # A plain callable deliberately uses full actions, not the defect halo cache.
-    action = lambda x, beta: trainer.action(x, beta)
+    action = lambda x, beta: trainer.full_action(x, beta)
     protocol = NEOREXProtocolWrapper(layer, action, args.protocol_steps)
     x0 = trainer.x[0].clone()
     _, coarse_j = integrate_flow(x0, lo, hi, field, n_steps=args.integration_steps)
@@ -360,7 +363,8 @@ def main(argv=None):
     optimizer = torch.optim.Adam(field.parameters(), lr=config["lr"])
     options = dict(domain=config["domain"], beta=config["beta"], defect_mask=mask, batch_size=config["batch_size"],
                    updates_per_replica=config["mcmc_steps"], grad_clip_norm=config["grad_clip_norm"],
-                   chunk_size=args.pg_chunk_size or None, directions_per_term=args.pg_direction_batch)
+                   chunk_size=args.pg_chunk_size or None, directions_per_term=args.pg_direction_batch,
+                   local_action=args.pg_action == "local")
     if distributed:
         trainer = DistributedCNFREXTrainer(field, pars, ladder, optimizer, rank=rank, world_size=world_size,
                                            swap_parity=args.swap_parity, **options)
