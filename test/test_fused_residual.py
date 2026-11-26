@@ -184,7 +184,8 @@ def _neorex_residual_layer(perturbation, seed=0, mode="class", device="cpu", bat
     g = torch.Generator().manual_seed(seed)
     with torch.no_grad():
         for parameter in layer.parameters():
-            parameter.add_(perturbation * torch.randn(parameter.shape, generator=g, dtype=parameter.dtype))
+            # drawn on the CPU (the same numbers on every device), then moved to the parameter's
+            parameter.add_(perturbation * torch.randn(parameter.shape, generator=g, dtype=parameter.dtype).to(parameter.device))
     return layer
 
 
@@ -348,6 +349,79 @@ class StaplesTest(unittest.TestCase):
         finally:
             _fused(residual, False)
         self.assertEqual((len(residual._fused_plans), len(residual._fused_layer_plans)), counts)
+
+
+class CudaKernelTest(unittest.TestCase):
+    """The CUDA builds of the three kernels (the other tests run the CPU emulation) against the torch reference on
+    the CPU: the step and its log J, the inverse, the staples of every mask (GPU only)."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not CUDA:
+            raise unittest.SkipTest("no CUDA")
+        ok, why = fr.backend_status("cuda")
+        if not ok:
+            raise unittest.SkipTest(f"no CUDA build of the residual kernels: {why}")
+
+    def setUp(self):
+        self._grad = torch.is_grad_enabled()
+        torch.set_grad_enabled(False)
+
+    def tearDown(self):
+        torch.set_grad_enabled(self._grad)
+
+    def test_step_and_inverse(self):
+        for name, nfeat, quadratic, scale, qscale in LinkTest._cases(None):
+            with self.subTest(case=name):
+                layer = _layer(include_imag=nfeat == 12, quadratic=quadratic)
+                U, staples, lin, quad, delta, cls = _inputs(3, 40, 4, nfeat, scale, qscale, seed=21)
+                if not quadratic:
+                    quad = torch.zeros_like(quad)
+                lin_site, quad_site = _site_coefficients(lin, quad, cls, nfeat)
+                U0, ld0 = _torch_step(layer, U, staples, lin_site, quad_site, delta)
+                q = quad.cuda() if quadratic else None
+                U1, ld1 = fr.residual_links(U.cuda(), staples.cuda(), lin.cuda(), q, delta.cuda(), cls.cuda())
+                Ui, ldi, residual, its = fr.residual_links_inverse(U0.cuda(), staples.cuda(), lin.cuda(), q,
+                                                                   delta.cuda(), cls.cuda(), tol=1e-14, max_iter=200)
+                dU, dld = (U1.cpu() - U0).abs().max().item(), (ld1.cpu() - ld0).abs().max().item()
+                back, dldi = (Ui.cpu() - U).abs().max().item(), (ldi.cpu() + ld0).abs().max().item()
+                _report(f"CUDA {name}: map {dU:.1e}, log J {dld:.1e}; inverse - U {back:.1e}, log J {dldi:.1e}, "
+                        f"iterations <= {int(its.max())}")
+                self.assertLessEqual(dU, TOL_LINK)
+                self.assertLessEqual(dld, TOL_LOGDET)
+                self.assertLessEqual(residual.max().item(), 1e-14)
+                self.assertLessEqual(back, 1e-13)
+                self.assertLessEqual(dldi, 1e-11)
+
+    def test_staples(self):
+        layer = _neorex_residual_layer(1e-2, seed=5)
+        residual = layer.layer
+        with torch.no_grad():
+            residual.conv_eta.add_(0.05 * torch.randn(residual.conv_eta.shape, dtype=torch.double,
+                                                      generator=torch.Generator().manual_seed(6)))
+        x = _smooth_links((2, 4, 8, 8, 8, 8), 0.3, seed=7)
+        small = layer.flow_pars.defect.cut_defect(x, buffer=layer.flow_pars.patch_buffer).contiguous()
+        mask = residual._runtime_mask(layer.flow_pars.small_mask[-1], small, periodic=False)
+        dmask = layer.flow_pars.smeared_defect_mask[-1]
+        lattice = tuple(small.shape[2:6])
+        V = 1
+        for size in lattice:
+            V *= size
+        tables = fr.link_tables(lattice, torch.device("cuda"))
+        worst = 0.0
+        for mu in range(4):
+            for eo in range(residual.mask_mod):
+                current = residual._active_mask(mask[eo + mu * residual.mask_mod, :] * dmask)
+                sites = torch.nonzero(current[0, mu, ..., 0, 0].flatten()).squeeze(1)
+                if sites.numel() == 0:
+                    continue
+                ref = residual._selected_staples(small, mu, 0, current, sites)
+                got = fr.residual_staples(small.flatten(1, 5).cuda(), (mu * V + sites).to(torch.int32).cuda(),
+                                          tables, (current[0, :, ..., 0, 0].flatten() != 0).to(torch.uint8).cuda(),
+                                          residual.conv_eta[0, 0].clone().cuda())
+                worst = max(worst, (got.cpu() - ref).abs().max().item())
+        _report(f"CUDA staples: {worst:.1e}")
+        self.assertLessEqual(worst, 1e-14)
 
 
 class CudaGraph(unittest.TestCase):
