@@ -270,8 +270,8 @@ Dimensioni tipiche: `verify-module` 10-15 agenti di cui 4-7 Fable; `benchmark-co
 ## Questioni aperte
 
 1. Intervallo in β: proposta 5.45 → 5.6 a κ fisso (fase 4, passo 3), da confermare dopo la misura di t0 ai due estremi.
-2. Fare o no il modello di Schwinger come banco 2D (meno necessario ora che i benchmark a 4^4 e 8^4 vengono da openQCD/Grid e dal determinante esatto).
-3. Clover: quando.
+2. ~~Fare o no il modello di Schwinger come banco 2D~~ Chiusa (26 novembre): no, salvo problemi di NE-MCMC/SNF da isolare. I benchmark a 4^4 e 8^4 (openQCD, determinante esatto, Jarzynski esatta) e il 2D SU(3) già nel codice ne fanno le veci.
+3. ~~Clover: quando~~ Superata: clover scritto e rivisto (13-14 novembre).
 4. Il 12^3 x 24 a κ = 0.156: confermare dopo la misura di costo della fase 1 (stima ~1 giorno di A100).
 
 ## Riferimenti
@@ -427,3 +427,17 @@ Risultati da ricordare:
 5. PG: sezione in `doc/fermions.md` (derivazione nel docstring di `pg.py`), revisione Fable di `pg.py` e di `fused_hmc.py` (non ancora riviste), poi decisioni dell'utente: opzione (a) sì/no, misura del rumore di phi per rung, baseline quenched.
 6. Corse vere in produzione (budget da decidere): training SNF con lr più basso, REX con scala ottimale a 10-15 rung, punto w16, kappa = 0.1545, training PG.
 7. Flow sugli pseudofermioni (ricerca); fase di pulizia (ora anche: un solo macchinario per i kernel tra `neoqcd/fused.py` e `fermions/fused.py`, `_gauge_cnf.py` dentro `_gauge.py`, `stats["shifts"]` nel driver, sezioni 1, 3 e 4 di `doc/fermions.md` da aggiornare con DD e PG).
+
+## Decisioni del 26 novembre 2026
+
+**Termine fermionico del PG: opzione (a) confermata dall'utente**, almeno fino al flusso sugli pseudofermioni. Motivazione, da tenere per quando quel flusso arriva:
+- La formulazione generale è quella congiunta su (U, φ), con un flusso congiunto (U, φ) → (T(U), G(U, φ)). L'opzione (a) è il caso G = identità: il metodo PG di pura gauge applicato senza modifiche alla distribuzione exp(-S_g - φ†M⁻¹φ). Con un flusso su φ, di velocità F_φ, il residuo acquista F_φ·∇_φ S_pf - div_φ F_φ e il metodo resta lo stesso.
+- L'obiettivo marginale (c) è il caso del trasporto esatto del condizionale, φ_t = D̂†(U_t) η con η fisso: S_pf resta costante lungo il flusso e div_φ F_φ = F·∇ log det M, quindi il residuo congiunto diventa quello marginale, indipendente da φ. La traccia stocastica di (c) è lo Jacobiano di questo trasporto stimato con Hutchinson.
+- Nel training la loss è lineare in ξ, quindi una traccia stocastica non distorta basta. Nel campionatore (lavoro SNF, accettanza di uno swap) serve invece lo Jacobiano esatto campione per campione, perché exp(-W) non è lineare. Il trasporto esatto ha come Jacobiano det M(U')/det M(U), proprio il rapporto che si vuole evitare: un flusso su φ usabile nel campionatore deve avere uno Jacobiano esatto ed economico (forme ristrette: blocchi, massa più pesante).
+- La media su φ di (a) dà il valore giusto del termine marginale, ma non il suo gradiente (esempio scalare: c'è un termine in più f (m'/m)^2). L'ottimo congiunto è un compromesso tra trasportare la marginale e non spostare U lontano da dove φ è stato estratto, ed è la quantità che vede un'accettanza a φ fisso.
+
+Da aggiungere al pilota PG (`job/debug_pg_fermions.sh`, punto 2 dell'elenco del 20 novembre):
+1. Rumore di φ per rung: varianza su φ del termine fermionico di ξ a U fisso, confrontata con la varianza del residuo di gauge. Se è piccola, (a) e (c) coincidono in pratica.
+2. Baseline quenched (b): flusso di pura gauge allenato al β con la stessa placchetta, nessun solve; misura quanto vale il termine fermionico rispetto ai suoi 2 solve per catena.
+
+L'opzione (c) si riprende con il flusso sugli pseudofermioni (punto 7).
