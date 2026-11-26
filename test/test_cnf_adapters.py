@@ -400,7 +400,7 @@ class _WholePatchResidualDrift:
         if t.numel() == 1:
             t = t.expand(bs)
         unit = torch.ones(bs, dtype=cfgs.real.dtype, device=cfgs.device)
-        lin_all, quad_all, _ = residual._coefficients(t, unit, bs, cfgs.real.dtype, cfgs.device)
+        lin_all, quad_all, _, eta_all = residual._coefficients(t, unit, bs, cfgs.real.dtype, cfgs.device, with_eta=True)
         small = field.defect.cut_defect(cfgs, buffer=field.buffer)
         mask = residual._runtime_mask(field.small_mask, small, periodic=False)
         dmask = field.smeared_defect_mask.to(device=cfgs.device, dtype=cfgs.real.dtype)
@@ -411,7 +411,8 @@ class _WholePatchResidualDrift:
         def q_fn(value):
             q = 0
             for step in range(residual.steps):
-                _, C = residual.staple_sum(value, mu, lin_all[:, step], quad_all[:, step], unit, step, current_mask)
+                _, C = residual.staple_sum(value, mu, lin_all[:, step], quad_all[:, step], unit, step, current_mask,
+                                           eta_all)
                 q = q + generate_Q(generate_omega(C, value[:, mu]), 3)
             return _matrix_to_coordinates(q, generators) * active.unsqueeze(-1)
 
@@ -451,10 +452,10 @@ class CompactResidualDriftTests(unittest.TestCase):
     """DefectResidualDrift (compact: staples at the class's links, divergence over its links) against the
     evaluation on the whole patch: field, divergence, path-gradient loss and its parameter gradients, to rounding."""
 
-    def _field(self, mode, case):
+    def _field(self, mode, case, eta_mode="static"):
         from neoqcd.cnf_io import build_cnf
         torch.manual_seed(9)
-        config = _defect_config(architecture="defect-hyper-residual", residual_mode=mode,
+        config = _defect_config(architecture="defect-hyper-residual", residual_mode=mode, residual_eta_mode=eta_mode,
                                 **DefectResidualDriftTests.CASES[case])
         field, pars, _ = build_cnf(config)
         g = torch.Generator().manual_seed(4)
@@ -469,35 +470,46 @@ class CompactResidualDriftTests(unittest.TestCase):
         def action(U, t):
             return -2.0 * sum(p.flatten(1).sum(1).real for p in sun.plaquette_fields(U, 4))
 
-        for mode in ("shared", "class"):
-            for case in ("plaquettes", "rectangles"):
-                with self.subTest(mode=mode, case=case):
-                    field, cfgs = self._field(mode, case)
-                    reference = _WholePatchResidualDrift(field)
-                    t = torch.tensor([0.3, 0.7], dtype=torch.double)
-                    with torch.no_grad():
-                        F, div = field(cfgs, t)
-                        F_ref, div_ref = reference.drift(cfgs, t), reference.divergence(cfgs, t)
-                    self.assertGreater(F.abs().max().item(), 1e-4)
-                    self.assertLess((F - F_ref).abs().max().item(), 1e-14)
-                    self.assertLess((div - div_ref).abs().max().item(), 1e-12 * max(1.0, div_ref.abs().max().item()))
-                    # the loss and the gradients of the network: compact against the whole-patch field
-                    grads = []
-                    for which in ("compact", "whole patch"):
-                        field.zero_grad(set_to_none=True)
-                        if which == "compact":
-                            result = path_gradient_loss(field, action, cfgs, t, directions_per_term=4)
-                        else:
-                            with mock.patch.object(type(field), "drift", lambda self, U, tt: reference.drift(U, tt)), \
-                                 mock.patch.object(type(field), "divergence_terms",
-                                                   lambda self, tt, k=1: [lambda U: reference.divergence(U, tt)]):
-                                result = path_gradient_loss(field, action, cfgs, t)
-                        result["loss"].sum().backward()
-                        grads.append((result["xi"].clone(), [p.grad.clone() if p.grad is not None else None
-                                                             for p in field.parameters()]))
-                    (xi_c, g_c), (xi_r, g_r) = grads
-                    self.assertLess((xi_c - xi_r).abs().max().item(), 1e-13)
-                    for gc, gr in zip(g_c, g_r):
-                        self.assertEqual(gc is None, gr is None)
-                        if gc is not None:
-                            self.assertLess((gc - gr).abs().max().item(), 1e-12 * max(1.0, gr.abs().max().item()))
+        cases = [(mode, case, "static") for mode in ("shared", "class") for case in ("plaquettes", "rectangles")]
+        # the convolution weights from the hypernetwork, one set per chain (rectangles: residual_n_pt = 1)
+        cases += [("shared", "rectangles", "hyper"), ("class", "rectangles", "hyper")]
+        for mode, case, eta_mode in cases:
+            with self.subTest(mode=mode, case=case, eta_mode=eta_mode):
+                field, cfgs = self._field(mode, case, eta_mode)
+                if eta_mode == "hyper":
+                    self.assertFalse(hasattr(field.residual, "conv_eta"))
+                    t2 = torch.tensor([0.3, 0.7], dtype=torch.double)
+                    eta = field.residual._coefficients(t2, torch.ones_like(t2), 2, torch.double, "cpu",
+                                                       with_eta=True)[3]
+                    self.assertGreater((eta[0] - eta[1]).abs().max().item(), 1e-4)  # differs chain by chain
+                reference = _WholePatchResidualDrift(field)
+                t = torch.tensor([0.3, 0.7], dtype=torch.double)
+                with torch.no_grad():
+                    F, div = field(cfgs, t)
+                    F_ref, div_ref = reference.drift(cfgs, t), reference.divergence(cfgs, t)
+                self.assertGreater(F.abs().max().item(), 1e-4)
+                self.assertLess((F - F_ref).abs().max().item(), 1e-14)
+                self.assertLess((div - div_ref).abs().max().item(), 1e-12 * max(1.0, div_ref.abs().max().item()))
+                # the loss and the gradients of the network: compact against the whole-patch field
+                grads = []
+                for which in ("compact", "whole patch"):
+                    field.zero_grad(set_to_none=True)
+                    if which == "compact":
+                        result = path_gradient_loss(field, action, cfgs, t, directions_per_term=4)
+                    else:
+                        with mock.patch.object(type(field), "drift", lambda self, U, tt: reference.drift(U, tt)), \
+                             mock.patch.object(type(field), "divergence_terms",
+                                               lambda self, tt, k=1: [lambda U: reference.divergence(U, tt)]):
+                            result = path_gradient_loss(field, action, cfgs, t)
+                    result["loss"].sum().backward()
+                    grads.append((result["xi"].clone(), [p.grad.clone() if p.grad is not None else None
+                                                         for p in field.parameters()]))
+                (xi_c, g_c), (xi_r, g_r) = grads
+                if eta_mode == "hyper":  # the outputs of the network that give eta get a gradient
+                    rows = field.residual.mlp[-1].weight.grad[-field.residual.n_eta:]
+                    self.assertGreater(rows.abs().max().item(), 0.0)
+                self.assertLess((xi_c - xi_r).abs().max().item(), 1e-13)
+                for gc, gr in zip(g_c, g_r):
+                    self.assertEqual(gc is None, gr is None)
+                    if gc is not None:
+                        self.assertLess((gc - gr).abs().max().item(), 1e-12 * max(1.0, gr.abs().max().item()))

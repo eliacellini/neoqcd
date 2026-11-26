@@ -11,7 +11,7 @@ import neoqcd.sun_utils as sun
 from neoqcd.distributedPT import ParallelTempering, PTConfig
 from neoqcd.ladder import is_uniform
 from neoqcd.mcmc import HBOR
-from .cnf import path_gradient_loss
+from .cnf import path_gradient_loss, path_gradient_xi
 
 
 @torch.no_grad()
@@ -250,6 +250,22 @@ class CNFREXTrainer:
             "updates": self.n_updates,
         }
 
+    def measure(self):
+        """One sweep and the PINN residual of every rung at frozen parameters: no loss, no update."""
+        accepted, proposed = self._sweep()
+        residuals = [
+            path_gradient_xi(self.field, self.action, self.x[i], parameter, volume=self.volume,
+                             chunk_size=self.chunk_size, directions_per_term=self.directions_per_term)
+            for i, parameter in enumerate(self.parameters)
+        ]
+        swap_rates = accepted / proposed.clamp_min(1.0)
+        return {
+            "pinn_by_rung": [float(self.volume * xi.var(unbiased=False)) for xi in residuals],
+            "residuals_by_rung": [float(xi.mean()) for xi in residuals],
+            "swap_acceptance_by_edge": [float(v) for v in swap_rates],
+            "swap_acceptance": float(accepted.sum() / proposed.sum().clamp_min(1.0)),
+        }
+
     def state_dict(self):
         state = {
             "parameters": self.parameters.detach().cpu(),
@@ -449,7 +465,37 @@ class DistributedCNFREXTrainer:
                 updated = True
         self.n_updates += 1
 
-        labels, losses, residuals = self._gather(self._labels()), self._gather(loss), self._gather(xi)
+        losses = self._gather(loss)
+        by_rung, rungs, costs = self._rung_metrics(stats, xi, swept - start, backward - swept)
+        return {
+            "losses_by_rung": [float(losses[r].mean()) for r in by_rung],
+            **rungs,
+            "grad_norm": grad_norm,
+            "optimizer_updated": updated,
+            "updates": self.n_updates,
+            "sweep_s": costs[0],
+            "loss_s": costs[1],
+            "peak_memory_gb": costs[2],
+        }
+
+    def measure(self):
+        """One sweep and the PINN residual of every chain at frozen parameters: no loss, no update.
+
+        The PINN variance by rung measures the metric of the NEO-REX optimal ladder for this field.
+        """
+        start = self._clock()
+        stats = self._sweep()
+        swept = self._clock()
+        t = self.pt.local_parameters.to(dtype=self.x.real.dtype)
+        xi = path_gradient_xi(self.field, self.action, self.x, t, volume=self.volume, chunk_size=self.chunk_size,
+                              directions_per_term=self.directions_per_term)
+        measured = self._clock()
+        _, rungs, costs = self._rung_metrics(stats, xi, swept - start, measured - swept)
+        return {**rungs, "sweep_s": costs[0], "xi_s": costs[1], "peak_memory_gb": costs[2]}
+
+    def _rung_metrics(self, stats, xi, sweep_s, work_s):
+        """(chain masks by rung, PINN / residual / plaquette / swap metrics, rounded slowest costs)."""
+        labels, residuals = self._gather(self._labels()), self._gather(xi)
         # Average plaquette Re tr P / N per chain, to follow the thermalization of each rung.
         with torch.no_grad():
             plaquettes = self._gather(sun.plaquette_SUN(self.x, int(self.flow_pars.D), int(self.flow_pars.N)))
@@ -460,24 +506,18 @@ class DistributedCNFREXTrainer:
         dist.broadcast(links, src=0)
         accepted, proposed = links[:n_links], links[n_links:]
         # Slowest rank and largest peak memory over ranks.
-        costs = torch.tensor([swept - start, backward - swept,
+        costs = torch.tensor([sweep_s, work_s,
                               torch.cuda.max_memory_allocated(self.device) / 2**30 if self.device.type == "cuda" else 0.0],
                              dtype=torch.float64, device=self.device)
         dist.all_reduce(costs, op=dist.ReduceOp.MAX)
-        return {
-            "losses_by_rung": [float(losses[r].mean()) for r in by_rung],
+        rungs = {
             "pinn_by_rung": [float(self.volume * residuals[r].var(unbiased=False)) for r in by_rung],
             "residuals_by_rung": [float(residuals[r].mean()) for r in by_rung],
             "plaquette_by_rung": [float(plaquettes[r].mean()) for r in by_rung],
             "swap_acceptance_by_edge": [float(v) for v in accepted / proposed.clamp_min(1.0)],
             "swap_acceptance": float(accepted.sum() / proposed.sum().clamp_min(1.0)),
-            "grad_norm": grad_norm,
-            "optimizer_updated": updated,
-            "updates": self.n_updates,
-            "sweep_s": round(float(costs[0]), 3),
-            "loss_s": round(float(costs[1]), 3),
-            "peak_memory_gb": round(float(costs[2]), 2),
         }
+        return by_rung, rungs, (round(float(costs[0]), 3), round(float(costs[1]), 3), round(float(costs[2]), 2))
 
     def state_dict(self):
         """State shared by all ranks, saved by rank 0 with the field."""

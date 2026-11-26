@@ -45,7 +45,7 @@ the PG training, so that it can enter the 16^4 / 30^4 studies next to the smeari
   CompactResidualDriftTests match the whole-patch evaluation: F 1e-14, div 1e-12 rel, xi 1e-13, every parameter
   gradient of the PG loss 1e-12 rel (shared/class x plaquettes/rectangles).
 
-## Validation on Leonardo (to do, debug queue, worktree `neoqcd_resopt_dev`)
+## Validation on Leonardo (done 26/11, debug queue, worktree `neoqcd_resopt_dev`; results below)
 1. GPU unit tests: `job/debug_gpu_tests.sh test.test_fused_residual test.test_cnf_adapters test.test_fused_smearing`
    (includes the CUDA-graph replay of the residual layer against eager torch, and its timings).
 2. PG 16^4 L_d = 3, same flags as baseline 65190169: the per-epoch pinn_by_rung / losses_by_rung must equal the
@@ -55,6 +55,32 @@ the PG training, so that it can enter the 16^4 / 30^4 studies next to the smeari
 4. Physics, 8^4: NEO-REX residual class K = 2 on the 8^4 field `reports/pg_distributed_62453610` (production
    checkout), 500 steps, batch 64, whole-lattice protocol updates as the reference 62453612 (325bc4b): acceptance
    per pair and <W> within errors, Jarzynski per pair.
+
+## Results (26/11, 16^4 L_d = 3, 8 replicas, h = 1, batch 64 unless stated)
+- GPU tests: kernels equal torch on CUDA (map 2e-16, log J 1.6e-14, inverse 1e-14, staples 7e-16); graph replay
+  equals eager torch. 8^4 layer, batch 16, graph: forward/inverse 4.2/5.6 ms (v1), 1.5/2.3 ms (v2), torch 196/295 ms.
+- PG: the new code reproduces the baseline epoch by epoch to ~1e-16 (65289302 vs 65289251); loss 60 -> 24 s/epoch at
+  chunk 2, 5.9 s at chunk 8 / 8 directions (16.7 GB); a 150-220 epoch training fits one 30-min debug job.
+- NEO-REX K = 8: 15.9 s/step (old code) -> 0.61 (kernels v1) -> 0.52 (v2), smearing class 0.54. 8^4 physics against
+  62453612: per-pair acceptance and work agree (3000 steps, all pairs within 1.7 sigma, Jarzynski |z| <= 1.7).
+- Kernels v2: res_coop_kernel, 8 lanes per link (staples, Jacobian columns, map + LU) through shared memory, no
+  register spills (was 255 registers, ~9.5 KB spills); staples kernel split into the convolution terms and the
+  staples. A mask moves only ~1150 links at batch 64: one thread per link left the GPU idle.
+- Optimal ladder from the PINN loss (main_cnf_rex.py --phase measure, optimal_ladder.py --metric pinn):
+  Var_c(xi~), xi~ = dS/dc - div F + F.grad S = V xi, generalizes Var_c(S_D) to a protocol with transport. The ladder
+  from the PG training's pinn_by_rung (8 rungs) equals a 16-coupling measurement with the frozen field to 0.007 in c:
+  take it from the training. On its PINN ladder the residual equalizes the pair acceptances, the mean work drops by
+  ~10%, the mean acceptance is unchanged, the round trip grows by 6-7% (high acceptance at the end links shortens the
+  finite-n DEO round trip; the class loses 12-21% in round trip on its PINN ladder).
+- The residual was poor at c = 0 (V Var(xi~) 6 against 0.013 for the smearing class, which solves the c = 0
+  transport exactly: Haar crossing links, plaquettes are Laplacian eigenfunctions). Cause, in part: the frozen-link
+  convolution weights eta were one c-independent set (trained 0.10-0.19), fixed by the high-variance rungs.
+  --residual-eta-mode hyper gives eta from the hypernetwork per chain (kernel: ResStaplesArgs.eta_stride): c = 0
+  6.9 -> 2.2, Lambda 8.93 -> 8.57, same cost. A floor ~2 at c = 0 remains for every residual variant (open).
+- Final comparison, each method on its PINN ladder (residual hyper eta 65304696, smearing class 63254793), K = 4/8/16:
+  acceptance .619/.708/.776 vs .531/.642/.728, work .501/.286/.166 vs .790/.436/.245 (ratio 1.58/1.52/1.48; the
+  PINN prediction (Lambda_class/Lambda_res)^2 = 1.55), round trip 32.1/22.9/18.0 vs 42.8/28.6/21.2, s/step
+  0.25 + 0.0325 K vs 0.28 + 0.032 K. At equal work the residual takes 23/26/30% less time than the class.
 
 ## Possible next steps (after the GPU numbers)
 - If the PG loss is still the bottleneck: fused forward/backward of the residual generator for the path gradient

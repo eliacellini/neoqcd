@@ -24,6 +24,7 @@
 # Lattice and defect default to 8^4, L_d = 2 at time slice 4, space slice 3; set NT, NS (time and
 # space extent), DSIZE, TSLICE, SSLICE, THERMAL (thermalization steps) for other geometries: the
 # flow conversion below must see the same geometry as the run, so pass them here, not as flags.
+# Residual fields: RESIDUAL_MODE (shared or class) and RESIDUAL_ETA_MODE (static or hyper) as they were trained.
 
 set -euo pipefail
 
@@ -63,7 +64,7 @@ for entry in ${METHODS:?set METHODS}; do
                    --hyper-rho-eps 0 --hyper-rho-max 0) ;;
     residual) ALG=(--algorithm neorex --nf-layer-type residual --hyper-hidden-dim 16 --hyper-depth 2
                    --residual-n-pt 1 --residual-mask-mod 4 --residual-mode "${RESIDUAL_MODE:-shared}" --residual-quadratic --residual-include-imag
-                   --residual-coeff-max 0) ;;
+                   --residual-coeff-max 0 --residual-eta-mode "${RESIDUAL_ETA_MODE:-static}") ;;
     clover)   ALG=(--algorithm neorex --nf-layer-type cnf --cnf-checkpoint "$ckpt" --cnf-integration-steps "$CNF_STEPS") ;;
     trex)
               ALG=(--algorithm trex --nf-layer-type smearing --use-hyper-smearing --hyper-smearing-mode "${SMEARING_MODE:-per_link}"

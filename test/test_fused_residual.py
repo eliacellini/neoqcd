@@ -9,6 +9,8 @@ comparisons run on the GPU.
   mask mod 4, quadratic and imaginary features) with its hypernetwork perturbed, forward and inverse with
   use_fused_kernels on (emulation) and off: maps, log J per configuration, inverse(forward) = identity; grad mode
   with an input that requires grad stays torch.
+- CudaBenchmark (GPU only): the times of the kernels per call at the size of one mask of the 16^4, L_d = 3 layer
+  (batch 64, 18 links) and at 343 links; at 18 links the eager calls are bound by their Python overhead (~50 us).
 The deviations are printed.
 """
 
@@ -168,12 +170,13 @@ class LinkTest(unittest.TestCase):
         self.assertEqual(int(its.max()), 1)
 
 
-def _neorex_residual_layer(perturbation, seed=0, mode="class", device="cpu", batch=2):
+def _neorex_residual_layer(perturbation, seed=0, mode="class", device="cpu", batch=2, eta_mode="static"):
     # The NEO-REX residual layer as main_pt_obc.py builds it for job/debug_neorex_eval.sh METHODS=residual
     flags = ("--cpu --algorithm neorex --D 4 --T 8 --L 8 --N 3 --beta 6 --defect-size 2 --time-slice 4 "
              f"--space-slice 3 --parameter-min 0 --parameter-max 1 --batch-size {batch} --nf-layer-type residual "
              "--hyper-hidden-dim 16 --hyper-depth 2 --residual-n-pt 1 --residual-mask-mod 4 "
-             f"--residual-mode {mode} --residual-quadratic --residual-include-imag --residual-coeff-max 0").split()
+             f"--residual-mode {mode} --residual-eta-mode {eta_mode} --residual-quadratic --residual-include-imag "
+             "--residual-coeff-max 0").split()
     with mock.patch.object(sys, "argv", ["main_pt_obc", *flags]):
         args = PT_OBC.parse_args()
     defect = Defect(args.D, args.T, args.L, args.defect_size, args.time_slice, args.space_slice)
@@ -253,6 +256,26 @@ class LayerTest(unittest.TestCase):
                         x = _smooth_links((2, 4, 8, 8, 8, 8), 0.3, seed=2)
                     self._compare(layer, x, f"NEO-REX residual class layer, perturbation {perturbation:g}, {config}")
 
+    def test_eta_from_the_hypernetwork(self):
+        # residual_eta_mode hyper: the convolution weights depend on the parameter, one set per chain
+        layer = _neorex_residual_layer(5e-2, seed=1, eta_mode="hyper")
+        self.assertFalse(hasattr(layer.layer, "conv_eta"))
+        x = _smooth_links((2, 4, 8, 8, 8, 8), 0.3, seed=2)
+        eta = layer.layer._coefficients(self.bc, self.delta, 2, torch.double, "cpu", with_eta=True)[3]
+        self.assertGreater((eta[0] - eta[1]).abs().max().item(), 1e-3)
+        self._compare(layer, x, "NEO-REX residual class layer, hyper eta, perturbation 0.05, smooth")
+
+    def test_hyper_eta_starts_as_the_static_one(self):
+        # untrained, the hypernetwork gives every chain the static initial weights: the same map
+        static, hyper = (_neorex_residual_layer(0.0, seed=1, eta_mode=m) for m in ("static", "hyper"))
+        x = _smooth_links((2, 4, 8, 8, 8, 8), 0.3, seed=2)
+        with torch.no_grad():
+            ys, lds = static(x, self.bc, self.delta)
+            yh, ldh = hyper(x, self.bc, self.delta)
+        self.assertGreater((ys - x).abs().max().item(), 1e-6)
+        self.assertLess((ys - yh).abs().max().item(), 1e-15)
+        self.assertLess((lds - ldh).abs().max().item(), 1e-13)
+
     def test_shared_mode(self):
         layer = _neorex_residual_layer(1e-2, seed=3, mode="shared")
         x = _smooth_links((2, 4, 8, 8, 8, 8), 0.3, seed=4)
@@ -321,7 +344,18 @@ class StaplesTest(unittest.TestCase):
                                 residual.n_pt = saved
                             got = fr.residual_staples(small.flatten(1, 5), links, tables)
                         worst[n_pt] = max(worst[n_pt], (got - ref).abs().max().item())
-        _report(f"staples of {masks} masks: n_pt = 1 {worst[1]:.1e}, n_pt = 0 {worst[0]:.1e}")
+                    # one set of weights per chain (residual_eta_mode hyper)
+                    eta = 0.1 * torch.randn((2, 1, 1, 4, 3), dtype=torch.double, generator=torch.Generator().manual_seed(mu))
+                    saved, residual.eta_mode = residual.eta_mode, "hyper"
+                    try:
+                        ref = residual._selected_staples(small, mu, 0, current, sites, eta=eta)
+                    finally:
+                        residual.eta_mode = saved
+                    got = fr.residual_staples(small.flatten(1, 5), links, tables, moving, eta[:, 0, 0].contiguous())
+                    worst["chain"] = max(worst.get("chain", 0.0), (got - ref).abs().max().item())
+        _report(f"staples of {masks} masks: n_pt = 1 {worst[1]:.1e}, n_pt = 0 {worst[0]:.1e}, "
+                f"eta per chain {worst['chain']:.1e}")
+        self.assertLessEqual(worst["chain"], 1e-14)
         self.assertGreater(masks, 0)
         for n_pt in (0, 1):
             self.assertLessEqual(worst[n_pt], 1e-14)
@@ -487,6 +521,66 @@ class CudaGraph(unittest.TestCase):
                 + ", ".join(f"{name} {f:.2f} / {i:.2f}" for name, (f, i) in times.items()))
 
 
+class CudaBenchmark(unittest.TestCase):
+    """Times of the three kernels at the size of one mask of the 16^4, L_d = 3 NEO-REX patch (batch 64, 343 links,
+    12 features, quadratic term, 9 classes; the staples in the 7 x 9^3 protocol box with the n_pt = 1 convolution),
+    printed per call in microseconds, with the cost of the parts: map alone, Jacobian without the quadratic term
+    (GPU only, nothing asserted)."""
+
+    @staticmethod
+    def _us(fn, repeats=20):
+        fn()
+        torch.cuda.synchronize()
+        start, stop = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+        start.record()
+        for _ in range(repeats):
+            fn()
+        stop.record()
+        torch.cuda.synchronize()
+        return start.elapsed_time(stop) / repeats * 1e3
+
+    def test_kernel_times(self):
+        if not CUDA:
+            self.skipTest("no CUDA")
+        ok, why = fr.backend_status("cuda")
+        if not ok:
+            self.skipTest(f"no CUDA build of the residual kernels: {why}")
+        # 18 links: one mask of the residual layer at 16^4, L_d = 3 (it moves the defect links only); 343: larger
+        for n in (18, 343):
+            self._times(64, n)
+
+    def _times(self, B, n, ncls=9, nfeat=12):
+        U, staples, lin, quad, delta, cls = _inputs(B, n, ncls, nfeat, 0.05, 0.02, seed=31, device="cuda")
+        delta = torch.full((B,), 0.02, dtype=torch.double, device="cuda")
+        times = {}
+        with torch.no_grad():
+            Up, _ = fr.residual_links(U, staples, lin, quad, delta, cls)
+            _, _, _, its = fr.residual_links_inverse(Up, staples, lin, quad, delta, cls, tol=1e-12, max_iter=100)
+            times["links"] = self._us(lambda: fr.residual_links(U, staples, lin, quad, delta, cls))
+            times["links map only"] = self._us(lambda: fr.residual_links(U, staples, lin, quad, delta, cls,
+                                                                         jacobian=False))
+            times["links no quad"] = self._us(lambda: fr.residual_links(U, staples, lin, None, delta, cls))
+            times["inverse"] = self._us(lambda: fr.residual_links_inverse(Up, staples, lin, quad, delta, cls,
+                                                                          tol=1e-12, max_iter=100))
+            times["inverse map only"] = self._us(lambda: fr.residual_links_inverse(
+                Up, staples, lin, quad, delta, cls, tol=1e-12, max_iter=100, jacobian=False))
+            # the staples in the patch of the layer at 16^4, L_d = 3 (6 x 9^3)
+            lattice = (6, 9, 9, 9)
+            V = 6 * 9 ** 3
+            g = torch.Generator().manual_seed(32)
+            field = sun.SUN_haar((B, 4 * V, 3), dtype=torch.cdouble, generator=g).cuda()
+            tables = fr.link_tables(lattice, torch.device("cuda"))
+            links = torch.randperm(V, generator=g)[:n].to(torch.int32).cuda()
+            moving = torch.zeros(4 * V, dtype=torch.uint8, device="cuda")
+            moving[links.long()] = 1
+            eta = 0.05 * torch.randn(4, 3, generator=g, dtype=torch.double).cuda()
+            times["staples"] = self._us(lambda: fr.residual_staples(field, links, tables, moving, eta))
+            times["staples n_pt 0"] = self._us(lambda: fr.residual_staples(field, links, tables))
+        _report(f"kernels at batch {B}, {n} links, us per call: "
+                + ", ".join(f"{name} {t:.1f}" for name, t in times.items())
+                + f"; inverse iterations max {int(its.max())}, mean {its.double().mean().item():.2f}")
+
+
 class CudaSource(unittest.TestCase):
     def test_clang_cuda_front_end(self):
         """The host and device halves of the CUDA build of fused_residual.py parse and type-check, every template
@@ -502,7 +596,8 @@ class CudaSource(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             stub = Path(tmp) / "stub"
             stub.mkdir()
-            (stub / "cuda_runtime.h").write_text(CUDA_STUB)
+            # the cooperative kernels synchronize the lanes of a link with __syncwarp
+            (stub / "cuda_runtime.h").write_text(CUDA_STUB + "__device__ void __syncwarp(unsigned mask);\n")
             src = Path(tmp) / "k.cu"
             src.write_text("__attribute__((global)) void k(int* x) { x[0] = 1; }\n")
             base = [clang, "-x", "cuda", "--cuda-gpu-arch=sm_80", "-nocudainc", "-nocudalib", "-fsyntax-only"]

@@ -30,9 +30,9 @@ from neoqcd.utils import Defect, create_mask
 ROOT = Path(__file__).resolve().parents[1]
 DEFECT_GEOMETRY = ("defect_size", "time_slice", "space_slice")
 # CNF architecture -> (domain, standalone --nf-architecture, settings that must match the field)
-RESIDUAL_SETTINGS = ("residual_n_pt", "residual_mask_mod", "residual_mode")
+RESIDUAL_SETTINGS = ("residual_n_pt", "residual_mask_mod", "residual_mode", "residual_eta_mode")
 # Settings added after some fields were trained, with the value those fields used.
-SETTING_DEFAULTS = {"residual_mode": "shared"}
+SETTING_DEFAULTS = {"residual_mode": "shared", "residual_eta_mode": "static"}
 SNF_TWINS = {
     "defect-hyper-smearing": ("defect", "hyper-smearing", ("hyper_smearing_mode",)),
     "defect-hyper-residual": ("defect", "hyper-residual", RESIDUAL_SETTINGS),

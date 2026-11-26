@@ -618,6 +618,8 @@ class ResidualDefectSNFProtocolLayer(DefectSNFProtocolLayer):
         }
         if residual.mode != "shared":  # absent from flows saved before the class mode
             semantics["mode"] = residual.mode
+        if residual.eta_mode != "static":  # absent from flows saved before the hyper eta
+            semantics["eta_mode"] = residual.eta_mode
         if residual.parameterization == "hyper":
             semantics.update(
                 time_embedding_dim=2 * int(residual.freqs.numel()),
@@ -742,6 +744,7 @@ def _build_neorex_flow_pars(
         residual_n_pt=args.residual_n_pt,
         residual_mask_mod=args.residual_mask_mod,
         residual_mode=args.residual_mode,
+        residual_eta_mode=args.residual_eta_mode,
         defect=defect,
         **patch,
     )
@@ -949,6 +952,9 @@ def parse_args() -> argparse.Namespace:
                         help="class: residual coefficients per defect class, unclassified links untransformed")
 
     # Run control
+    parser.add_argument("--residual-eta-mode", choices=("static", "hyper"), default="static",
+                        help="weights eta of the residual-n-pt convolution: one learned set (static), or given "
+                             "by the hypernetwork as a function of the parameter (hyper)")
     parser.add_argument("--thermal-steps", type=int, default=10)
     parser.add_argument("--steps", type=int, default=50)
     parser.add_argument(

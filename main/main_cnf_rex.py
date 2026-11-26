@@ -27,7 +27,10 @@ import neoqcd.fused as fused
 
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    p.add_argument("--phase", choices=("train", "evaluate"), default="train")
+    p.add_argument("--phase", choices=("train", "evaluate", "measure"), default="train",
+                   help="measure: the PINN variance V Var(xi) by rung of the field in --checkpoint, on the ladder "
+                        "of this run (--parameter-ladder or --parameter-min/max, --replicas), --epochs sweeps "
+                        "after --warmup, no training; input of main/optimal_ladder.py --metric pinn")
     p.add_argument("--architecture", choices=("clover-chair", "smearing", "hyper-smearing", "defect-hyper-smearing", "residual", "hyper-residual", "defect-hyper-residual", "defect-clover-chair"), default="clover-chair")
     p.add_argument("--domain", choices=("beta", "defect"), default="beta")
     p.add_argument("--D", type=int, default=2)
@@ -58,6 +61,9 @@ def parse_args(argv=None):
     p.add_argument("--residual-mask-mod", type=int, choices=(2, 4), default=2)
     p.add_argument("--residual-mode", choices=("shared", "class"), default="shared",
                    help="class: residual coefficients per defect class, unclassified links untransformed")
+    p.add_argument("--residual-eta-mode", choices=("static", "hyper"), default="static",
+                   help="weights eta of the residual-n-pt convolution: one learned set (static), or given by "
+                        "the hypernetwork as a function of the parameter, like the coefficients (hyper)")
     p.add_argument("--orsteps", type=int, default=1)
     p.add_argument("--mcmc-steps", type=int, default=1)
     p.add_argument("--warmup", type=int, default=20)
@@ -84,10 +90,11 @@ def parse_args(argv=None):
     )
     p.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     p.add_argument("--output-dir", type=Path, required=True)
-    p.add_argument("--checkpoint", type=Path, help="Resume training or load a field for evaluation")
+    p.add_argument("--checkpoint", type=Path, help="Resume training or load a field for evaluation or measure")
     p.add_argument("--init-cfgs", type=Path,
                    help="Start the chains from a main_pt_obc.py configuration cache (data/cfgs/<run>): "
-                        "rank r loads the chains it thermalized at the r-th rung of the same ladder")
+                        "rank r loads the chains it thermalized at the r-th rung of the same ladder "
+                        "(with --phase measure the cache may come from another ladder: --warmup re-equilibrates)")
     p.add_argument("--save-every", type=int, default=10)
     p.add_argument("--protocol-steps", type=int, default=4)
     p.add_argument("--integration-steps", type=int, default=4)
@@ -121,16 +128,19 @@ def parse_args(argv=None):
                                                     args.parameter_min, args.parameter_max)
         except (ValueError, KeyError, OSError) as err:
             p.error(f"--parameter-ladder: {err}")
-    if args.phase == "evaluate" and args.checkpoint is None:
-        p.error("evaluation requires --checkpoint")
+    if args.phase in ("evaluate", "measure") and args.checkpoint is None:
+        p.error(f"--phase {args.phase} requires --checkpoint")
     if not 0 <= args.lr_min <= args.lr:
         p.error("require 0 <= lr-min <= lr")
-    if args.init_cfgs is not None and (args.checkpoint is not None or args.domain != "defect"):
+    if args.init_cfgs is not None and args.phase != "measure" and (args.checkpoint is not None or args.domain != "defect"):
         p.error("--init-cfgs starts a new defect run: it excludes --checkpoint and needs --domain defect")
     if args.rho_functional and args.architecture != "smearing":
         p.error("rho-functional requires architecture=smearing")
     if args.hyper_smearing_mode != "shared" and args.architecture not in {"hyper-smearing", "defect-hyper-smearing"}:
         p.error("hyper-smearing-mode requires a hyper-smearing architecture")
+    if args.residual_eta_mode == "hyper" and (args.architecture not in {"hyper-residual", "defect-hyper-residual"}
+                                             or args.residual_n_pt < 1):
+        p.error("residual-eta-mode=hyper requires a hyper-residual architecture with residual-n-pt >= 1")
     if args.residual_mode == "class" and args.architecture != "defect-hyper-residual":
         p.error("residual-mode=class requires architecture=defect-hyper-residual")
     if args.hyper_smearing_mode in {"class", "per_site"} and args.architecture != "defect-hyper-smearing":
@@ -193,8 +203,8 @@ def _distributed(args):
     world_size = int(os.environ.get("WORLD_SIZE", "1"))
     if world_size == 1:
         return None
-    if args.phase != "train":
-        raise SystemExit("distributed runs train only; evaluate with a single process")
+    if args.phase == "evaluate":
+        raise SystemExit("distributed runs train or measure; evaluate with a single process")
     if args.device == "cuda":
         local_rank = int(os.environ.get("LOCAL_RANK", "0"))
         torch.cuda.set_device(local_rank)
@@ -249,8 +259,12 @@ def _profiled_step(trainer, path):
     return metrics
 
 
-def _thermalized_cfgs(directory, config, ladder, rank, world_size):
-    """This rank's chains from a main_pt_obc.py cache, after checking it describes this run."""
+def _thermalized_cfgs(directory, config, ladder, rank, world_size, same_ladder=True):
+    """This rank's chains from a main_pt_obc.py cache, after checking it describes this run.
+
+    same_ladder=False accepts a cache thermalized on another ladder (a measurement re-equilibrates
+    the chains with its warmup sweeps).
+    """
     if not (directory / "DONE").exists():
         raise ValueError(f"{directory} is not a completed configuration cache")
     key = json.loads((directory / "meta.json").read_text())["key"]
@@ -261,12 +275,39 @@ def _thermalized_cfgs(directory, config, ladder, rank, world_size):
     for name, value in expected.items():
         if key.get(name) != value:
             raise ValueError(f"configuration cache {name}: cached {key.get(name)!r}, this run {value!r}")
-    if not torch.allclose(torch.tensor(key["parameter_ladder"], dtype=torch.float64), ladder.cpu(), rtol=0, atol=1e-12):
+    cached = torch.tensor(key["parameter_ladder"], dtype=torch.float64)
+    if same_ladder and not torch.allclose(cached, ladder.cpu(), rtol=0, atol=1e-12):
         raise ValueError("configuration cache was thermalized on another ladder")
     payload = torch.load(directory / f"rank_{rank:03d}.pt", map_location="cpu", weights_only=True)
     if int(payload["rank"]) != rank:
         raise ValueError(f"configuration cache file of rank {payload['rank']} read by rank {rank}")
     return payload["cfgs"]
+
+
+def _measure(trainer, args, config, argv, rank, world_size, distributed):
+    """--epochs sweeps, each followed by the PINN residual of every chain; one metrics line per sweep."""
+    path = args.output_dir / "metrics.jsonl"
+    if rank == 0:
+        if path.exists() and path.stat().st_size:
+            raise FileExistsError(f"Refusing to overwrite the measurement in {args.output_dir}")
+        (args.output_dir / "config.json").write_text(json.dumps(config, indent=2) + "\n")
+        (args.output_dir / "run_info.json").write_text(json.dumps(_run_info(argv, world_size), indent=2) + "\n")
+    output = path.open("w") if rank == 0 else None
+    try:
+        for epoch in range(args.epochs):
+            start_time = time.perf_counter()
+            metrics = trainer.measure()
+            line = json.dumps({"epoch": epoch + 1, **metrics, "epoch_s": round(time.perf_counter() - start_time, 3)})
+            if rank == 0:
+                output.write(line + "\n")
+                output.flush()
+                print(line, flush=True)
+    finally:
+        if output is not None:
+            output.close()
+        if distributed:
+            dist.barrier()
+            dist.destroy_process_group()
 
 
 def _learning_rate(lr, args, epoch):
@@ -296,6 +337,17 @@ def main(argv=None):
         config = {key: value for key, value in vars(args).items() if not isinstance(value, Path)}
         config["time_normalization"] = "unit_interval"
         field, pars, mask = build_cnf(config, device)
+        payload = None
+    if args.phase == "measure":
+        # The field and its lattice from the checkpoint; the ladder, the sweeps and the chains are this run's.
+        if config["domain"] != "defect" and args.init_cfgs is not None:
+            raise SystemExit("--init-cfgs needs a defect field")
+        values = args.parameter_ladder or torch.linspace(args.parameter_min, args.parameter_max, args.replicas,
+                                                         dtype=torch.float64).tolist()
+        config = {**config, "phase": "measure", "field_checkpoint": str(args.checkpoint),
+                  "field_epoch": payload.get("epoch"), "replicas": args.replicas,
+                  "parameter_min": float(values[0]), "parameter_max": float(values[-1]),
+                  "parameter_ladder": [float(v) for v in values], "warmup": args.warmup, "epochs": args.epochs}
         payload = None
     if distributed and config["replicas"] != world_size:
         raise SystemExit(f"one replica per rank: --replicas {config['replicas']} on {world_size} ranks")
@@ -331,7 +383,8 @@ def main(argv=None):
             if not distributed:
                 raise SystemExit("--init-cfgs needs one replica per rank under torchrun")
             # A new trainer has rank r's chains at ladder[r], as in the thermalization run.
-            cfgs = _thermalized_cfgs(args.init_cfgs, config, ladder, rank, world_size)
+            cfgs = _thermalized_cfgs(args.init_cfgs, config, ladder, rank, world_size,
+                                     same_ladder=args.phase != "measure")
             if tuple(cfgs.shape) != tuple(trainer.x.shape):
                 raise ValueError(f"cached chains {tuple(cfgs.shape)}, trainer chains {tuple(trainer.x.shape)}")
             trainer.x.copy_(cfgs.to(device=trainer.x.device, dtype=trainer.x.dtype))
@@ -342,6 +395,9 @@ def main(argv=None):
         result = evaluate(field, trainer, args)
         (args.output_dir / "evaluation.json").write_text(json.dumps(result, indent=2) + "\n")
         print(json.dumps(result), flush=True)
+        return
+    if args.phase == "measure":
+        _measure(trainer, args, config, argv, rank, world_size, distributed)
         return
     metrics_path = args.output_dir / "metrics.jsonl"
     if rank == 0 and metrics_path.exists() and metrics_path.stat().st_size:

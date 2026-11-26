@@ -139,7 +139,7 @@ class ExistingDrift(nn.Module):
             q = q + generate_Q(generate_omega(staples, cfgs[:, mu]), 3)
         return q
 
-    def _residual_generator(self, cfgs, t, mu, color, sites, lin_all, quad_all):
+    def _residual_generator(self, cfgs, t, mu, color, sites, lin_all, quad_all, eta_all=None):
         residual = self.residual
         bs = int(cfgs.shape[0])
         q = cfgs.new_zeros(bs, *cfgs.shape[2:-2], 3, 3)
@@ -148,7 +148,7 @@ class ExistingDrift(nn.Module):
         mask[:, mu] = sites.to(dtype=cfgs.real.dtype).view(1, *sites.shape, 1, 1)
         unit = torch.ones(bs, dtype=cfgs.real.dtype, device=cfgs.device)
         for step in range(self.steps):
-            _, C = residual.staple_sum(cfgs, mu, lin_all[:, step], quad_all[:, step], unit, step, mask)
+            _, C = residual.staple_sum(cfgs, mu, lin_all[:, step], quad_all[:, step], unit, step, mask, eta_all)
             q = q + generate_Q(generate_omega(C, cfgs[:, mu]), 3)
         return q
 
@@ -159,9 +159,10 @@ class ExistingDrift(nn.Module):
         elif t.numel() != cfgs.shape[0]:
             raise ValueError(f"t has {t.numel()} values, expected 1 or {cfgs.shape[0]}")
         delta = torch.ones_like(t)
-        return self.residual._coefficients(
-            t, delta, cfgs.shape[0], cfgs.real.dtype, cfgs.device
-        )[:2]
+        lin, quad, _, eta = self.residual._coefficients(
+            t, delta, cfgs.shape[0], cfgs.real.dtype, cfgs.device, with_eta=True
+        )
+        return lin, quad, eta
 
     def _generator(self, cfgs, t, mu, color, sites, rho, residual_coeffs):
         if self.architecture in {"smearing", "hyper-smearing"}:
@@ -438,18 +439,20 @@ class DefectResidualDrift(nn.Module):
         lower = sun.SUN_mul(sun.SUN_mul(sun.SUN_dagger(L[:, :, 3]), sun.SUN_dagger(L[:, :, 4])), L[:, :, 5])
         return upper, lower
 
-    def _staples(self, flat, plan, step):
+    def _staples(self, flat, plan, step, eta_all=None):
         """The oriented staples (B, 6, n, 3, 3) of the class's links, as ResidualNormalizingFlows._selected_staples."""
         raw = flat.index_select(1, plan["raw_ids"])
         if self.residual.n_pt:
             raw = raw * plan["keep"]
-            eta = self.residual.conv_eta[int(step), 0].to(dtype=flat.dtype).index_select(0, plan["needed_dir"])
+            # (needed, 3) static, or (B, needed, 3) per chain (eta_mode hyper)
+            eta = self.residual._conv_weights(step, 0, eta_all, flat.dtype, flat.device).index_select(
+                -2, plan["needed_dir"])
             update = None
             n_needed = plan["self_pos"].shape[0]
             for nu in range(3):
                 L = raw.index_select(1, plan["conv_pos"][:, nu].flatten()).unflatten(1, (n_needed, 6))
                 upper, lower = self._staple_pair(L)
-                term = eta[:, nu, None, None] * (upper + lower)
+                term = eta[..., nu, None, None] * (upper + lower)
                 update = term if update is None else update + term
             source = raw.index_select(1, plan["self_pos"]) + sun.SUN_dagger(update)
         else:
@@ -485,8 +488,9 @@ class DefectResidualDrift(nn.Module):
         if not plan["n"]:
             return flat, plan, None, None
         unit = torch.ones(bs, dtype=cfgs.real.dtype, device=cfgs.device)
-        lin_all, quad_all, _ = residual._coefficients(t, unit, bs, cfgs.real.dtype, cfgs.device)
-        steps = [(self._staples(flat, plan, step),) + self._site_coefficients(lin_all[:, step], quad_all[:, step], plan)
+        lin_all, quad_all, _, eta_all = residual._coefficients(t, unit, bs, cfgs.real.dtype, cfgs.device, with_eta=True)
+        steps = [(self._staples(flat, plan, step, eta_all),)
+                 + self._site_coefficients(lin_all[:, step], quad_all[:, step], plan)
                  for step in range(residual.steps)]
         return flat, plan, steps, unit
 

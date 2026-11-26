@@ -660,6 +660,35 @@ def path_gradient_loss(model, action_fn, U, t, volume=None, chunk_size=None, dir
     }
 
 
+def path_gradient_xi(model, action_fn, U, t, volume=None, chunk_size=None, directions_per_term=1):
+    """The PINN residual xi = (dS/dt - div F + F.grad S)/V alone, at frozen parameters.
+
+    Same xi as path_gradient_loss, without the link gradient and the loss: for measuring the PINN
+    variance of a trained field (the metric of the NEO-REX optimal ladder). Nothing requires grad,
+    so no graph is kept; chains go in chunks of chunk_size, as in training.
+    """
+    V = _volume(U, volume)
+    t = _as_time(t, U)
+    size = U.shape[0] if chunk_size is None else int(chunk_size)
+    parts = []
+    with _frozen_parameters(model):
+        for start in range(0, U.shape[0], size):
+            Uc, tc = U[start:start + size].detach(), t[start:start + size]
+            if not hasattr(model, "divergence_terms"):
+                parts.append(path_gradient_residual(model, action_fn, Uc, tc, V)[0].detach())
+                continue
+            velocity = lie_tangent(Uc, model.drift(Uc, tc))
+            _, dSdt = torch.func.jvp(lambda time: action_fn(Uc, time), (tc,), (torch.ones_like(tc),))
+            if dSdt.shape != (Uc.shape[0],):
+                raise ValueError(f"action_fn must return one value per chain ({Uc.shape[0]},)")
+            _, FgradS = torch.func.jvp(lambda value: action_fn(value, tc), (Uc,), (velocity,))
+            xi = (dSdt + FgradS) / V
+            for term in model.divergence_terms(tc, directions_per_term):
+                xi = xi - term(Uc) / V
+            parts.append(xi.detach())
+    return torch.cat(parts)
+
+
 def integrate_flow(U, t0, t1, model, n_steps=32):
     """Integrate a time-dependent left SU(3) flow with CF4 and its Haar log-Jacobian.
 
