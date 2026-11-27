@@ -442,7 +442,10 @@ class DDOperators:
 
 class BlockTwoFlavour(TwoFlavourWilson):
     """S_bl = phi^dag (D_bl_hat^dag D_bl_hat)^-1 phi: TwoFlavourWilson with the block operator
-    (one global solve covers all blocks), force restricted to the active links."""
+    (one global solve covers all blocks), force restricted to the active links. The refresh
+    phi = D_bl_hat^dag eta is exact (no solve), so unlike `SchurTwoFlavour.refresh` there is no
+    solve for the convergence policy to judge; like it, the previous phi and eta^dag eta are
+    cleared first (`TwoFlavourWilson._clear_refresh`)."""
 
     def __init__(self, kappa, blocks, time_sign=-1.0, **kwargs):
         self.blocks = blocks
@@ -473,13 +476,17 @@ class SchurTwoFlavour(ActionTerm):
     and refinements (correction passes after the first CGNE pass, summed over solves);
     `reset_stats()` zeroes them. After every solve the residual is compared with
     `convergence_limit(tol)` = 10 max(tol, 1e3 eps): `on_unconverged` "raise" (default) raises
-    a RuntimeError naming the kind ("refresh": the block solves of R eta; "action"; "force"),
-    "warn" warns once per kind, "ignore" only counts. Every solve goes through `_solve(op, b, tol)`
-    (looked up on the instance at call time, so a wrapper such as main_hmc's SolveTimer sees it).
+    a RuntimeError naming the kind ("action"; "force"), "warn" warns once per kind, "ignore" only
+    counts. The REFRESH (the two block solves of R eta) raises whatever the policy: an unconverged
+    R eta is not drawn from exp(-S_R) while the cached S_R(U) = eta^dag eta assumes it is, so the
+    Metropolis step would be biased with no visible sign; and `refresh` forgets the previous phi_R
+    and S_R(U) before solving (`_clear_refresh`), so a failed refresh leaves nothing usable
+    (action, force and action_difference then raise until the next refresh). Every solve goes
+    through `_solve(op, b, tol)` (looked up on the instance at call time, so a wrapper such as
+    main_hmc's SolveTimer sees it).
     """
 
     _count = TwoFlavourWilson._count
-    _check_converged = TwoFlavourWilson._check_converged
 
     def __init__(self, kappa, blocks, time_sign=-1.0, solver_tol=1e-10, action_tol=None, max_iter=5000,
                  on_unconverged="raise"):
@@ -504,6 +511,22 @@ class SchurTwoFlavour(ActionTerm):
         self.stats = {"refresh_calls": 0, "action_calls": 0, "force_calls": 0, "solves": 0,
                       "cg_iterations": 0, "cg_iterations_per_sample": None, "last_iterations": None,
                       "last_residual": None, "unconverged_solves": 0, "refinements": 0}
+
+    #    __
+    # <(o )___      the heat bath is never approximate
+    #  ( ._> /
+    #   `---'
+    def _check_converged(self, result, tol=None, kind=None):
+        """`TwoFlavourWilson._check_converged` with `on_unconverged`, except for the refresh solves,
+        which always raise (class doc)."""
+        TwoFlavourWilson._check_converged(self, result, tol, kind, policy="raise" if kind == "refresh" else None)
+
+    def _clear_refresh(self):
+        """Forget phi_R and the cached S_R(U_refresh) = eta^dag eta (`refresh` calls it first)."""
+        self.phi = None
+        self._refresh_links = None
+        self._refresh_version = None
+        self._refresh_action = None
 
     def _solve(self, op, b, tol):
         """D^-1 b for a `WilsonDirac` op (the full or the block operator): `solve_d_system` (even-odd
@@ -543,7 +566,9 @@ class SchurTwoFlavour(ActionTerm):
         self.stats["refresh_calls"] += 1
 
     def refresh(self, U, generator=None):
-        """phi_R = R eta, eta complex Gaussian on dOmega*; S_R(U) = eta^dag eta."""
+        """phi_R = R eta, eta complex Gaussian on dOmega*; S_R(U) = eta^dag eta. The previous state
+        is cleared first and an unconverged block solve raises whatever the policy (class doc)."""
+        self._clear_refresh()
         ops = self.operators(U, self.action_tol)
         eta = self._draw_eta(U, generator)
         self.phi = self._as("refresh", ops.R, eta)
@@ -723,9 +748,13 @@ class DDHMC(HMC):
             factor 2.
         None: no translation (cycle = trajectory); the only option allowed with a defect, and
             then only the active links of the fixed grid move (not ergodic on its own).
-    n_regular: the regular cycles after each random vector ("luscher" and "odometer"; ignored
-        otherwise). Raises ValueError if the blocks have no active link (a block size 2 in some
-        direction, module doc).
+    n_regular: the regular cycles after each random vector ("luscher" and "odometer"; must be left
+        None otherwise, and the attribute is then None). Raises ValueError if the blocks have no
+        active link (a block size 2 in some direction, module doc).
+    Attribute `luscher_step`: the regular diagonal step v of appendix C, eq. (C.2), the shift of
+    every regular cycle of "luscher" (`luscher_translation_step(block_size, n_regular + 1)`, so
+    (2, 2, 2, 2) for 8^4 blocks with the default n_regular = 3); None for the other schemes
+    ("odometer" shifts by differences of `block_offset`, not by a fixed step).
     State of the "luscher"/"odometer" sequence: `self._k` (position in the period), `self._offset`
     (B, D) (total offset from the last random vector).
     """
@@ -741,13 +770,17 @@ class DDHMC(HMC):
                              "direction freezes every link, fig. 2 of hep-lat/0409106): use blocks >= 4 "
                              "in every direction")
         bs = blocks.block_size
+        self.n_regular, self.luscher_step = None, None
         if translation == "odometer":
             self.n_regular = math.prod(bs) - 1 if n_regular is None else int(n_regular)
-        else:
+        elif translation == "luscher":
             self.n_regular = luscher_translation_step(bs)[0] - 1 if n_regular is None else int(n_regular)
-        if self.n_regular < 0:
+        elif n_regular is not None:
+            raise ValueError(f"n_regular is for translation 'luscher' or 'odometer', not {translation!r}")
+        if self.n_regular is not None and self.n_regular < 0:
             raise ValueError("n_regular must be >= 0")
-        self.luscher_step = luscher_translation_step(bs, self.n_regular + 1)[1]
+        if translation == "luscher":
+            self.luscher_step = luscher_translation_step(bs, self.n_regular + 1)[1]
         self._k = 0
         self._offset = None
 

@@ -188,6 +188,8 @@ class LuscherSchemeTest(unittest.TestCase):
             self.assertAlmostEqual(bd.active_fraction, bd.expected_active_fraction(), places=14)
         self.assertAlmostEqual(b6.active_fraction, 4 * 5 * 4 ** 3 / (4 * 6 ** 4), places=14)
         self.assertEqual(round(100 * b6.active_fraction), 25)
+        # 12^4: (b - 1)(b - 2)^3 / b^4 = 11 * 10^3 / 12^4 = 0.5305 (derived, not a hard-coded decimal)
+        self.assertAlmostEqual(b12.active_fraction, 11 * 10 ** 3 / 12 ** 4, places=14)
         self.assertGreater(b12.active_fraction, 0.5)
         b10 = BlockDecomposition(Geometry(4, 20, 20, 2), 10)
         self.assertLess(b10.active_fraction, 0.5)
@@ -348,6 +350,125 @@ class LuscherCycleTest(unittest.TestCase):
             f"plaquette {mean_plaquette(plaquette_fields(U, 2), 3).mean().item():.4f}")
         self.assertLess(abs(m - 1.0), 4 * e)
         self.assertGreater(acc, 0.7)
+
+
+# o---o---o   U'(n) = U(n - s), one site at a time
+# |   |   |
+# o---o---o
+def gather_translate(U, shifts):
+    """U'(n) = U(n - s) per chain by index arithmetic (no torch.roll, independent of `translate`)."""
+    B, D = U.shape[0], U.shape[1]
+    lattice = U.shape[2:2 + D]
+    out = torch.empty_like(U)
+    for b in range(B):
+        idx = torch.meshgrid(*[(torch.arange(n) - int(shifts[b, mu])) % n for mu, n in enumerate(lattice)],
+                             indexing="ij")
+        out[b] = U[b][(slice(None),) + tuple(idx)]
+    return out
+
+
+class CycleOnHaarLinksTest(unittest.TestCase):
+    """`DDHMC.cycle` on Haar-random links (every translation then changes the field, unlike on cold
+    links), every scheme: the field handed to the trajectory is exactly U(n - s) with s the
+    documented shift of that cycle, the generator is consumed in the documented order (the random
+    vector, if any, before the trajectory), stats["shifts"] is s, and the inactive links of the
+    output (all links of a rejected chain) are those of the translated input. The expected shifts
+    are built from the documentation, not from `next_shifts`: "random" a fresh vector uniform on
+    the lattice every cycle (each component torch.randint(0, extent), the draw replayed from the
+    generator state); "luscher" (appendix C) a random vector then n - 1 diagonal steps v = b / n,
+    n = min{10, b} / 2; "odometer" a random vector then the differences of consecutive block
+    offsets; None the zero vector and no draw. 2D SU(3), kappa 0.15, short trajectories: 16x16 with
+    8x8 blocks (n = 4, v = (2, 2): the sequence R v v v R v v v R) and 16x8 with unequal 8x4 blocks
+    (n = 2, v = (4, 2))."""
+
+    BETA, KAPPA = 5.0, 0.15
+
+    def expected_shifts(self, translation, k, bd, B, gen_state):
+        """(shift (B, D), generator state after it) of cycle k (0-based) from the documentation."""
+        lattice = bd.geometry.lattice
+        g = torch.Generator()
+        g.set_state(gen_state)
+        D = len(lattice)
+        if translation is None:
+            return torch.zeros(B, D, dtype=torch.long), g.get_state()
+        if translation == "random":
+            period = 1
+        elif translation == "luscher":
+            n = min(10, *bd.block_size) // 2
+            period = n
+        else:
+            period = math.prod(bd.block_size)
+        j = k % period
+        if j == 0:  # a uniform random vector, each component in [0, extent)
+            s = torch.stack([torch.randint(0, n, (B,), generator=g) for n in lattice], dim=1)
+            return s, g.get_state()
+        if translation == "luscher":
+            n = min(10, *bd.block_size) // 2
+            v = [math.floor(b / n + 0.5) for b in bd.block_size]  # nearest integer, halves up
+            return torch.tensor(v).expand(B, -1).clone(), g.get_state()
+
+        def offset(i):  # odometer: mixed radix, direction 0 fastest
+            o = []
+            for b in bd.block_size:
+                o.append(i % b)
+                i //= b
+            return torch.tensor(o)
+
+        return (offset(j) - offset(j - 1)).expand(B, -1).clone(), g.get_state()
+
+    def run_scheme(self, G, blocks, translation, n_cycles, seed):
+        bd = BlockDecomposition(G, blocks)
+        B = 3
+        U, gen = haar_links(G, B, seed)
+        ham = dd_hamiltonian(bd, self.BETA, self.KAPPA, n_block=1, n_gauge=1)
+        hmc = DDHMC(G, ham, tau=0.3, n_steps=1, translation=translation)
+        inputs = []
+        original = hmc.trajectory
+
+        def spy(V, generator=None):
+            inputs.append((V.clone(), generator.get_state()))
+            return original(V, generator)
+
+        hmc.trajectory = spy  # instance attribute: what cycle calls
+        inactive = (bd.link_mask(~bd.active_links, U) > 0).expand_as(U)
+        applied = []
+        for k in range(n_cycles):
+            want, state_after = self.expected_shifts(translation, k, bd, B, gen.get_state())
+            U_new, acc, _, st = hmc.cycle(U, gen)
+            V, state_at_trajectory = inputs[-1]
+            Ut = gather_translate(U, want)
+            self.assertTrue(torch.equal(st["shifts"].cpu(), want), msg=f"{translation} cycle {k}")
+            self.assertTrue(torch.equal(V, Ut), msg=f"{translation} cycle {k}: the trajectory got another field")
+            self.assertTrue(torch.equal(state_at_trajectory, state_after), msg=f"{translation} cycle {k}")
+            self.assertTrue(torch.equal(U_new[inactive], Ut[inactive]))
+            for b in range(B):
+                if not acc[b]:
+                    self.assertTrue(torch.equal(U_new[b], Ut[b]))
+                moved = bool((want[b] % torch.tensor(G.lattice) != 0).any())
+                self.assertEqual(not torch.equal(V[b], U[b]), moved)  # Haar links: any shift is visible
+            applied.append(want[0].tolist())
+            U = U_new
+        return hmc, applied
+
+    def test_every_scheme(self):
+        G16, G16x8 = Geometry(2, 16, 16, 3), Geometry(2, 16, 8, 3)
+        cases = ((G16, 8, "random", 3, 151), (G16, 8, None, 2, 152), (G16, 8, "luscher", 9, 153),
+                 (G16, 8, "odometer", 5, 154), (G16x8, (8, 4), "luscher", 4, 155),
+                 (G16x8, (8, 4), "odometer", 4, 156))
+        for G, blocks, translation, n_cycles, seed in cases:
+            with self.subTest(lattice=G.lattice, blocks=blocks, translation=translation):
+                hmc, applied = self.run_scheme(G, blocks, translation, n_cycles, seed)
+                say(f"{G.lattice} blocks {blocks} {translation}: shifts of chain 0 {applied}")
+                if translation == "luscher":  # appendix C: R, then n - 1 steps v, then R, ...
+                    n, v = (4, [2, 2]) if G is G16 else (2, [4, 2])
+                    self.assertEqual((hmc.n_regular, list(hmc.luscher_step)), (n - 1, v))
+                    for k, s in enumerate(applied):
+                        if k % n:
+                            self.assertEqual(s, v, msg=f"cycle {k}")
+                if translation is None:
+                    self.assertEqual(applied, [[0, 0]] * n_cycles)
+                if translation == "random":
+                    self.assertGreater(len({tuple(s) for s in applied}), 1)
 
 
 if __name__ == "__main__":

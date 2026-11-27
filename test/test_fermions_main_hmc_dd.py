@@ -65,7 +65,7 @@ class MainHMCDDTest(unittest.TestCase):
                 MAIN.main(base + ["--n-traj", "6", "--out", str(full)])
                 rows = _rows(full / "observables.csv")
                 self.assertEqual(len(rows), 7 * 2)
-                self.assertEqual(list(rows[0].keys()), list(MAIN.OBS_FIELDS))
+                self.assertEqual(list(rows[0].keys()), list(MAIN.OBS_FIELDS) + ["shift_0", "shift_1"])
                 cols = read_observables(full / "observables.csv")
                 np.testing.assert_allclose(cols["exp_mdH"], np.exp(-cols["dH"]), rtol=1e-12)
                 self.assertTrue(np.all(cols["solves"] > 0) and np.all(cols["cg_iter"] > 0))
@@ -90,6 +90,9 @@ class MainHMCDDTest(unittest.TestCase):
                                  cost["schur"]["cg_iterations"] + cost["block"]["cg_iterations"])
                 self.assertEqual(meta["parameters"]["dd_blocks"], [4, 4])
                 self.assertEqual(meta["summary"]["n_traj_measured"], 6)
+                self.assertEqual(meta["run"]["obs_fields"], list(rows[0].keys()))
+                self.assertEqual(meta["summary"]["dd_shifts"]["rows"], 12)
+                self.assertGreater(meta["summary"]["dd_shifts"]["translated_fraction"], 0.0)
                 state = load_state(full / "checkpoint")[1]["extra"]
                 self.assertEqual(state["dd"], {"blocks": [4, 4], "translation": translation})
                 self.assertEqual(set(state["dd_state"]), {"k", "offset"})
@@ -110,29 +113,104 @@ class MainHMCDDTest(unittest.TestCase):
                 a, b = _rows(full / "observables.csv"), _rows(lost / "observables.csv")
                 self.assertNotEqual([r["plaquette"] for r in a[6:]], [r["plaquette"] for r in b[6:]])
 
+    def test_bitwise_resume_random_and_none(self):
+        """An interrupted run resumed is bitwise the uninterrupted one also with --dd-translation
+        random (a fresh vector from the run generator every cycle) and none (no draw): rows, shift
+        columns and final links."""
+        for translation in ("random", "none"):
+            with self.subTest(translation=translation), contextlib.redirect_stderr(io.StringIO()):
+                base = DD + ["--dd-translation", translation, "--therm", "1", "--checkpoint-every", "2"]
+                full, part = self.tmp / f"full_{translation}", self.tmp / f"part_{translation}"
+                MAIN.main(base + ["--n-traj", "5", "--out", str(full)])
+                MAIN.main(base + ["--n-traj", "2", "--out", str(part)])  # stops after 3 cycles
+                self.assertEqual(json.loads((part / "run_meta.json").read_text())["trajectories_done"], 3)
+                MAIN.main(base + ["--n-traj", "5", "--out", str(part), "--resume"])
+                a, b = _rows(full / "observables.csv"), _rows(part / "observables.csv")
+                self.assertEqual(len(a), 6 * 2)
+                self.assert_same_rows(a, b, DETERMINISTIC + ("shift_0", "shift_1"))
+                self.assertTrue(torch.equal(load_state(full / "checkpoint")[0], load_state(part / "checkpoint")[0]))
+                moved = any(r["shift_0"] != "0" or r["shift_1"] != "0" for r in a)
+                self.assertEqual(moved, translation == "random")
+
     def test_matches_the_library_loop(self):
         """The driver's chain is DDHMC.cycle on DDHMCHamiltonian(Schur, block x n_block_substeps,
-        gauge x n_gauge_substeps) with the run generator: bitwise the same dH and plaquettes."""
+        gauge x n_gauge_substeps) with the run generator: bitwise the same dH and plaquettes, and
+        the shift columns are the cycle's stats["shifts"]. Every level has its own number of steps
+        and the integrator list is not a palindrome, so a driver that swaps or reverses them fails."""
         out = self.tmp / "lib"
-        MAIN.main(DD + ["--dd-translation", "luscher", "--n-traj", "3", "--integrator", "omelyan,leapfrog,omelyan",
-                        "--out", str(out)])
+        argv = DD + ["--n-block-substeps", "3", "--dd-translation", "luscher", "--n-traj", "3",
+                     "--integrator", "leapfrog,omelyan,omelyan"]
+        MAIN.main(argv + ["--out", str(out)])
         got = read_observables(out / "observables.csv")
         G = Geometry(2, 8, 8, 3)
         gen = torch.Generator().manual_seed(11)
-        args = MAIN.parse_args(DD + ["--n-traj", "3"])
+        args = MAIN.parse_args(argv)
         U = MAIN.initial_links(args, G, torch.device("cpu"), gen)
         bd = BlockDecomposition(G, 4)
         kw = dict(solver_tol=1e-10, action_tol=None, max_iter=5000, on_unconverged="raise")
-        ham = DDHMCHamiltonian(5.0, 0.2, bd, n_block_substeps=2, n_gauge_substeps=2,
+        ham = DDHMCHamiltonian(5.0, 0.2, bd, n_block_substeps=3, n_gauge_substeps=2,
                                block_kwargs=dict(kw, reuse_guess=True), schur_kwargs=kw)
-        hmc = DDHMC(G, ham, tau=1.0, n_steps=2, integrator=["omelyan", "leapfrog", "omelyan"], translation="luscher")
-        dH, plaq = [], []
+        hmc = DDHMC(G, ham, tau=1.0, n_steps=2, integrator=["leapfrog", "omelyan", "omelyan"], translation="luscher")
+        dH, plaq, shifts = [], [], []
         for _ in range(3):
             U, _, d, st = hmc.cycle(U, gen)
             dH += d.tolist()
             plaq += st["plaquette"].tolist()
+            shifts += st["shifts"].tolist()
         self.assertEqual(got["dH"].tolist(), dH)
         self.assertEqual(got["plaquette"].tolist(), plaq)
+        self.assertEqual(np.stack([got["shift_0"], got["shift_1"]], axis=1).astype(int).tolist(), shifts)
+
+    #  ,_,
+    # (O,O)   watching every option on its way in
+    # (   )
+    # -"-"-
+    def test_driver_passes_every_setting(self):
+        """The driver builds the DD-HMC with exactly the settings it was given: every option at a
+        non-default value, distinct per level (steps Schur 1, block 3, gauge 2; two non-palindromic
+        integrator lists), the solver keyword arguments of both terms (tolerances, max_iter, policy,
+        reuse_guess, time sign) and with --fast the options of the fast and fused terms. Spied on the
+        DDHMC that main() builds (a dropped or hard-coded option fails)."""
+        built = []
+
+        class Spy(DDHMC):
+            def __init__(self, *a, **k):
+                super().__init__(*a, **k)
+                built.append(self)
+
+        base = LATTICE + ["--beta", "5.0", "--batch", "2", "--tau", "0.7", "--n-steps", "1", "--n-gauge-substeps", "2",
+                          "--device", "cpu", "--seed", "11", "--start", "hot", "--quiet", "--fermions", "wilson",
+                          "--kappa", "0.2", "--dd-blocks", "4,4", "--n-block-substeps", "3", "--time-sign", "1",
+                          "--solver-tol", "3e-11", "--action-tol", "2e-13", "--max-iter", "4321",
+                          "--on-unconverged", "warn", "--no-reuse-guess", "--n-traj", "1"]
+        cases = {"reference": (["--integrator", "leapfrog,omelyan,omelyan", "--dd-translation", "odometer"], None),
+                 "fused": (["--integrator", "omelyan,leapfrog,leapfrog", "--dd-translation", "luscher", "--fast",
+                            "--precision", "mixed", "--inner-tol", "3e-6", "--max-outer", "17", "--check-every", "7",
+                            "--colour-product", "broadcast", "--kernel", "loop", "--link-layout", "site"],
+                           dict(precision="mixed", inner_tol=3e-6, max_outer=17, check_every=7,
+                                colour_product="broadcast", kernel="loop", link_layout="site"))}
+        for name, (extra, fast) in cases.items():
+            with self.subTest(case=name):
+                built.clear()
+                with mock.patch.object(MAIN, "DDHMC", Spy):
+                    MAIN.main(base + extra + ["--out", str(self.tmp / name)])
+                self.assertEqual(len(built), 1)
+                hmc = built[0]
+                integrator = extra[1].split(",")
+                self.assertEqual(list(hmc.integrator), integrator)
+                self.assertEqual((hmc.tau, hmc.n_steps, hmc.translation), (0.7, 1, extra[3]))
+                ham = hmc.hamiltonian
+                self.assertEqual([n for _, n in ham.levels], [1, 3, 2])
+                self.assertEqual([terms[0] for terms, _ in ham.levels], [ham.schur, ham.block, ham.gauge])
+                self.assertEqual(ham.blocks.block_size, (4, 4))
+                for term in (ham.schur, ham.block):
+                    self.assertEqual((term.kappa, term.time_sign, term.solver_tol, term.action_tol, term.max_iter,
+                                      term.on_unconverged), (0.2, 1.0, 3e-11, 2e-13, 4321, "warn"), msg=type(term).__name__)
+                    if fast is not None:
+                        for key, value in fast.items():
+                            self.assertEqual(getattr(term, key), value, msg=f"{type(term).__name__}.{key}")
+                self.assertFalse(ham.block.reuse_guess)
+                self.assertEqual(ham.gauge.term.beta, 5.0)
 
     def test_resume_key(self):
         out = self.tmp / "dd"

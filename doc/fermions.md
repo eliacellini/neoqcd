@@ -816,8 +816,15 @@ as `~active_links` are converted on every call; the cached tensors are shared, n
 place). `SchurTwoFlavour` has the stats keys of `TwoFlavourWilson` (`refresh_calls`,
 `action_calls`, `force_calls`, `solves`, `cg_iterations`, `cg_iterations_per_sample`,
 `last_iterations`, `last_residual`, `unconverged_solves`; the old `iterations` key is gone), plus
-`refinements` (below), and its `on_unconverged` policy (§5b, convergence policy; kinds `refresh`
-for the two block solves of R η, `action`, `force`). Every solve goes through the instance's
+`refinements` (below), and its `on_unconverged` policy (§5b, convergence policy) for the kinds
+`action` and `force`. The refresh (kind `refresh`, the two block solves of R η) raises on an
+unconverged solve whatever the policy (since 2026-11-27): an inexact R η is not drawn from
+exp(−S_R) while the cached S_R(U) = η†η assumes it is, so "warn"/"ignore" would bias the Metropolis
+step with no visible sign. `refresh` also clears φ_R and the cached S_R(U) before solving, so a
+failed refresh leaves nothing usable (action, force and action difference raise until the next
+refresh); the same in `FastSchurTwoFlavour`. The block terms' refresh φ = D̂_bl†η needs no solve
+(nothing for the policy to judge) and clears its state first too (`TwoFlavourWilson._clear_refresh`,
+shared by every Wilson term). Every solve goes through the instance's
 `_solve(op, b, tol)` (`DDOperators(..., solver=...)`), so `main_hmc.py`'s `SolveTimer` wraps it as
 for the other terms. Per trajectory: refresh 2 block solves, Metropolis 1 full solve, every Schur
 force 2 full solves, every block force 1 block solve.
@@ -872,15 +879,19 @@ classes).
   so this equals the reference's hop through the cut links term by term, and no cut-link operator
   is gathered. The force is −2κ `HalfLatticeWilson.hopping_derivative`(ζ, x) with
   ζ = γ5 D⁻¹ γ5 χ, masked. The full operator (and its complex64 copy) is cached per links tensor;
-  the block operator is built in the refresh only. Extra stats `cg_loop_iterations`,
+  the block operator is needed in the refresh only: inside `FastDDHMCHamiltonian` it is the block
+  term's cached operator (`block_source`, used when both terms would build the same operator:
+  class, kernel, layout, κ, time sign, colour product; checked at every call), so one block
+  operator is built per refresh configuration instead of one per term; otherwise it is built for
+  the refresh. Extra stats `cg_loop_iterations`,
   `outer_iterations`, `double_applications`; `kernel` (`off` or a fused kernel), `link_layout`,
   `strict`.
 - `FastDDHMCHamiltonian(beta, kappa, blocks, ..., fast_kwargs={precision, check_every, inner_tol,
   max_outer, colour_product}, kernel="off", link_layout="soa", strict=False, fast_schur=True)`: both
   terms fast (`fast_schur=False` keeps the reference Schur term); the levels, masks and
   translations are those of `DDHMCHamiltonian` / `DDHMC`.
-- Memory: up to three gathered link copies (2 × the gauge field each: the Schur term's full
-  operator, the block term's operator, the temporary block operator of the refresh), each with its
+- Memory: two gathered link copies (2 × the gauge field each: the Schur term's full operator and
+  the block operator shared by both terms; three if the terms do not share it), each with its
   `soa` copy under the fused kernel and a complex64 copy with mixed precision.
 - Measured on the Mac CPU (one thread, complex128, one DD cycle, B = 2, τ = 0.5, Schur 2 × block 2
   × gauge 2 steps, luscher translation, Haar start; speed-up over the reference in brackets):
@@ -915,9 +926,15 @@ fermions and `--kappa-heavy` are refused with a message. Each trajectory is `DDH
   `max_residual` cover both terms (with `--precision mixed`, `cg_iter` is the real cost of both:
   complex64 loop plus complex128 outer applications, without the Schur term's D̂ application per
   pass for its residual; `max_residual` mixes the block term's normal-equation residual and the
-  Schur term's D-system residual, see above);
+  Schur term's D-system residual, see above); plus `shift_0`, …, `shift_{D−1}`, the translation of
+  the replica's field before its trajectory (U'(n) = U(n − shift), `stats["shifts"]` of
+  `DDHMC.cycle`); a DD run started before these columns resumes without them;
+- run_meta.json `summary.dd_shifts`: rows, the fraction of measured cycles with a nonzero shift and
+  the mean |shift| per direction;
 - run_meta.json `run.dd`: blocks, blocks per direction, translation, `n_regular` and
-  `luscher_step`, `active_fraction` (measured) and `expected_active_fraction` (the paper's
+  `luscher_step` (the attributes of `DDHMC`: the regular diagonal step v of eq. (C.2) for
+  `"luscher"`, None for the other schemes; `n_regular` None for random and none),
+  `active_fraction` (measured) and `expected_active_fraction` (the paper's
   formula), the number of Schur components, the levels (term classes and substeps), and
   `cost_this_process` (the integer counters of the Schur and of the block term since the process
   started: the split of solves and iterations between global and block solves);
@@ -938,7 +955,10 @@ repo convention.
 **Validation** (`test_fermions_ddhmc.py`, CPU, complex128; fast suite under a minute):
 - geometry and masks;
 - the dense factorisation det D = det D_Ω det D_Ω* det R (modulus and phase), on 2D 4×4 and
-  8×8 with SU(3) and SU(2), for time_sign = ∓1, and on 4^4 behind `NEOQCD_SLOW`;
+  8×8 with SU(3) and SU(2), for time_sign = ∓1, with unequal blocks (16×8 with 8×4 blocks, 8×16
+  with 4×8), and on 4^4 and on 8×4³ SU(2) with 4×2×2×2 blocks behind `NEOQCD_SLOW`;
+- unequal blocks: masks, active links per direction against a_μ (both orientations in 2D, 4×2×2×2
+  on 8×4³ with no active link);
 - R⁻¹ checked against the dense inverse;
 - stochastic determinant ratios for both terms;
 - forces checked against finite differences (2D and 4D 8^4 SU(2)) and against autograd on every
@@ -950,12 +970,17 @@ repo convention.
   and the stats keys (with `plaquette`) are present;
 - translation coverage over all translations, and the `"odometer"` period;
 - behind `NEOQCD_SLOW`, DD-HMC with `"random"` and with `"luscher"` translations against plain HMC
-  and the exact-determinant Metropolis on 2D 8×8, κ = 0.22 (~20 min).
+  and the exact-determinant Metropolis on 2D 8×8, κ = 0.22 (~20 min on one core; its five
+  independent ensembles run in parallel worker processes when several CPUs are available, the same
+  numbers: 17 min on a Leonardo node shared with other tests). Run of 2026-11-27 (after the
+  D-system solver change): ⟨P⟩ DD random 0.3647(9), luscher 0.3624(13), HMC 0.3656(12), exact
+  0.3638(22), quenched 0.3530(13); ⟨log det⟩ DD 3.0290(91) and 3.0097(123), HMC 3.0361(118), exact
+  3.0224(225), quenched 2.9119(132); ⟨e^{−ΔH}⟩ 0.9995(4) and 0.9999(3).
 
 - `BookkeepingTest`: the mask cache (per device and dtype, temporaries not cached), the stats keys
   and counts of the Schur term, an instance wrapper of `_solve` seeing every solve, the
-  `on_unconverged` policy (raise, warn once per kind, ignore) and its route through
-  `DDHMCHamiltonian(schur_kwargs=...)`.
+  `on_unconverged` policy (raise, warn once per kind, ignore for action and force; the refresh
+  raises) and its route through `DDHMCHamiltonian(schur_kwargs=...)`.
 - `DSystemSolveTest`: near the critical κ (2D 8×8, κ = 0.254) plain CGNE leaves |b − D x|/|b|
   12-19 × tol, `solve_d_system` brings every sample within tol (recorded residual = the true one),
   a zero right-hand side stays zero, samples within tol after the first pass get no extra
@@ -973,7 +998,16 @@ repo convention.
   against the dense cut-link hops (1e-13), the force against autograd of the dense action on every
   active link (2e-15);
 - operator caches (on the unmasked links; `_version`; κ), stats, timer hook and policy of the fast
-  Schur term;
+  Schur term; fast and fused terms on unequal 8×4 blocks (2D 16×8);
+- `RefreshPolicyTest`: reference, fast and fused Schur terms under raise/warn/ignore: an unconverged
+  refresh raises in every case (no warning), φ_R and S_R(U) are cleared and every use raises;
+  action and force keep following the policy; the block terms' refresh does no solve and clears
+  its state when it fails half-way;
+- `SolveToleranceSiteTest`: the four tolerances set to four values, the solvers spied, one
+  trajectory of the reference, fast and fused Hamiltonians: Schur refresh and action at the Schur
+  action_tol, Schur force at its solver_tol, block action and force at the block term's own;
+- `SharedBlockOperatorTest`: one block operator per refresh configuration (Schur refresh and block
+  term share it), the cycle bitwise the one without sharing, no sharing between different operators;
 - `NearCriticalSolveTest`: the reviewer's near-critical cases (2D 8×8, U = exp(0.03 P), κ = 0.254
   and 0.248, B = 8; flagged before) with the default policy for the reference, fast double, fast
   `check_every = 1` and fast mixed: no solve flagged, every solve's D residual within its tolerance
@@ -984,15 +1018,20 @@ repo convention.
   the reference from the same generator: dH to 1e-8 (measured 3e-13 to 1e-12 in 2D, 6e-12 in 4D),
   the same accept decisions, links to 1e-10 (2D both time signs; 4D 8^4 SU(2) one short cycle);
 - behind `NEOQCD_SLOW`, fast against reference DD-HMC on 2D 8×8, κ = 0.22, 32 chains, 90 measured
-  luscher cycles (~6 min): ⟨e^{−ΔH}⟩ = 1 and the plaquette (measured: ⟨P⟩ 0.3639(14) fast,
-  0.3647(12) reference; ⟨e^{−ΔH}⟩ 0.9993(5) fast, 1.0011(5) reference);
+  luscher cycles (~6 min on the Mac, 19 min on a shared Leonardo core): ⟨e^{−ΔH}⟩ = 1 and the
+  plaquette (measured: ⟨P⟩ 0.3639(14) fast, 0.3647(12) reference; ⟨e^{−ΔH}⟩ 0.9993(5) fast,
+  1.0011(5) reference; the same on 2026-11-27);
 - `CudaDDTest` (skipped without CUDA, not yet run): masks on the GPU, DD cycles of the fast
   (`broadcast_sum`) and fused CUDA (`soa` double, `site` mixed) Hamiltonians against the reference
   on the same GPU, 2D 8×8 and 4D 8^4 SU(3).
 
 `test_fermions_main_hmc_dd.py` (CPU, ~20 s): outputs and run_meta of a DD run; bitwise resume
 mid-period for luscher and odometer, and a different chain when the sequence state is not
-restored; the driver's chain equals the library `DDHMC.cycle` loop bitwise; resume key (blocks,
+restored; bitwise resume with random and none; the driver's chain (non-palindromic integrator,
+different steps per level) equals the library `DDHMC.cycle` loop bitwise, shift columns included;
+every option reaches the DDHMC the driver builds (spied: steps per level, integrators, the
+tolerances, max_iter, policy, reuse_guess and time sign of both terms, the fast and fused options);
+resume key (blocks,
 translation, batch, plain vs DD, missing state); argument checks; `--fast`, `--kernel loop|cpu` and
 `--precision mixed` runs equal to the reference DD run (dH to 1e-8, the same accept pattern) with
 the mixed cost columns.
@@ -1011,6 +1050,11 @@ the mixed cost columns.
 - The per-period visiting distribution against the analytic count (3/64 and 1/3 above).
 - The 100-cycle balance against random vectors (8 chains).
 - 12 `"luscher"` cycles: ⟨e^{−ΔH}⟩ = 1, and inactive links bitwise equal to the translated input.
+- Every scheme on Haar links (`CycleOnHaarLinksTest`; 16×16 with 8×8 blocks, 16×8 with 8×4): the
+  field handed to the trajectory is U(n − s) computed by index arithmetic, with s rebuilt from the
+  documentation (random: the generator draw replayed; luscher: R v v v R …; odometer: differences of
+  block offsets; none: zero and no draw), the generator consumed in that order, `stats["shifts"]`
+  = s, inactive links and rejected chains equal to the translated input.
 
 **Limits.**
 - The block solves use a global CG on the block operator, not block-local solvers (reference and

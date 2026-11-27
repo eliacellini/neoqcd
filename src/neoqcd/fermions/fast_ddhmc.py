@@ -41,7 +41,9 @@ The hops between the colours use the FULL operator and site masks only:
 which is exactly the reference's hop through the cut links: the in-block hops join sites of one
 colour, so P_Omega H_in P_Omega* = 0 term by term (the masked sources contribute exact zeros), and
 no third operator (cut links) is gathered. Refresh: phi_R = P(v - D_bl^-1 D_dOmegaS D_bl^-1
-D_dOmega v), v = P eta (two block solves, the block operator built for the refresh only);
+D_dOmega v), v = P eta (two block solves; in a `FastDDHMCHamiltonian` the block operator is the
+block term's, cached on the same links, when both terms build the same one, else it is built for
+the refresh only);
 action: chi = P(phi_R - D^-1 D_dOmega phi_R); force: zeta = gamma_5 D^-1 gamma_5 chi and
 F_R = -2 kappa `HalfLatticeWilson.hopping_derivative`(zeta, x) masked to the active links (two full
 solves). The full operator (and its complex64 copy with mixed precision) is cached per links tensor
@@ -51,7 +53,8 @@ cg_loop_iterations, outer_iterations, double_applications) and `on_unconverged` 
 reference. With
 `kernel` != "off" the operators are `FusedHalfLatticeWilson` (kernel, link_layout, strict).
 
-`FastDDHMCHamiltonian` is `DDHMCHamiltonian` with these terms.
+`FastDDHMCHamiltonian` is `DDHMCHamiltonian` with these terms; it points the Schur term's refresh
+at the block term's cached block operator (`FastSchurTwoFlavour.block_source`).
 """
 
 import torch
@@ -157,6 +160,7 @@ class FastSchurTwoFlavour(SchurTwoFlavour):
         self._phi_h = None
         self._op_cache = None
         self._half_masks = {}
+        self.block_source = None  # a block term whose cached block operator the refresh may use
         self.precision = precision
         self.check_every = int(check_every)
         self.inner_tol = float(inner_tol)
@@ -228,8 +232,28 @@ class FastSchurTwoFlavour(SchurTwoFlavour):
         self._op_cache = (U, U._version, key, op)
         return op
 
+    def _shares_block_operator(self, term):
+        """True when `term` (a fast or fused block term) builds exactly the block operator this term
+        would: the same operator class and kernel options and the same kappa, time_sign,
+        colour_product and geometry (compared at call time, so a later change of either term's
+        parameters stops the sharing)."""
+        if self.kernel == "off":
+            same_class = isinstance(term, FastBlockTwoFlavour)
+        else:
+            same_class = (isinstance(term, FusedBlockTwoFlavour) and term.kernel == self.kernel
+                          and term.link_layout == self.link_layout and term.strict == self.strict)
+        return (same_class and term.blocks is self.blocks
+                and FastTwoFlavourWilson._same_key(term._operator_key()[:4], self._operator_key()[:4]))
+
     def block_operator(self, U):
-        """Half-lattice D_bl_hat on the block links U * inblock_mask (not cached: the refresh only)."""
+        """Half-lattice D_bl_hat on the block links U * inblock_mask (the refresh only). With
+        `block_source` set (`FastDDHMCHamiltonian` sets it to its block term) and the same operator
+        (`_shares_block_operator`), the block term's operator cached on U: the refresh of the block
+        term at the same links then reuses it instead of masking and converting the links again.
+        Otherwise built here (not cached)."""
+        src = self.block_source
+        if src is not None and self._shares_block_operator(src):
+            return src.operator(U)
         return self._half_lattice(U * self.blocks.link_mask(self.blocks.inblock_links, U))
 
     # ---- solves and hops -------------------------------------------------------------------------
@@ -299,7 +323,10 @@ class FastSchurTwoFlavour(SchurTwoFlavour):
 
     # ---- ActionTerm interface --------------------------------------------------------------------
     def refresh(self, U, generator=None):
-        """phi_R = R eta with the reference draw of eta (full lattice, masked to dOmega*)."""
+        """phi_R = R eta with the reference draw of eta (full lattice, masked to dOmega*); as the
+        reference, the previous state is cleared first and the refresh solves always raise when
+        unconverged (`SchurTwoFlavour` class doc)."""
+        self._clear_refresh()
         eta = self._draw_eta(U, generator)
         self._phi_h = self._as("refresh", self.R, U, self._split(eta))
         self._set_refresh(U, eta)
@@ -349,6 +376,8 @@ class FastDDHMCHamiltonian(DDHMCHamiltonian):
                                                          "strict": bool(strict)}
         super().__init__(beta, kappa, blocks, n_block_substeps=n_block_substeps, n_gauge_substeps=n_gauge_substeps,
                          time_sign=time_sign, block_kwargs=block_kwargs, schur_kwargs=schur_kwargs)
+        if self.fast_schur:  # one block operator per configuration for both terms (when they agree)
+            self.schur.block_source = self.block
 
     def _make_block(self, kappa, blocks, time_sign, kwargs):
         kwargs = dict(self.fast_kwargs, **kwargs)

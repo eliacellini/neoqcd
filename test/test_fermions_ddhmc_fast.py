@@ -5,6 +5,7 @@ compiler). CPU, complex128, seconds per test; statistical checks behind NEOQCD_S
 
 import os
 import unittest
+import warnings
 
 import torch
 
@@ -26,6 +27,7 @@ CPU_KERNEL, CPU_WHY = backend_status("cpu")
 
 G2 = Geometry(2, 8, 8, 3)  # 2D 8x8 SU(3), 4x4 blocks
 G4 = Geometry(4, 8, 8, 2)  # 4D 8^4 SU(2), 4^4 blocks
+G2_UNEQUAL = Geometry(2, 16, 8, 3)  # 2D 16x8 SU(3), 8x4 blocks (unequal extents per direction)
 TIGHT = dict(solver_tol=1e-12, action_tol=1e-12, max_iter=5000)
 
 
@@ -61,8 +63,8 @@ def rel(a, b):
 
 
 class FastBlockTermTest(unittest.TestCase):
-    def compare(self, geometry, kappa, time_sign, seed, label="", names=None):
-        bd = BlockDecomposition(geometry, 4)
+    def compare(self, geometry, kappa, time_sign, seed, label="", names=None, blocks=4):
+        bd = BlockDecomposition(geometry, blocks)
         U, _ = haar_links(geometry, 2, seed)
         inactive = (bd.link_mask(~bd.active_links, U) > 0).expand_as(U)
         ref = BlockTwoFlavour(kappa, bd, time_sign=time_sign, reuse_guess=False, **TIGHT)
@@ -103,6 +105,12 @@ class FastBlockTermTest(unittest.TestCase):
 
     def test_4d_su2(self):
         self.compare(G4, 0.12, -1.0, 20, "4D 8^4 SU(2)", FOUR_D_VARIANTS)
+
+    def test_unequal_blocks(self):
+        """Blocks 8x4 on 2D 16x8 (unequal extents per direction): the fast and fused terms equal the
+        reference."""
+        self.compare(G2_UNEQUAL, 0.2, -1.0, 25, "2D 16x8 SU(3), 8x4 blocks", ("fast double", "fused loop"),
+                     blocks=(8, 4))
 
     def test_per_chain_kappa(self):
         bd = BlockDecomposition(G2, 4)
@@ -164,8 +172,8 @@ def schur_variants():
 
 
 class FastSchurTermTest(unittest.TestCase):
-    def compare(self, geometry, kappa, time_sign, seed, label="", names=None):
-        bd = BlockDecomposition(geometry, 4)
+    def compare(self, geometry, kappa, time_sign, seed, label="", names=None, blocks=4):
+        bd = BlockDecomposition(geometry, blocks)
         U, _ = haar_links(geometry, 2, seed)
         inactive = (bd.link_mask(~bd.active_links, U) > 0).expand_as(U)
         ref = SchurTwoFlavour(kappa, bd, time_sign=time_sign, **TIGHT)
@@ -212,6 +220,12 @@ class FastSchurTermTest(unittest.TestCase):
 
     def test_4d_su2(self):
         self.compare(G4, 0.12, -1.0, 60, "4D 8^4 SU(2)", FOUR_D_VARIANTS)
+
+    def test_unequal_blocks(self):
+        """Blocks 8x4 on 2D 16x8: the fast and fused Schur terms (masks, hops, refresh, action,
+        force) equal the reference."""
+        self.compare(G2_UNEQUAL, 0.2, -1.0, 65, "2D 16x8 SU(3), 8x4 blocks", ("fast double", "fused loop"),
+                     blocks=(8, 4))
 
     def test_per_chain_kappa(self):
         bd = BlockDecomposition(G2, 4)
@@ -309,10 +323,11 @@ class FastSchurTermTest(unittest.TestCase):
         self.assertEqual(tuple(term.stats["cg_iterations_per_sample"].shape), (2,))
         with self.assertRaisesRegex(RuntimeError, "FastSchurTwoFlavour refresh: CG not converged"):
             FastSchurTwoFlavour(0.2, bd, max_iter=2).refresh(U, gen)
-        lax = FastSchurTwoFlavour(0.2, bd, max_iter=2, on_unconverged="ignore")
-        lax.refresh(U, gen)
+        lax = FastSchurTwoFlavour(0.2, bd, on_unconverged="ignore")
+        lax.refresh(U, gen)  # converged (an unconverged refresh raises whatever the policy: RefreshPolicyTest)
+        lax.max_iter = 2
         lax.force(U)
-        self.assertEqual(lax.stats["unconverged_solves"], 4)
+        self.assertEqual(lax.stats["unconverged_solves"], 2)
         self.assertGreater(lax.stats["last_residual"].max().item(), 1e-6)
         # the operator cache: the same links tensor reuses it, an in-place write or a new kappa do not
         op = term.full_operator(U)
@@ -443,6 +458,207 @@ class NearCriticalSolveTest(unittest.TestCase):
                 self.assertLess(err_S, 1e-11)  # measured 2e-14
                 self.assertLess(err_F, 1e-8)  # measured 1e-10 to 1e-9 (force solves at 1e-10, |D^-1| ~ 500)
                 self.assertEqual(term.stats["unconverged_solves"], 0)
+
+
+SCHUR_IMPLEMENTATIONS = (("reference", SchurTwoFlavour, {}), ("fast", FastSchurTwoFlavour, {}),
+                         ("fused loop", FastSchurTwoFlavour, {"kernel": "loop"}))
+
+
+# [:·:]  a fresh draw every refresh, never a stale one
+class RefreshPolicyTest(unittest.TestCase):
+    """The heat bath of the Schur term is never biased (2D 8x8 SU(3), 4x4 blocks, kappa 0.2). An
+    unconverged solve of the refresh phi_R = R eta raises under every `on_unconverged` policy,
+    and the failed refresh leaves no usable state (phi_R and the cached S_R = eta^dag eta are
+    cleared before the solves); the policy keeps governing the action and force solves. The block
+    terms' refresh phi = D_bl_hat^dag eta does no solve at all, and also clears its state first."""
+
+    def test_schur_refresh_raises_under_every_policy(self):
+        from neoqcd.fermions.pseudofermion import ON_UNCONVERGED, UnconvergedSolveWarning
+        bd = BlockDecomposition(G2, 4)
+        U, gen = haar_links(G2, 2, 85)
+        for name, cls, kw in SCHUR_IMPLEMENTATIONS:
+            for policy in ON_UNCONVERGED:
+                with self.subTest(variant=name, policy=policy):
+                    term = cls(0.2, bd, on_unconverged=policy, **kw)
+                    term.refresh(U, gen)  # converged: a usable state to go stale
+                    self.assertIsNotNone(term.phi)
+                    term.max_iter = 2
+                    with warnings.catch_warnings(record=True) as w:
+                        warnings.simplefilter("always")
+                        with self.assertRaisesRegex(RuntimeError, f"{cls.__name__} refresh: CG not converged") as ctx:
+                            term.refresh(U, gen)
+                    self.assertFalse([x for x in w if issubclass(x.category, UnconvergedSolveWarning)])
+                    if policy != "raise":
+                        self.assertIn(f"on_unconverged={policy!r}", str(ctx.exception))
+                    # nothing stale survives: no phi_R, no S_R(U_refresh), and every use raises
+                    self.assertIsNone(term.phi)
+                    self.assertIsNone(term._refresh_action)
+                    self.assertIsNone(term._refresh_links)
+                    self.assertEqual(term.stats["refresh_calls"], 1)
+                    term.max_iter = 5000
+                    for use in (lambda: term.action(U), lambda: term.force(U), lambda: term.action_difference(U, U)):
+                        with self.assertRaisesRegex(RuntimeError, "phi_R is not set"):
+                            use()
+                    # the policy still governs the action and force solves
+                    term.refresh(U, gen)
+                    term.max_iter = 2
+                    with warnings.catch_warnings(record=True) as w:
+                        warnings.simplefilter("always")
+                        if policy == "raise":
+                            with self.assertRaisesRegex(RuntimeError, "action: CG not converged"):
+                                term.action(U)
+                            with self.assertRaisesRegex(RuntimeError, "force: CG not converged"):
+                                term.force(U)
+                        else:
+                            self.assertTrue(bool(torch.isfinite(term.action(U)).all()))
+                            term.force(U)
+                    kinds = [str(x.message).split(":")[0].split()[-1] for x in w
+                             if issubclass(x.category, UnconvergedSolveWarning)]
+                    self.assertEqual(kinds, ["action", "force"] if policy == "warn" else [])
+
+    def test_block_refresh_needs_no_solve(self):
+        bd = BlockDecomposition(G2, 4)
+        U, gen = haar_links(G2, 2, 86)
+        for name, cls, kw in (("reference", BlockTwoFlavour, {}), ("fast", FastBlockTwoFlavour, {}),
+                              ("fused loop", FusedBlockTwoFlavour, {"kernel": "loop"})):
+            with self.subTest(variant=name):
+                term = cls(0.2, bd, max_iter=1, **kw)  # policy "raise", a budget no solve could meet
+                term.refresh(U, gen)
+                self.assertEqual((term.stats["solves"], term.stats["unconverged_solves"]), (0, 0))
+                self.assertIsNotNone(term.phi)
+
+                def broken(V):
+                    raise RuntimeError("operator failure")
+
+                term.operator = broken  # a refresh that fails half-way (instance attribute)
+                with self.assertRaisesRegex(RuntimeError, "operator failure"):
+                    term.refresh(U, gen)
+                self.assertIsNone(term.phi)
+                self.assertIsNone(term._refresh_action)
+                self.assertIsNone(term._refresh_links)
+
+
+class SolveToleranceSiteTest(unittest.TestCase):
+    """Every solve site uses its own tolerance. The four tolerances (block solver_tol and action_tol,
+    Schur solver_tol and action_tol) set to four different values, the solvers spied
+    (`ddhmc.solve_d_system` for the reference Schur term, `fast_ddhmc.cgne_d_system` for the fast
+    one, the CG of the block terms), one DD trajectory (refresh, three-level MD, Metropolis): the
+    Schur refresh (two block solves) and action (one full solve) at the Schur action_tol, its force
+    (two full solves) at the Schur solver_tol, the block action at the block action_tol and the
+    block force at the block solver_tol. Swapping any two tolerances, or the block and Schur
+    keyword sets, changes the recorded map."""
+
+    TOLS = {"block_force": 3e-11, "block_action": 7e-13, "schur_force": 2e-10, "schur_action": 5e-12}
+
+    def test_each_site_its_tolerance(self):
+        from unittest import mock
+        import neoqcd.fermions.ddhmc as ddhmc_mod
+        import neoqcd.fermions.fast as fast_mod
+        import neoqcd.fermions.fast_ddhmc as fast_ddhmc_mod
+        import neoqcd.fermions.pseudofermion as pf_mod
+        from neoqcd.fermions.ddhmc import BlockWilsonDirac
+        t = self.TOLS
+        bd = BlockDecomposition(G2, 4)
+        U, _ = haar_links(G2, 2, 87)
+        cut = (bd.link_mask(bd.cut_links, U) > 0).expand_as(U)
+
+        def op_kind(op):
+            """'block' or 'full' for a reference operator (WilsonDirac, or its even-odd form holding
+            it as .wilson) or a half-lattice one (zero cut links = the block operator)."""
+            w = getattr(op, "wilson", op)
+            if isinstance(w, ddhmc_mod.WilsonDirac):
+                return "block" if isinstance(w, BlockWilsonDirac) else "full"
+            return "block" if w.U[cut].abs().max().item() == 0.0 else "full"
+
+        expected = {("schur", "refresh", "block"): {t["schur_action"]}, ("schur", "action", "full"): {t["schur_action"]},
+                    ("schur", "force", "full"): {t["schur_force"]},
+                    ("block", "action", "block"): {t["block_action"]}, ("block", "force", "block"): {t["block_force"]}}
+        common = dict(n_block_substeps=2, n_gauge_substeps=1,
+                      block_kwargs={"solver_tol": t["block_force"], "action_tol": t["block_action"], "reuse_guess": False},
+                      schur_kwargs={"solver_tol": t["schur_force"], "action_tol": t["schur_action"]})
+        hams = {"reference": DDHMCHamiltonian(5.0, 0.2, bd, **common),
+                "fast": FastDDHMCHamiltonian(5.0, 0.2, bd, **common),
+                "fused loop": FastDDHMCHamiltonian(5.0, 0.2, bd, kernel="loop", **common)}
+        real = {"sds": ddhmc_mod.solve_d_system, "cgne": fast_ddhmc_mod.cgne_d_system, "cg": pf_mod.cg,
+                "lean": fast_mod.lean_cg}
+        for name, ham in hams.items():
+            with self.subTest(variant=name):
+                seen = {}
+
+                def note(term, kind, op, tol):
+                    seen.setdefault((term, kind, op_kind(op)), set()).add(float(tol))
+
+                def sds(op, b, tol, max_iter, info=None):
+                    note("schur", ham.schur._solve_kind, op, tol)
+                    return real["sds"](op, b, tol, max_iter, info)
+
+                def cgne(apply, apply_dagger, normal_solve, rhs, b2, tol, max_iter):
+                    note("schur", ham.schur._solve_kind, apply.__self__, tol)
+                    return real["cgne"](apply, apply_dagger, normal_solve, rhs, b2, tol, max_iter)
+
+                def block_cg(which):
+                    def spy(apply_normal, b, *args, **kwargs):
+                        note("block", ham.block._solve_kind, apply_normal.__self__, kwargs["tol"])
+                        return real[which](apply_normal, b, *args, **kwargs)
+                    return spy
+
+                with mock.patch.object(ddhmc_mod, "solve_d_system", sds), \
+                        mock.patch.object(fast_ddhmc_mod, "cgne_d_system", cgne), \
+                        mock.patch.object(pf_mod, "cg", block_cg("cg")), \
+                        mock.patch.object(fast_mod, "lean_cg", block_cg("lean")):
+                    hmc = DDHMC(G2, ham, tau=0.4, n_steps=1, translation=None)
+                    hmc.trajectory(U, torch.Generator().manual_seed(88))
+                say(f"{name}: solve sites and tolerances {sorted((k, sorted(v)) for k, v in seen.items())}")
+                self.assertEqual(seen, expected)
+
+
+class SharedBlockOperatorTest(unittest.TestCase):
+    """`FastDDHMCHamiltonian`: the Schur refresh takes the block term's cached block operator, so one
+    block operator is built per refresh configuration (not one per term); the trajectory is
+    bitwise the one without sharing; terms that would build different operators do not share."""
+
+    def test_one_block_operator_per_configuration(self):
+        bd = BlockDecomposition(G2, 4)
+        U0, _ = haar_links(G2, 2, 89)
+        for name, kw in (("fast", {}), ("fused loop", {"kernel": "loop"})):
+            with self.subTest(variant=name):
+                out = {}
+                for share in (True, False):
+                    ham = FastDDHMCHamiltonian(5.0, 0.2, bd, block_kwargs={"reuse_guess": False}, **kw)
+                    self.assertIs(ham.schur.block_source, ham.block)
+                    if not share:
+                        ham.schur.block_source = None
+                    built = []  # every half-lattice operator built by either term: (term, block or full)
+                    for label, term in (("schur", ham.schur), ("block", ham.block)):
+                        def counted(links, original=term._half_lattice, label=label):
+                            cut = (bd.link_mask(bd.cut_links, links) > 0).expand_as(links)
+                            built.append((label, "block" if links[cut].abs().max().item() == 0.0 else "full"))
+                            return original(links)
+
+                        term._half_lattice = counted
+                    ham.refresh(U0, torch.Generator().manual_seed(90))
+                    if share:  # built once for the Schur refresh, reused by the block refresh
+                        self.assertEqual(built, [("schur", "full"), ("block", "block")])
+                        self.assertIs(ham.schur.block_operator(U0), ham.block.operator(U0))
+                    else:  # one block operator per term
+                        self.assertEqual(built, [("schur", "full"), ("schur", "block"), ("block", "block")])
+                        self.assertIsNot(ham.schur.block_operator(U0), ham.block.operator(U0))
+                    hmc = DDHMC(G2, ham, tau=0.5, n_steps=1, translation="luscher")
+                    U, acc, dH, _ = hmc.cycle(U0, torch.Generator().manual_seed(91))
+                    out[share] = (U, dH, ham.schur.phi)
+                self.assertTrue(torch.equal(out[True][0], out[False][0]))
+                self.assertTrue(torch.equal(out[True][1], out[False][1]))
+                self.assertTrue(torch.equal(out[True][2], out[False][2]))
+        # different operators: no sharing (another colour product for the block term, a fused block
+        # term with a reference-path Schur kernel)
+        ham = FastDDHMCHamiltonian(5.0, 0.2, bd, block_kwargs={"colour_product": "broadcast"})
+        self.assertFalse(ham.schur._shares_block_operator(ham.block))
+        self.assertIsNot(ham.schur.block_operator(U0), ham.block.operator(U0))
+        fused_block = FusedBlockTwoFlavour(0.2, bd, kernel="loop")
+        self.assertFalse(FastSchurTwoFlavour(0.2, bd)._shares_block_operator(fused_block))
+        ham = FastDDHMCHamiltonian(5.0, 0.2, bd)
+        ham.block.kappa = 0.19  # a later change of one term's kappa stops the sharing
+        self.assertFalse(ham.schur._shares_block_operator(ham.block))
 
 
 def dd_hamiltonians(bd, kw, beta=5.0, kappa=0.2, substeps=2):

@@ -106,7 +106,34 @@ class GeometryTest(unittest.TestCase):
             nb = bd.interior_boundary.int() + torch.roll(bd.interior_boundary, 1, mu).int()
             self.assertTrue(torch.equal(bd.active_links[mu], same & (nb <= 1)))
         self.assertAlmostEqual(bd.active_fraction, bd.expected_active_fraction(), places=14)
+        # per direction: a_mu = (b_mu - 1)[b_mu > 2] prod_{nu != mu}(b_nu - 2) active links per block
+        b = bd.block_size
+        for mu in range(D):
+            a = (b[mu] - 1 if b[mu] > 2 else 0) * math.prod(b[nu] - 2 for nu in range(D) if nu != mu)
+            self.assertEqual(int(bd.active_links[mu].sum()), a * n_blocks, msg=f"{geometry.lattice} {b} mu={mu}")
         return bd
+
+    # o-->--o
+    # ^     |   blocks of any shape, plaquettes all the same
+    # |  P  v
+    # o--<--o
+    def test_unequal_blocks(self):
+        """Blocks of different extent per direction, both orientations in 2D (the larger block along
+        time or along space: a mix-up of the directions changes the per-direction counts) and
+        4x2x2x2 blocks on 8x4^3 (no active link: every link has a block extent 2 across it)."""
+        for g, b, per_dir in ((Geometry(2, 16, 8, 3), (8, 4), (4 * 7 * 2, 4 * 3 * 6)),
+                              (Geometry(2, 8, 16, 3), (4, 8), (4 * 3 * 6, 4 * 7 * 2)),
+                              (Geometry(4, 8, 4, 2), (4, 2, 2, 2), (0, 0, 0, 0))):
+            bd = self.check(g, b)
+            self.assertEqual(bd.block_size, b)
+            self.assertEqual(bd.n_blocks, tuple(n // x for n, x in zip(g.lattice, b)))
+            self.assertEqual(tuple(int(bd.active_links[mu].sum()) for mu in range(g.D)), per_dir)
+            say(f"{g.lattice} blocks {b}: active links per direction {per_dir}, "
+                f"|dOmega*| = {int(bd.exterior_boundary.sum())} of {g.volume} sites")
+        # 4x2x2x2: every site is on the interior boundary and every white site on dOmega*
+        bd = BlockDecomposition(Geometry(4, 8, 4, 2), (4, 2, 2, 2))
+        self.assertTrue(bool(bd.interior_boundary.all()))
+        self.assertTrue(torch.equal(bd.exterior_boundary, bd.white))
 
     def test_cases(self):
         for g, b in ((G4, 2), (G2_8, 4), (G2_4, 2), (Geometry(4, 8, 8, 2), 4), (Geometry(4, 16, 8, 2), (8, 4, 4, 4)),
@@ -136,7 +163,7 @@ class GeometryTest(unittest.TestCase):
 class FactorisationTest(unittest.TestCase):
     CASES = ((G2_4, 2, 0.2, 11), (G2_8, 4, 0.2, 12), (G4, 2, 0.12, 13))
 
-    def run_case(self, geometry, b, kappa, seed, time_sign=-1.0):
+    def run_case(self, geometry, b, kappa, seed, time_sign=-1.0, check_inverse=True):
         bd = BlockDecomposition(geometry, b)
         U, _ = haar_links(geometry, 1, seed)
         ops = DDOperators(U, kappa, bd, time_sign=time_sign, tol=1e-14)
@@ -165,15 +192,19 @@ class FactorisationTest(unittest.TestCase):
             self.assertLess((M1K[:, off] - eye[:, off]).abs().max().item(), 1e-13)
         ld_1K = torch.linalg.slogdet(M1K)[1].item()
         # R^-1 with one full solve against the dense inverse of R
-        MRinv = dense_matrix(_Wrapped(ops.R_inverse, geometry, bd.exterior_boundary))
-        inv_err = (MRinv - torch.linalg.inv(MR)).abs().max().item() / MRinv.abs().max().item()
+        # R^-1 with one full solve per column (the expensive part: optional for the big 4D case)
+        inv_err = float("nan")
+        if check_inverse:
+            MRinv = dense_matrix(_Wrapped(ops.R_inverse, geometry, bd.exterior_boundary))
+            inv_err = (MRinv - torch.linalg.inv(MR)).abs().max().item() / MRinv.abs().max().item()
         err = abs(ld - (ld_black + ld_white + ld_R))
-        say(f"{geometry.lattice} blocks {b}^{geometry.D} kappa {kappa}: log|det D| {ld:.12f}, "
+        say(f"{geometry.lattice} blocks {bd.block_size} kappa {kappa}: log|det D| {ld:.12f}, "
             f"black {ld_black:.6f} + white {ld_white:.6f} + R {ld_R:.6f} (dim {MR.shape[0]}), "
             f"mismatch {err:.2e}; log|det(1-K)| - log|det R| {abs(ld_1K - ld_R):.1e}; R^-1 rel. err {inv_err:.1e}")
         self.assertLess(err, 1e-10)
         self.assertLess(abs(ld_1K - ld_R), 1e-10)
-        self.assertLess(inv_err, 1e-11)
+        if check_inverse:
+            self.assertLess(inv_err, 1e-11)
         # the complex phase too: det D = det D_Omega det D_Omega* det R
         sd, sb = torch.linalg.slogdet(M)[0], torch.linalg.slogdet(Mb)[0]
         sR = torch.linalg.slogdet(MR)[0]
@@ -184,6 +215,25 @@ class FactorisationTest(unittest.TestCase):
 
     def test_2d_8x8_blocks_4(self):
         self.run_case(*self.CASES[1])
+
+    def test_unequal_blocks_2d(self):
+        """Blocks of different extent per direction, the larger one along time (16x8, 8x4 blocks) and
+        along space (8x16, 4x8 blocks): dense factorisation, R^-1 and the identity of 1 - K off
+        dOmega* as for cubic blocks."""
+        self.run_case(Geometry(2, 16, 8, 3), (8, 4), 0.2, 18)
+        self.run_case(Geometry(2, 8, 16, 3), (4, 8), 0.2, 19)
+
+    @unittest.skipUnless(SLOW, "4D dense checks of size 4096 (a few minutes): NEOQCD_SLOW=1")
+    def test_unequal_blocks_4d(self):
+        """4D 8x4^3 SU(2) with 4x2x2x2 blocks (unequal blocks in the 4D geometry, whose spatial
+        extents are equal: no active link, but the factorisation det D = det D_Omega det D_Omega*
+        det R holds for any decomposition); dense matrices of size 4096 (memory ~2 GB). Without the
+        dense R^-1 (2048 full solves at 1e-14: more than 25 min on one core), which the 2D cases
+        check."""
+        import time
+        t0 = time.perf_counter()
+        self.run_case(Geometry(4, 8, 4, 2), (4, 2, 2, 2), 0.12, 20, check_inverse=False)
+        say(f"4D unequal blocks: {time.perf_counter() - t0:.0f} s")
 
     def test_time_sign_plus_and_su2(self):
         """Periodic time boundary (time_sign = +1) and SU(2), 2D 4x4 with 2x2 blocks."""
@@ -493,28 +543,38 @@ class BookkeepingTest(unittest.TestCase):
         term = SchurTwoFlavour(self.KAPPA, self.bd, max_iter=2)
         with self.assertRaisesRegex(RuntimeError, "SchurTwoFlavour refresh: CG not converged"):
             term.refresh(U, gen)
-        term = SchurTwoFlavour(self.KAPPA, self.bd, max_iter=2, on_unconverged="warn")
+        # "warn" / "ignore" govern the action and force solves; the refresh (heat bath) always raises
+        # (test_fermions_ddhmc_fast.RefreshPolicyTest: every Schur implementation and policy)
+        term = SchurTwoFlavour(self.KAPPA, self.bd, on_unconverged="warn")
+        term.refresh(U, gen)  # converged
+        term.max_iter = 2
         with warnings.catch_warnings(record=True) as w:
             warnings.simplefilter("always")
-            term.refresh(U, gen)
             term.action(U)
             term.force(U)
             term.force(U)
+            with self.assertRaisesRegex(RuntimeError, "SchurTwoFlavour refresh: CG not converged"):
+                term.refresh(U, gen)
         kinds = [str(x.message).split(":")[0] for x in w if issubclass(x.category, UnconvergedSolveWarning)]
-        self.assertEqual(kinds, ["SchurTwoFlavour refresh", "SchurTwoFlavour action", "SchurTwoFlavour force"])
-        self.assertEqual(term.stats["unconverged_solves"], 2 + 1 + 4)
-        term = SchurTwoFlavour(self.KAPPA, self.bd, max_iter=2, on_unconverged="ignore")
+        self.assertEqual(kinds, ["SchurTwoFlavour action", "SchurTwoFlavour force"])
+        self.assertEqual(term.stats["unconverged_solves"], 1 + 4 + 1)
+        term = SchurTwoFlavour(self.KAPPA, self.bd, on_unconverged="ignore")
+        term.refresh(U, gen)
+        term.max_iter = 2
         with warnings.catch_warnings():
             warnings.simplefilter("error")
-            term.refresh(U, gen)
             term.action(U)
-        self.assertEqual(term.stats["unconverged_solves"], 3)
+        self.assertEqual(term.stats["unconverged_solves"], 1)
         self.assertGreater(term.stats["last_residual"].max().item(), 1e-6)
-        # through the Hamiltonian's kwargs, and the standalone operators still raise
+        # through the Hamiltonian's kwargs: the block refresh needs no solve, the Schur refresh raises;
+        # the standalone operators still raise
         ham = DDHMCHamiltonian(5.0, self.KAPPA, self.bd, schur_kwargs={"max_iter": 2, "on_unconverged": "ignore"},
                                block_kwargs={"max_iter": 2, "on_unconverged": "ignore"})
-        ham.refresh(U, gen)
-        self.assertEqual(ham.schur.stats["unconverged_solves"], 2)
+        with self.assertRaisesRegex(RuntimeError, "SchurTwoFlavour refresh: CG not converged"):
+            ham.refresh(U, gen)
+        self.assertEqual(ham.schur.stats["unconverged_solves"], 1)  # raised at the first block solve
+        ham.block.refresh(U, gen)
+        self.assertEqual((ham.block.stats["solves"], ham.block.stats["unconverged_solves"]), (0, 0))
         ops = DDOperators(U, self.KAPPA, self.bd, tol=1e-12, max_iter=2)
         with self.assertRaisesRegex(RuntimeError, "DD solve not converged"):
             ops.full_solve(torch.randn(G2_8.wilson_shape(2), dtype=torch.cdouble, generator=gen))
@@ -853,15 +913,36 @@ class DDHMCUpdateTest(unittest.TestCase):
         self.check_cycle_output(U, U1, acc, st)
 
 
+def _comparison_ensemble(name):
+    """One ensemble of DDHMCExactComparisonTest by name, at module level so that a worker process
+    can run it (one CPU thread; its own seeded generator, so the result is the one of the test
+    process)."""
+    torch.set_num_threads(1)
+    return DDHMCExactComparisonTest("test_kappa_022").ensemble(name)
+
+
+def _worker_count(n):
+    """Worker processes for n independent jobs: the CPUs this process may use, at most n."""
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except AttributeError:  # macOS
+        cpus = os.cpu_count() or 1
+    return max(1, min(n, cpus))
+
+
 class DDHMCExactComparisonTest(unittest.TestCase):
     """DD-HMC, with the random and with the paper's ("luscher") translations, against the plain
     N_f = 2 HMC, the exact-determinant Metropolis and quenched HMC, 2D 8x8 SU(3), 4x4 blocks,
     beta = 5.0, kappa = 0.22, B = 32 chains from a cold start (as ExactComparisonTest of
     test_fermions_hmc_fermions.py, on the smallest 2D lattice with active links). Observables:
-    plaquette and log det(D^dagger D) (exact, dense). Slow: NEOQCD_SLOW=1."""
+    plaquette and log det(D^dagger D) (exact, dense). Slow: NEOQCD_SLOW=1. The five ensembles are
+    independent (each its own seed and generator), so they run in parallel worker processes when
+    several CPUs are available: the same numbers as one after the other, about a third of the
+    wall time (the longest ensemble)."""
 
     B = 32
     BETA, KAPPA = 5.0, 0.22
+    ENSEMBLES = ("dd_random", "dd_luscher", "hmc", "quenched", "metropolis")
 
     def chain_stats(self, x):
         m = torch.stack(x).mean(0)
@@ -898,24 +979,43 @@ class DDHMCExactComparisonTest(unittest.TestCase):
                 logdet.append(l)
         return self.chain_stats(plaq), self.chain_stats(logdet), m.acceptance
 
-    @unittest.skipUnless(SLOW, "~20 min on one CPU thread: NEOQCD_SLOW=1")
+    def ensemble(self, name):
+        """The statistics of one of the five independent ensembles (ENSEMBLES)."""
+        if name in ("dd_random", "dd_luscher"):
+            translation, seed = {"dd_random": ("random", 300), "dd_luscher": ("luscher", 310)}[name]
+            hmc = DDHMC(G2_8, dd_hamiltonian(BlockDecomposition(G2_8, 4), self.BETA, self.KAPPA, tol=1e-10),
+                        tau=1.0, n_steps=2, translation=translation)
+            return self.run_hmc(hmc, True, 30, 120, seed)
+        if name == "hmc":
+            plain = H.HMC(G2_8, TwoFlavourHamiltonian(self.BETA, self.KAPPA, G2_8, n_gauge_substeps=3), tau=1.0,
+                          n_steps=2)
+            return self.run_hmc(plain, False, 15, 60, 500)
+        if name == "quenched":
+            return self.run_hmc(H.HMC(G2_8, H.WilsonGaugeHamiltonian(self.BETA, G2_8), tau=1.0, n_steps=2),
+                                False, 15, 60, 600)
+        return self.run_metropolis(40, 60, 400)
+
+    @unittest.skipUnless(SLOW, "~20 min on one CPU thread, ~7 min with 5 CPUs: NEOQCD_SLOW=1")
     def test_kappa_022(self):
-        bd = BlockDecomposition(G2_8, 4)
-        dd = {}
-        for translation, seed in (("random", 300), ("luscher", 310)):
-            hmc = DDHMC(G2_8, dd_hamiltonian(bd, self.BETA, self.KAPPA, tol=1e-10), tau=1.0, n_steps=2,
-                        translation=translation)
-            dd[translation] = self.run_hmc(hmc, True, 30, 120, seed)
-        plain = H.HMC(G2_8, TwoFlavourHamiltonian(self.BETA, self.KAPPA, G2_8, n_gauge_substeps=3), tau=1.0,
-                      n_steps=2)
-        (p_h, e_ph), (l_h, e_lh), _ = self.run_hmc(plain, False, 15, 60, 500)
-        quenched = H.HMC(G2_8, H.WilsonGaugeHamiltonian(self.BETA, G2_8), tau=1.0, n_steps=2)
-        (p_q, e_pq), (l_q, e_lq), _ = self.run_hmc(quenched, False, 15, 60, 600)
-        (p_m, e_pm), (l_m, e_lm), acc_m = self.run_metropolis(40, 60, 400)
+        import time
+        t0 = time.perf_counter()
+        workers = _worker_count(len(self.ENSEMBLES))
+        if workers > 1:
+            import multiprocessing
+            from concurrent.futures import ProcessPoolExecutor
+            with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("spawn")) as pool:
+                res = dict(zip(self.ENSEMBLES, pool.map(_comparison_ensemble, self.ENSEMBLES)))
+        else:
+            res = {name: self.ensemble(name) for name in self.ENSEMBLES}
+        dd = {"random": res["dd_random"], "luscher": res["dd_luscher"]}
+        (p_h, e_ph), (l_h, e_lh), _ = res["hmc"]
+        (p_q, e_pq), (l_q, e_lq), _ = res["quenched"]
+        (p_m, e_pm), (l_m, e_lm), acc_m = res["metropolis"]
         msg = (f"2D 8x8 SU(3), 4x4 blocks, beta={self.BETA} kappa={self.KAPPA}:\n"
                f"  <P>       HMC {p_h:.4f}({e_ph:.4f})  exact {p_m:.4f}({e_pm:.4f})  quenched {p_q:.4f}({e_pq:.4f})\n"
                f"  <log det> HMC {l_h:.4f}({e_lh:.4f})  exact {l_m:.4f}({e_lm:.4f})  quenched {l_q:.4f}({e_lq:.4f})\n"
-               f"  Metropolis acceptance {acc_m:.3f}")
+               f"  Metropolis acceptance {acc_m:.3f}; {workers} worker process(es), "
+               f"{time.perf_counter() - t0:.0f} s")
         for translation, ((p_d, e_pd), (l_d, e_ld), (x, e_x)) in dd.items():
             msg += (f"\n  DD-HMC ({translation}): <P> {p_d:.4f}({e_pd:.4f})  <log det> {l_d:.4f}({e_ld:.4f})  "
                     f"<exp(-dH)> = {x:.4f}({e_x:.4f}); "

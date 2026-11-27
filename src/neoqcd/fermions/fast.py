@@ -828,7 +828,9 @@ class FastTwoFlavourWilson(TwoFlavourWilson):
 
     # ---- ActionTerm interface ----------------------------------------------------------------
     def refresh(self, U, generator=None):
-        """phi = D_hat^dagger eta_e with the same full-lattice draw of eta as the reference."""
+        """phi = D_hat^dagger eta_e with the same full-lattice draw of eta as the reference (no
+        solve; the previous heat bath is forgotten first, `TwoFlavourWilson._clear_refresh`)."""
+        self._clear_refresh()
         op = self.operator(U)
         eta = torch.randn(self.geometry.wilson_shape(U.shape[0]), generator=generator,
                           dtype=U.dtype, device=U.device)

@@ -176,7 +176,9 @@ class TwoFlavourWilson(ActionTerm):
         self.stats["last_residual"] = result.residual
         self._check_converged(result, tol, kind)
 
-    def _check_converged(self, result, tol=None, kind=None):
+    def _check_converged(self, result, tol=None, kind=None, policy=None):
+        """The convergence check of one solve (module doc). `policy` overrides `on_unconverged`
+        for this solve (a subclass whose heat bath must never be biased passes "raise")."""
         if tol is None:
             tol, kind = max(self.solver_tol, self.action_tol), (kind or "solve")
         res = result.residual
@@ -185,7 +187,8 @@ class TwoFlavourWilson(ActionTerm):
         if not bool(bad.any()):
             return
         self.stats["unconverged_solves"] = self.stats.get("unconverged_solves", 0) + 1
-        policy = getattr(self, "on_unconverged", "raise")
+        own = getattr(self, "on_unconverged", "raise")
+        policy = own if policy is None else policy
         if policy == "ignore":
             return
         samples = bad.nonzero().flatten().tolist()
@@ -194,6 +197,8 @@ class TwoFlavourWilson(ActionTerm):
         msg = (f"{type(self).__name__} {kind}: CG not converged, relative residual {worst:.3e} > {limit:.1e} "
                f"(tol {float(tol):.1e} x slack 10, eps floor 1e3 eps) for sample(s) {samples}, "
                f"iterations {its}, max_iter {self.max_iter}")
+        if policy == "raise" and own != "raise":
+            msg += f" (raised whatever on_unconverged={own!r} says: this solve is never allowed to be unconverged)"
         if policy == "raise":
             raise RuntimeError(msg)
         warned = getattr(self, "_warned", None)
@@ -245,8 +250,20 @@ class TwoFlavourWilson(ActionTerm):
         return res.x
 
     # ---- ActionTerm interface -------------------------------------------------------------
+    def _clear_refresh(self):
+        """Forget the last heat bath: phi, the guess X and the cached S(U_refresh) = eta^dag eta.
+        `refresh` calls it first, so a refresh that fails half-way leaves no stale state that
+        action / force / action_difference could still use (they raise without phi)."""
+        self.phi = None
+        self.X = None
+        self._refresh_links = None
+        self._refresh_version = None
+        self._refresh_action = None
+
     def refresh(self, U, generator=None):
-        """phi = D_hat^dagger eta, eta complex Gaussian with <|eta_i|^2> = 1 (module doc)."""
+        """phi = D_hat^dagger eta, eta complex Gaussian with <|eta_i|^2> = 1 (module doc). No solve:
+        nothing for the convergence policy to check."""
+        self._clear_refresh()
         op = self.operator(U)
         eta = torch.randn(self.geometry.wilson_shape(U.shape[0]), generator=generator,
                           dtype=U.dtype, device=U.device)

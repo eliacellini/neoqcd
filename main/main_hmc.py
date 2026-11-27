@@ -83,7 +83,9 @@ as for plain HMC. Without --dd-blocks the run is plain HMC, bitwise as before. R
 staggered or no fermions and with --kappa-heavy. The CSV columns are those of plain HMC (cost
 columns: Schur + block solves; block solves are global CGs on the block operator, one operator
 application per iteration like a full solve; with --precision mixed the real cost of both terms,
-as below); run_meta.json "run"."dd" records the
+as below) plus shift_0, ..., shift_{D-1}, the translation of the replica's field before its
+trajectory (U'(n) = U(n - shift), DDHMC.cycle; a DD run started before these columns resumes
+without them), summarised in run_meta.json "summary"."dd_shifts"; run_meta.json "run"."dd" records the
 blocks, the active-link fraction (measured and the formula of the paper), the translation and its
 period, the levels and the Schur/block split of the solves and iterations of this process. The
 block extents and the translation are part of the resume key (older checkpoints count as plain
@@ -108,6 +110,7 @@ run_meta.json written with them, else from the defaults (reference path); one li
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import math
 import os
@@ -167,6 +170,23 @@ OBS_FIELDS = (
 
 STATE_NAME = "checkpoint"
 DEFAULT_EXACT_MAX_DIM = 3072
+
+
+def obs_fields(args):
+    """CSV columns of a run: OBS_FIELDS, plus for DD-HMC shift_0, ..., shift_{D-1}, the translation
+    U'(n) = U(n - shift) applied to this replica before the trajectory (DDHMC.cycle, stats["shifts"])."""
+    if args.dd_blocks is None:
+        return OBS_FIELDS
+    return OBS_FIELDS + tuple(f"shift_{mu}" for mu in range(args.D))
+
+
+def csv_header(path):
+    """The header of an existing CSV, or None."""
+    try:
+        with open(path, newline="", encoding="utf-8") as handle:
+            return next(csv.reader(handle), None)
+    except OSError:
+        return None
 
 
 # ---- arguments ----------------------------------------------------------------------------------
@@ -438,7 +458,7 @@ def dd_run_info(args, ham, hmc):
     return {
         "blocks": list(bd.block_size), "n_blocks": list(bd.n_blocks), "translation": args.dd_translation,
         "n_regular": hmc.n_regular if sequence else None,
-        "luscher_step": list(hmc.luscher_step) if args.dd_translation == "luscher" else None,
+        "luscher_step": None if hmc.luscher_step is None else list(hmc.luscher_step),
         "active_fraction": bd.active_fraction, "expected_active_fraction": bd.expected_active_fraction(),
         "schur_components": ham.schur.n_components,
         "levels": [[[type(t).__name__ for t in terms], n] for terms, n in ham.levels],
@@ -879,6 +899,14 @@ def summarize(csv_path, batch, S=2.0):
     measured = ~np.isnan(logdet[:, 0]) if n_traj else np.zeros(0, dtype=bool)
     if measured.any():
         summary["logdet"] = gamma_summary(logdet[measured], S)
+    shift_names = sorted((k for k in cols if k.startswith("shift_")), key=lambda k: int(k.split("_")[1]))
+    if shift_names:  # DD-HMC: the translations applied before the measured trajectories
+        shifts = np.stack([cols[k] for k in shift_names], axis=1) if n_rows else np.zeros((0, len(shift_names)))
+        summary["dd_shifts"] = {
+            "rows": int(n_rows),
+            "translated_fraction": float(np.any(shifts != 0, axis=1).mean()) if n_rows else None,
+            "mean_abs_per_direction": [float(x) for x in np.abs(shifts).mean(axis=0)] if n_rows else None,
+        }
     return summary, cols
 
 
@@ -929,7 +957,11 @@ def main(argv=None):
         if args.dd_blocks is not None and resumed_dd_state is None:
             raise SystemExit("--resume: the DD-HMC checkpoint has no translation state (extra.dd_state)")
         traj_done = int(meta["trajectory"])
-        writer = ObservableWriter(csv_path, OBS_FIELDS)
+        fields = obs_fields(args)
+        if args.dd_blocks is not None and csv_header(csv_path) == list(OBS_FIELDS):
+            fields = OBS_FIELDS  # a DD run started before the shift columns: its CSV keeps its header
+            _log(args, "resume: observables.csv predates the shift_* columns; continuing without them")
+        writer = ObservableWriter(csv_path, fields)
         writer.truncate(traj_done)
         _log(args, f"resumed {out} at trajectory {traj_done}")
     else:
@@ -941,7 +973,8 @@ def main(argv=None):
             p.unlink()
         U = initial_links(args, geometry, device, generator)
         traj_done = 0
-        writer = ObservableWriter(csv_path, OBS_FIELDS)
+        fields = obs_fields(args)
+        writer = ObservableWriter(csv_path, fields)
 
     fused_info = resolve_fused_kernel(args, device, geometry)
     kernel_line = fused_kernel_log_line(fused_info)
@@ -996,7 +1029,7 @@ def main(argv=None):
         "torch": torch.__version__, "python": platform.python_version(),
         "omp_num_threads": os.environ.get("OMP_NUM_THREADS"), "torch_threads": torch.get_num_threads(),
         "n_flavours": n_flavours(args.fermions, args.D), "lattice": list(geometry.lattice),
-        "volume": geometry.volume, "dtype": "complex128", "obs_fields": list(OBS_FIELDS),
+        "volume": geometry.volume, "dtype": "complex128", "obs_fields": list(fields),
         "fermion_operator": ("reference" if not args.fast else
                              "half_lattice_fast" if fused_info is None else "half_lattice_fused"),
         "fused_kernel": fused_info,
@@ -1097,6 +1130,10 @@ def main(argv=None):
             "wall_s": wall, "solve_s": solve_s, "s_per_solve": (solve_s / solves) if solves else None,
             "max_residual": max_res,
         } for b in range(args.batch)]
+        if "shift_0" in fields:  # DD-HMC: the translation of this cycle, per replica
+            shifts = stats["shifts"].cpu().tolist()
+            for b, row in enumerate(rows):
+                row.update({f"shift_{mu}": int(shifts[b][mu]) for mu in range(args.D)})
         writer.write_rows(rows)
         traj_done += 1
 
