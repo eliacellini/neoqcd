@@ -43,6 +43,19 @@
 #        seed its rows must reproduce the first 20 of dd8 (dH equal to the solver level at first,
 #        the difference growing slowly along the chain; the same accept decisions): the GPU check
 #        of the fused DD path, and the reference cost per trajectory.
+#   dd8t the physics of dd8 from THERMALISED configurations: replicas 0-3 of the w8f checkpoint
+#        (--start-config $W8F_SOURCE, default output/start_sources/wilson_8x8_b5.6_k0.153_fused: a
+#        copy of checkpoint.* and run_meta.json of the w8f run $W8F_ORIGIN, made by the job when
+#        absent; default origin the fused w8f run of the neoqcd_test worktree, read only),
+#        batch 4, --fast --kernel cuda, luscher translations, no thermalisation, tau and steps from
+#        DD_TAU (2.0), DD_N_STEPS (Schur, 2), DD_N_BLOCK (2), DD_N_GAUGE (4) (aim: 80-90% acceptance),
+#        DD_N_TRAJ trajectories (400; resubmit with a larger DD_N_TRAJ to extend; suffix
+#        _ddfused_w8f; seed DD_SEED, default 4321, not the source's 1234). Compare the plaquette
+#        with w8f / openQCD 0.5661(5).
+#   dd8s an integrator scan for dd8t: the same start, DD_SCAN="tau:n_steps:n_block:n_gauge ..."
+#        (default below), DD_SCAN_TRAJ (12) trajectories each, into dd8s_<tau>_<n>_<m>_<k>
+#        directories (rerunning a setting resumes it); read acceptance, dH rms and seconds per
+#        trajectory from each run_meta.json.
 # Outputs in output/hmc_fermions/<name>/ (observables.csv, run_meta.json, checkpoint.*).
 # A point whose checkpoint exists is resumed (--resume), so resubmitting extends a run that hit
 # the wall time; to restart from scratch remove its directory first.
@@ -50,6 +63,8 @@
 #        POINTS="w8" sbatch job/debug_hmc_fermions.sh [extra flags for main/main_hmc.py]
 #        POINTS="w4f w8f" sbatch job/debug_hmc_fermions.sh      (fused kernel validation)
 #        POINTS="dd8r dd8" sbatch job/debug_hmc_fermions.sh      (DD-HMC check and pilot)
+#        POINTS="dd8s" sbatch job/debug_hmc_fermions.sh           (DD integrator scan from w8f)
+#        POINTS="dd8t" DD_N_STEPS=3 sbatch job/debug_hmc_fermions.sh   (DD-HMC from w8f)
 
 set -euo pipefail
 
@@ -75,6 +90,17 @@ run_point() {
   mkdir -p "$out"
   echo "=== ${name} $(date -Is) ${resume[*]:-}"
   srun python main/main_hmc.py --device cuda --seed "$SEED" --out "$out" "${resume[@]}" "$@"
+}
+
+W8F_SOURCE="${W8F_SOURCE:-output/start_sources/wilson_8x8_b5.6_k0.153_fused}"
+W8F_ORIGIN="${W8F_ORIGIN:-/leonardo_work/INF26_sft/ecellini/neoqcd_test/output/hmc_fermions/wilson_8x8_b5.6_k0.153_fused}"
+ensure_w8f_source() {
+  # a private copy of the thermalised w8f checkpoint (the origin is only read)
+  if [[ ! -f "${W8F_SOURCE}/checkpoint.json" ]]; then
+    mkdir -p "$W8F_SOURCE"
+    cp "${W8F_ORIGIN}/checkpoint.pt" "${W8F_ORIGIN}/checkpoint.json" "${W8F_ORIGIN}/run_meta.json" "$W8F_SOURCE/"
+    echo "=== copied ${W8F_ORIGIN} -> ${W8F_SOURCE}"
+  fi
 }
 
 for point in $POINTS; do
@@ -114,6 +140,24 @@ for point in $POINTS; do
           --tau 0.5 --n-steps 4 --n-block-substeps 2 --n-gauge-substeps 4 --integrator omelyan --start cold \
           --dd-blocks 4,4,4,4 --dd-translation luscher \
           --therm 0 --n-traj 20 --meas-every 1 --checkpoint-every 10 "${@}" ;;
+    dd8t) ensure_w8f_source
+          run_point "wilson_8x8_b5.6_k0.153" ddfused_w8f \
+          --D 4 --T 8 --L 8 --N 3 --fermions wilson --beta 5.6 --kappa 0.153 --batch 4 \
+          --tau "${DD_TAU:-2.0}" --n-steps "${DD_N_STEPS:-2}" --n-block-substeps "${DD_N_BLOCK:-2}" \
+          --n-gauge-substeps "${DD_N_GAUGE:-4}" --integrator omelyan \
+          --start-config "$W8F_SOURCE" --start-replicas 0,1,2,3 --seed "${DD_SEED:-4321}" \
+          --dd-blocks 4,4,4,4 --dd-translation luscher \
+          --therm 0 --n-traj "${DD_N_TRAJ:-400}" --meas-every 10 --checkpoint-every 20 --fast --kernel cuda "${@}" ;;
+    dd8s) ensure_w8f_source
+          for cfg in ${DD_SCAN:-2.0:2:2:4 2.0:3:2:4 2.0:2:3:4 1.5:2:2:3 2.0:4:2:4}; do
+            IFS=: read -r tau n m k <<< "$cfg"
+            run_point "dd8s_${tau}_${n}_${m}_${k}" ddfused_w8f \
+              --D 4 --T 8 --L 8 --N 3 --fermions wilson --beta 5.6 --kappa 0.153 --batch 4 \
+              --tau "$tau" --n-steps "$n" --n-block-substeps "$m" --n-gauge-substeps "$k" --integrator omelyan \
+              --start-config "$W8F_SOURCE" --start-replicas 0,1,2,3 --seed "${DD_SEED:-4321}" \
+              --dd-blocks 4,4,4,4 --dd-translation luscher \
+              --therm 0 --n-traj "${DD_SCAN_TRAJ:-12}" --meas-every 1 --checkpoint-every 0 --fast --kernel cuda "${@}"
+          done ;;
     *) echo "unknown point $point" >&2; exit 2 ;;
   esac
 done
