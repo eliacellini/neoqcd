@@ -297,6 +297,18 @@ anything longer. Sync code via git; submit with `sbatch` from `/leonardo_work/IN
   translation are in the resume key and the translation sequence in the checkpoint;
   run_meta.json `run.dd` has the active-link fraction and the Schur/block cost split.
 - Run length: `--batch --start cold|hot --therm --n-traj --meas-every --checkpoint-every`.
+- Start from saved configurations: `--start-config PATH` (instead of `--start`; PATH a run directory
+  or its checkpoint prefix / .pt / .json, from any `main_hmc.py` run, plain, Hasenbusch or DD) loads
+  the source's gauge field bitwise, e.g. thermalised configurations for a DD-HMC run or another
+  integrator. Lattice, gauge group and batch must match (an error otherwise);
+  `--start-replicas i0,i1,…` (as many as `--batch`, distinct, below the source batch) picks
+  replicas of a larger batch. Only the links are taken (own seed, couplings, translation state; a
+  source at other couplings gets one log line). The origin (prefix, trajectory, batch, replicas,
+  couplings, seed, sha256 of the .pt) is in run_meta.json `run.start` and in the checkpoint
+  (`extra.start_origin`); `--start-config`/`--start-replicas` are in the resume key (`extra.start`,
+  absent for cold/hot and older checkpoints), so the new run resumes only with them and never as
+  the source; the default `--out` gets `_from-<source directory>`, and an `--out` whose checkpoint
+  is the source is refused (`test_fermions_main_hmc_start.py`).
 - `--exact-logdet` measures the dense log det for dense dimension ≤ `--exact-max-dim`
   (default 3072).
 - Control: `--seed --device auto|cpu|cuda --out --resume --overwrite`.

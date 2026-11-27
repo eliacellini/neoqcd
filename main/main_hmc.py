@@ -97,6 +97,19 @@ Convergence (Wilson, and staggered with --fast): every solve is checked on its t
 ignore. `max_residual` is the largest true relative residual of the solves of the trajectory
 (over replicas and solves; empty without fermion solves).
 
+Start: --start cold (default) | hot, or --start-config PATH: the gauge field of another run's checkpoint
+(PATH its directory, or the checkpoint prefix / .pt / .json; any checkpoint of this driver, plain,
+Hasenbusch or DD), loaded bitwise, e.g. thermalised configurations for a DD-HMC run or for another
+integrator. The source's lattice and gauge group must be the run's and its batch --batch, unless
+--start-replicas i0,i1,... (as many as --batch, distinct, each below the source batch) picks
+replicas; anything else is an error. Only the links are taken: the run has its own --seed,
+couplings and translation state (a source at other couplings is accepted, with one log line). The
+origin (source prefix, trajectory, batch, replicas, couplings, seed, sha256 of its .pt) is in
+run_meta.json "run"."start" and in the checkpoint (extra.start_origin). --start-config and
+--start-replicas are part of the resume key (extra.start; cold/hot runs and older checkpoints have
+none), so the new run resumes only with them and never as the source run; the default --out name
+gets the suffix _from-<source directory>, and an --out whose checkpoint is the source is refused.
+
 Resume: --resume reads <out>/checkpoint.*, checks that the physics parameters agree, drops CSV
 rows past the checkpoint and continues with the stored generator state: the continuation is
 bitwise identical to an uninterrupted run with the same seed (same device and thread count).
@@ -255,7 +268,12 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--on-unconverged", choices=("raise", "warn", "ignore"), default=None,
                    help="Wilson: a solve above 10 max(tol, 1e3 eps) in true relative residual raises (default), "
                         "warns once per kind, or is ignored.")
-    p.add_argument("--start", choices=("cold", "hot"), default="cold")
+    p.add_argument("--start", choices=("cold", "hot"), default=None, help="Initial links (default cold).")
+    p.add_argument("--start-config", type=str, default=None,
+                   help="Start from the gauge field of another run's checkpoint: its directory or the checkpoint "
+                        "prefix / .pt / .json (module doc, Start). Replaces --start.")
+    p.add_argument("--start-replicas", type=str, default=None,
+                   help="With --start-config: the source replicas to start from, i0,i1,... (as many as --batch).")
     p.add_argument("--therm", type=int, default=0, help="Thermalisation trajectories (recorded with therm = 1).")
     p.add_argument("--n-traj", type=int, default=100, help="Measured trajectories after thermalisation.")
     p.add_argument("--meas-every", type=int, default=1, help="Exact log det and progress line every k trajectories.")
@@ -365,6 +383,7 @@ def validate_args(args):
         raise SystemExit("--max-outer must be >= 1 and --inner-tol > 0")
     if args.resume and args.overwrite:
         raise SystemExit("--resume and --overwrite exclude each other")
+    validate_start(args)
     validate_dd(args)
     levels = 1 if args.fermions == "none" else 2
     if args.kappa_heavy is not None and args.hasenbusch_layout == "nested":
@@ -377,6 +396,93 @@ def validate_args(args):
     if len(integrator) != levels or any(s not in INTEGRATORS for s in integrator):
         raise SystemExit(f"--integrator: {levels} level(s), each one of {INTEGRATORS}")
     args.integrator_levels = integrator
+
+
+def validate_start(args):
+    """--start / --start-config / --start-replicas (module doc, Start): sets args.start to "cold",
+    "hot" or "checkpoint" and args.start_replicas to a list of ints (or None)."""
+    if args.start_config is None:
+        if args.start_replicas is not None:
+            raise SystemExit("--start-replicas needs --start-config")
+        args.start = "cold" if args.start is None else args.start
+        return
+    if args.start is not None:
+        raise SystemExit("--start-config replaces --start (cold / hot): give one of them")
+    args.start = "checkpoint"
+    if args.start_replicas is None:
+        return
+    try:
+        replicas = [int(x) for x in str(args.start_replicas).split(",")]
+    except ValueError:
+        raise SystemExit(f"--start-replicas: integers separated by commas, got {args.start_replicas!r}")
+    if len(replicas) != args.batch:
+        raise SystemExit(f"--start-replicas: {len(replicas)} replicas for --batch {args.batch}")
+    if len(set(replicas)) != len(replicas) or min(replicas) < 0:
+        raise SystemExit(f"--start-replicas: distinct non-negative indices, got {replicas}")
+    args.start_replicas = replicas
+
+
+def start_prefix(path):
+    """Checkpoint prefix of --start-config (absolute): a run directory holds <dir>/checkpoint.*; a path
+    ending in .pt or .json names the same prefix without the suffix."""
+    path = Path(path).expanduser()
+    if path.is_dir():
+        path = path / STATE_NAME
+    elif path.suffix in (".pt", ".json"):
+        path = path.with_suffix("")
+    return path.resolve()
+
+
+def start_key(args):
+    """Resume-key entry of the initial links: None for cold / hot (as before the entry existed), else
+    the source checkpoint prefix and the replicas taken from it. A run started from a checkpoint
+    resumes only with the same --start-config / --start-replicas, and its key differs from the source
+    run's (whose entry is None or another source)."""
+    if args.start != "checkpoint":
+        return None
+    return {"checkpoint": str(start_prefix(args.start_config)), "replicas": args.start_replicas}
+
+
+# ><(((('>   links fished out of another run, bit for bit
+def load_start_links(args, geometry, device):
+    """(links, origin) for --start-config: the gauge field of the source checkpoint, bitwise, on
+    `device`. The source's lattice and gauge group must be the run's, and its batch --batch unless
+    --start-replicas picks replicas (each index below the source batch); anything else is a
+    SystemExit. `origin` (run_meta.json "run"."start" and the checkpoint's extra.start_origin):
+    the source prefix, its trajectory count, batch and replicas, its couplings and seed, and the
+    sha256 of its .pt file (the source may later be extended or overwritten)."""
+    import hashlib
+    prefix = start_prefix(args.start_config)
+    if not prefix.with_suffix(".json").exists() or not prefix.with_suffix(".pt").exists():
+        raise SystemExit(f"--start-config: no checkpoint {prefix}.json / .pt")
+    try:
+        U, meta, _ = load_state(prefix, device="cpu")
+    except (OSError, ValueError, KeyError, RuntimeError) as exc:
+        raise SystemExit(f"--start-config: cannot read {prefix}: {exc.__class__.__name__}: {exc}")
+    want = {"D": geometry.D, "T": geometry.T, "L": geometry.L, "N": geometry.N}
+    if {k: meta["geometry"].get(k) for k in want} != want:
+        raise SystemExit(f"--start-config: the checkpoint's lattice and gauge group {meta['geometry']} differ from "
+                         f"the run's {want}")
+    if U.dtype != torch.cdouble:
+        raise SystemExit(f"--start-config: the checkpoint's links are {U.dtype}, the run needs complex128")
+    source_batch = int(U.shape[0])
+    if args.start_replicas is None:
+        if source_batch != args.batch:
+            raise SystemExit(f"--start-config: the checkpoint has batch {source_batch}, the run --batch {args.batch} "
+                             "(--start-replicas picks replicas)")
+        replicas = list(range(source_batch))
+    else:
+        replicas = list(args.start_replicas)
+        if max(replicas) >= source_batch:
+            raise SystemExit(f"--start-replicas: indices {replicas} out of range for the source batch {source_batch}")
+        U = U[torch.tensor(replicas)]
+    digest = hashlib.sha256(prefix.with_suffix(".pt").read_bytes()).hexdigest()
+    extra = meta.get("extra", {})
+    origin = {"checkpoint": str(prefix), "trajectory": int(meta["trajectory"]), "source_batch": source_batch,
+              "replicas": replicas, "sha256_pt": digest,
+              "source": {k: meta.get(k) for k in ("beta", "kappa", "mass", "fermions", "time_sign")}
+              | {"seed": extra.get("seed"), "dd": extra.get("dd"), "kernel": extra.get("kernel")}}
+    return U.to(device), origin
 
 
 def parse_dd_blocks(text, D):
@@ -478,7 +584,10 @@ def default_name(args):
     if args.dd_blocks is not None:
         f += "_dd" + "x".join(str(b) for b in args.dd_blocks)
     lat = f"{args.T}x{args.L}^{args.D - 1}".replace("^", "p")
-    return f"{f}_b{args.beta:g}_D{args.D}_{lat}_SU{args.N}_B{args.batch}_s{args.seed}"
+    name = f"{f}_b{args.beta:g}_D{args.D}_{lat}_SU{args.N}_B{args.batch}_s{args.seed}"
+    if args.start == "checkpoint":  # never the source run's directory
+        name += "_from-" + start_prefix(args.start_config).parent.name
+    return name
 
 
 def physics_key(args):
@@ -496,6 +605,7 @@ def physics_key(args):
         "md_kernels": list(args.md_kernels),
         "solver": solver_key(vars(args)),
         "dd": dd_key(args),
+        "start": start_key(args),
     }
 
 
@@ -795,6 +905,9 @@ def worse_residual(a, b):
 
 
 def initial_links(args, geometry, device, generator):
+    """Cold (identity) or hot (Haar, from the run generator) links; --start-config is `load_start_links`."""
+    if args.start == "checkpoint":
+        raise ValueError("--start-config: the links come from load_start_links")
     shape = geometry.link_shape(args.batch)[:-1]
     if args.start == "hot":
         return SUN_haar(shape, device=device, dtype=torch.cdouble, generator=generator)
@@ -940,7 +1053,8 @@ def main(argv=None):
         U, meta, rng_state = load_state(state_prefix, device=device)
         stored = {k: meta[k] for k in ("geometry", "batch", "beta", "fermions", "kappa", "mass", "time_sign")}
         stored.update({k: meta.get("extra", {}).get(k) for k in ("kappa_heavy", "hasenbusch_layout", "link_layout",
-                                                                  "dd")})  # older checkpoints: plain HMC
+                                                                  "dd", "start")})  # older: plain HMC, cold/hot
+        start_origin = meta.get("extra", {}).get("start_origin")
         stored["kernel"] = meta.get("extra", {}).get("kernel", "off")  # older checkpoints: --kernel off
         stored["md_kernels"] = list(meta.get("extra", {}).get("md_kernels", []))  # older checkpoints: none
         stored["solver"], solver_source = stored_solver_key(meta.get("extra", {}), meta_path)
@@ -967,11 +1081,23 @@ def main(argv=None):
     else:
         previous = [p for p in (csv_path, state_prefix.with_suffix(".json"), state_prefix.with_suffix(".pt"), meta_path)
                     if p.exists()]
+        if args.start == "checkpoint" and start_prefix(args.start_config) == state_prefix.resolve():
+            raise SystemExit(f"--start-config {args.start_config} is the checkpoint of --out {out}: a new run "
+                             "there would overwrite its own source; give another --out")
         if previous and not args.overwrite:
             raise SystemExit(f"{out} holds a previous run ({[p.name for p in previous]}): use --resume or --overwrite")
+        start_origin = None
+        if args.start == "checkpoint":  # read before anything is overwritten
+            U, start_origin = load_start_links(args, geometry, device)
+            src = start_origin["source"]
+            if (src["beta"], src["kappa"], src["fermions"], src["time_sign"]) != (
+                    float(args.beta), args.kappa, args.fermions, float(args.time_sign)):
+                _log(args, f"note: --start-config a run at {src}, this run beta={args.beta} kappa={args.kappa} "
+                           f"fermions={args.fermions} time_sign={args.time_sign}")
         for p in previous:  # --overwrite: the files of the previous run in this directory are replaced
             p.unlink()
-        U = initial_links(args, geometry, device, generator)
+        if args.start != "checkpoint":
+            U = initial_links(args, geometry, device, generator)
         traj_done = 0
         fields = obs_fields(args)
         writer = ObservableWriter(csv_path, fields)
@@ -1042,6 +1168,7 @@ def main(argv=None):
                        {"kappa_heavy": args.kappa_heavy, "layout": args.hasenbusch_layout,
                         "levels": [[[type(t).__name__ for t in terms], n] for terms, n in ham.levels]}),
         "on_unconverged": args.on_unconverged,
+        "start": start_origin,
         "dd": None if args.dd_blocks is None else dd_run_info(args, ham, hmc),
         "cg_iter_definition": (
             "complex64 inner loop applications + complex128 outer applications per trajectory (real cost)"
@@ -1057,6 +1184,8 @@ def main(argv=None):
             extra["md_kernels"] = list(args.md_kernels)
         if args.kernel != "off":  # what "auto" resolved to: compared on --resume
             extra["resolved_kernels"] = kernels
+        if args.start == "checkpoint":  # cold / hot runs keep the checkpoint they always had
+            extra.update(start=start_key(args), start_origin=start_origin)
         if args.dd_blocks is not None:  # plain runs keep the checkpoint they always had
             extra.update(dd=dd_key(args), dd_state=dd_state(hmc))
             run_info["dd"]["cost_this_process"] = dd_cost(ham)
