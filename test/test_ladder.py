@@ -291,6 +291,168 @@ class TrainerDEOTest(unittest.TestCase):
             self.assertEqual(len(lines[0]["swap_acceptance_by_edge"]), 2)
 
 
+def _load_main(name):
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "main" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class PinnXiTest(unittest.TestCase):
+    """xi alone (path_gradient_xi) is the xi of the training loss; with F = 0 it is dS/dc / V."""
+
+    def _trainer(self, architecture, extra=()):
+        from neoqcd.cnf_io import build_cnf
+        from neoqcd.cnf_training import CNFREXTrainer
+
+        main = _load_main("main_cnf_rex")
+        argv = ["--architecture", architecture, "--domain", "beta", "--D", "2", "--T", "4", "--L", "4",
+                "--replicas", "3", "--batch-size", "3", "--hidden-dim", "4", "--depth", "1", "--warmup", "0",
+                "--parameter-min", "0.5", "--parameter-max", "1.0", "--output-dir", "unused", *extra]
+        args = main.parse_args(argv)
+        config = {key: value for key, value in vars(args).items() if not hasattr(value, "is_file")}
+        config["time_normalization"] = "unit_interval"
+        torch.manual_seed(0)
+        field, pars, _ = build_cnf(config, "cpu")
+        optimizer = torch.optim.Adam(field.parameters(), lr=1e-3)
+        trainer = CNFREXTrainer(field, pars, torch.linspace(0.5, 1.0, 3, dtype=torch.float64), optimizer,
+                                domain="beta", batch_size=3, chunk_size=2)
+        trainer.warmup(2)
+        return field, trainer
+
+    def test_xi_alone_equals_the_training_xi(self):
+        from neoqcd.cnf import path_gradient_loss, path_gradient_xi
+
+        for architecture, extra in (("hyper-residual", ("--residual-n-pt", "1", "--residual-mask-mod", "4")),
+                                    ("hyper-smearing", ())):
+            with self.subTest(architecture=architecture):
+                field, trainer = self._trainer(architecture, extra)
+                g = torch.Generator().manual_seed(1)
+                with torch.no_grad():
+                    for parameter in field.parameters():
+                        parameter.add_(0.05 * torch.randn(parameter.shape, generator=g, dtype=parameter.dtype))
+                for i, c in enumerate(trainer.parameters):
+                    reference = path_gradient_loss(field, trainer.action, trainer.x[i], c, volume=trainer.volume,
+                                                   chunk_size=2)["xi"]
+                    for chunk in (None, 1, 2):
+                        xi = path_gradient_xi(field, trainer.action, trainer.x[i], c, volume=trainer.volume,
+                                              chunk_size=chunk)
+                        self.assertLess((xi - reference).abs().max().item(), 1e-14 * max(1.0, reference.abs().max().item()))
+                self.assertTrue(all(p.requires_grad for p in field.parameters()))
+                self.assertTrue(all(p.grad is None for p in field.parameters()))
+
+    def test_zero_field_gives_the_defect_action_derivative(self):
+        from neoqcd.cnf import path_gradient_xi
+
+        field, trainer = self._trainer("hyper-residual", ("--residual-n-pt", "1", "--residual-mask-mod", "4"))
+        with torch.no_grad():
+            for parameter in field.parameters():
+                parameter.zero_()
+        for i, c in enumerate(trainer.parameters):
+            U = trainer.x[i]
+            t = c.expand(U.shape[0]).clone()
+            _, dSdt = torch.func.jvp(lambda time: trainer.action(U, time), (t,), (torch.ones_like(t),))
+            xi = path_gradient_xi(field, trainer.action, U, c, volume=trainer.volume, chunk_size=2)
+            torch.testing.assert_close(xi, dSdt / trainer.volume, rtol=0, atol=1e-15)
+
+    def test_measure_step_leaves_the_field_alone(self):
+        field, trainer = self._trainer("hyper-residual", ("--residual-n-pt", "1", "--residual-mask-mod", "4"))
+        before = [p.detach().clone() for p in field.parameters()]
+        metrics = trainer.measure()
+        self.assertEqual(len(metrics["pinn_by_rung"]), 3)
+        self.assertTrue(all(v >= 0 and math.isfinite(v) for v in metrics["pinn_by_rung"]))
+        self.assertEqual(len(metrics["swap_acceptance_by_edge"]), 2)
+        for a, b in zip(before, field.parameters()):
+            self.assertTrue(torch.equal(a, b))
+
+
+class PinnLadderTest(unittest.TestCase):
+    def _write_run(self, directory, ladder, pinn, batch=4, phase="measure"):
+        os.makedirs(directory)
+        config = {"D": 2, "T": 4, "L": 4, "batch_size": batch, "parameter_ladder": ladder, "phase": phase,
+                  "parameter_min": ladder[0], "parameter_max": ladder[-1], "replicas": len(ladder)}
+        with open(os.path.join(directory, "config.json"), "w") as f:
+            json.dump(config, f)
+        with open(os.path.join(directory, "metrics.jsonl"), "w") as f:
+            for epoch, row in enumerate(pinn):
+                f.write(json.dumps({"epoch": epoch + 1, "pinn_by_rung": list(row)}) + "\n")
+
+    def test_pinn_points_scale_and_errors(self):
+        optimal = _load_main("optimal_ladder")
+        rng = np.random.default_rng(0)
+        pinn = 1.0 + 0.1 * rng.standard_normal((40, 3))
+        with tempfile.TemporaryDirectory() as directory:
+            run = os.path.join(directory, "m")
+            self._write_run(run, [0.0, 0.5, 1.0], pinn.tolist())
+            from pathlib import Path
+            c, var, err = optimal.pinn_points(Path(run), discard=0.25, block=5)
+        np.testing.assert_array_equal(c, [0.0, 0.5, 1.0])
+        scale = 16 * 4 / 3  # V = T L^(D-1) = 16, unbiased over B = 4 chains
+        np.testing.assert_allclose(var, scale * pinn[10:].mean(axis=0), rtol=1e-14)
+        blocks = pinn[10:].reshape(6, 5, 3).mean(axis=1)
+        np.testing.assert_allclose(err, scale * blocks.std(axis=0, ddof=1) / math.sqrt(6), rtol=1e-12)
+
+    def test_constant_pinn_gives_the_linear_ladder_and_pools_shifted_runs(self):
+        optimal = _load_main("optimal_ladder")
+        with tempfile.TemporaryDirectory() as directory:
+            a, b = os.path.join(directory, "a"), os.path.join(directory, "b")
+            self._write_run(a, [0.0, 0.4, 0.8], [[2.0, 2.0, 2.0]] * 20)
+            self._write_run(b, [0.2, 0.6, 1.0], [[2.0, 2.0, 2.0]] * 20)
+            out = os.path.join(directory, "ladder.json")
+            optimal.main([a, b, "--metric", "pinn", "--n-rep", "5", "--discard", "0", "--block", "5", "--output", out])
+            with open(out) as f:
+                payload = json.load(f)
+        np.testing.assert_allclose(payload["ladder"], [0.0, 0.25, 0.5, 0.75, 1.0], atol=1e-12)
+        self.assertEqual(payload["metric"], "pinn")
+        self.assertEqual(len(payload["couplings"]), 6)
+        # Lambda = sqrt(V B/(B-1) pinn) (c_max - c_min)
+        self.assertAlmostEqual(payload["Lambda"], math.sqrt(16 * 4 / 3 * 2.0), places=12)
+
+    def test_measure_phase_runs_on_a_new_ladder_and_feeds_the_pinn_ladder(self):
+        from test.test_cnf_distributed import _main_worker
+
+        common = ["--architecture", "hyper-residual", "--domain", "beta", "--D", "2", "--T", "4", "--L", "4",
+                  "--replicas", "3", "--batch-size", "2", "--residual-n-pt", "1", "--residual-mask-mod", "4",
+                  "--hidden-dim", "4", "--depth", "1", "--warmup", "1", "--parameter-min", "0.5",
+                  "--parameter-max", "1.0", "--swap-parity", "even_odd"]
+        with tempfile.TemporaryDirectory() as directory:
+            train, measure = os.path.join(directory, "train"), os.path.join(directory, "measure")
+            argv = common + ["--parameter-ladder", "0.5,0.6,1.0", "--save-every", "2", "--epochs", "2",
+                             "--output-dir", train]
+            mp.spawn(_main_worker, args=(3, _free_port(), argv), nprocs=3, join=True)
+            checkpoint = os.path.join(train, "cnf_checkpoint.pt")
+            saved = torch.load(checkpoint, weights_only=False)
+            argv = common + ["--phase", "measure", "--checkpoint", checkpoint, "--parameter-ladder", "0.5,0.8,1.0",
+                             "--epochs", "4", "--output-dir", measure]
+            mp.spawn(_main_worker, args=(3, _free_port(), argv), nprocs=3, join=True)
+            with open(os.path.join(measure, "metrics.jsonl")) as f:
+                lines = [json.loads(line) for line in f]
+            with open(os.path.join(measure, "config.json")) as f:
+                config = json.load(f)
+            self.assertEqual(len(lines), 4)
+            self.assertTrue(all(len(line["pinn_by_rung"]) == 3 and "xi_s" in line for line in lines))
+            self.assertEqual(config["phase"], "measure")
+            self.assertEqual(config["parameter_ladder"], [0.5, 0.8, 1.0])
+            self.assertEqual(config["field_epoch"], 2)
+            self.assertFalse(os.path.exists(os.path.join(measure, "cnf_checkpoint.pt")))
+            after = torch.load(checkpoint, weights_only=False)
+            for key, value in saved["field"].items():
+                self.assertTrue(torch.equal(value, after["field"][key]))
+            out = os.path.join(directory, "ladder.json")
+            _load_main("optimal_ladder").main([train, measure, "--metric", "pinn", "--n-rep", "3", "--discard", "0",
+                                               "--block", "2", "--output", out])
+            with open(out) as f:
+                payload = json.load(f)
+            self.assertEqual(payload["couplings"], [0.5, 0.6, 0.8, 1.0])
+            self.assertEqual(len(payload["ladder"]), 3)
+            self.assertEqual(payload["ladder"][0], 0.5)
+            self.assertEqual(payload["ladder"][-1], 1.0)
+
+
 class ExplicitLadderTest(unittest.TestCase):
     def test_parallel_tempering_runs_on_an_explicit_ladder(self):
         mp.spawn(_explicit_ladder_worker, args=(3, _free_port(), [0.0, 0.2, 1.0]), nprocs=3, join=True)

@@ -635,29 +635,68 @@ def path_gradient_loss(model, action_fn, U, t, volume=None, chunk_size=None, dir
     """
     V = _volume(U, volume)
     t = _as_time(t, U)
-    with record_function("pg.drift"):
-        coeff = model.drift(U, t)
-        velocity = lie_tangent(U, coeff)
     if hasattr(model, "divergence_terms"):
+        # Chunk by chunk, drift included, and the loss contracted on the generator coordinates: with the
+        # velocity v = i F_a T_a U, Re sum conj(G) v = sum_a F_a g_a with g_a = Re tr(i T_a U G^dagger) =
+        # -Im tr(T_a U G^dagger), so no lattice-sized velocity (nor its graph) is built for the whole batch.
         size = U.shape[0] if chunk_size is None else int(chunk_size)
-        parts = [
-            _residual_and_gradient(model, action_fn, U[start:start + size], t[start:start + size], V,
-                                   directions_per_term)
-            for start in range(0, U.shape[0], size)
-        ]
-        xi = torch.cat([part[0] for part in parts])
-        gradient = torch.cat([part[1] for part in parts])
-        loss = (gradient.conj() * velocity).real.flatten(1).sum(1)
+        generators = _su3_generators(dtype=U.dtype, device=U.device)
+        xis, losses, norms = [], [], []
+        for start in range(0, U.shape[0], size):
+            Uc, tc = U[start:start + size], t[start:start + size]
+            with record_function("pg.drift"):
+                coeff = model.drift(Uc, tc)
+            xi_c, gradient = _residual_and_gradient(model, action_fn, Uc, tc, V, directions_per_term)
+            with torch.no_grad():
+                W = sun.SUN_mul(Uc.detach(), sun.SUN_dagger(gradient))
+                g = -torch.einsum("aij,...ji->...a", generators, W).imag.to(coeff.dtype)
+            losses.append((coeff * g).flatten(1).sum(1))
+            xis.append(xi_c)
+            norms.append((coeff.detach().square().flatten(1).sum(1) / V).sqrt())
+        xi, loss, F_norm = torch.cat(xis), torch.cat(losses), torch.cat(norms)
     else:
+        with record_function("pg.drift"):
+            coeff = model.drift(U, t)
+            velocity = lie_tangent(U, coeff)
         frozen = _frozen_model(model)
         residual = lambda value: path_gradient_residual(frozen, action_fn, value, t, V)[0]
         xi, loss = torch.func.jvp(residual, (U,), (velocity,))
+        F_norm = (coeff.detach().square().flatten(1).sum(1) / V).sqrt()
     return {
         "loss": loss,
         "xi": xi.detach(),
         "pinn": _pinn(xi.detach(), t, V),
-        "F_norm": (coeff.detach().square().flatten(1).sum(1) / V).sqrt(),
+        "F_norm": F_norm,
     }
+
+
+def path_gradient_xi(model, action_fn, U, t, volume=None, chunk_size=None, directions_per_term=1):
+    """The PINN residual xi = (dS/dt - div F + F.grad S)/V alone, at frozen parameters.
+
+    Same xi as path_gradient_loss, without the link gradient and the loss: for measuring the PINN
+    variance of a trained field (the metric of the NEO-REX optimal ladder). Nothing requires grad,
+    so no graph is kept; chains go in chunks of chunk_size, as in training.
+    """
+    V = _volume(U, volume)
+    t = _as_time(t, U)
+    size = U.shape[0] if chunk_size is None else int(chunk_size)
+    parts = []
+    with _frozen_parameters(model):
+        for start in range(0, U.shape[0], size):
+            Uc, tc = U[start:start + size].detach(), t[start:start + size]
+            if not hasattr(model, "divergence_terms"):
+                parts.append(path_gradient_residual(model, action_fn, Uc, tc, V)[0].detach())
+                continue
+            velocity = lie_tangent(Uc, model.drift(Uc, tc))
+            _, dSdt = torch.func.jvp(lambda time: action_fn(Uc, time), (tc,), (torch.ones_like(tc),))
+            if dSdt.shape != (Uc.shape[0],):
+                raise ValueError(f"action_fn must return one value per chain ({Uc.shape[0]},)")
+            _, FgradS = torch.func.jvp(lambda value: action_fn(value, tc), (Uc,), (velocity,))
+            xi = (dSdt + FgradS) / V
+            for term in model.divergence_terms(tc, directions_per_term):
+                xi = xi - term(Uc) / V
+            parts.append(xi.detach())
+    return torch.cat(parts)
 
 
 def integrate_flow(U, t0, t1, model, n_steps=32):

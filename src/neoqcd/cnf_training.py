@@ -11,7 +11,7 @@ import neoqcd.sun_utils as sun
 from neoqcd.distributedPT import ParallelTempering, PTConfig
 from neoqcd.ladder import is_uniform
 from neoqcd.mcmc import HBOR
-from .cnf import path_gradient_loss
+from .cnf import path_gradient_loss, path_gradient_xi
 
 
 @torch.no_grad()
@@ -79,6 +79,130 @@ def ladder_action(flow_pars, domain, beta, defect_mask, volume, configs, paramet
     return result
 
 
+class DefectLocalAction:
+    """The defect-ladder action on the plaquettes that hold a link of the defect or a link the field can move.
+
+    S_loc(U; c) = -beta/N sum_P w_P(c) Re tr P over those plaquettes. It differs from ladder_action by a term
+    that depends on neither c nor those links, so it gives the same swap differences S(U; c') - S(U; c), the
+    same dS/dc, the same F.grad S for a field F supported on those links, and the same link gradient there:
+    everything the replica swaps and the path-gradient loss use. Its cost is that of the defect patch, not
+    of the lattice (the whole-lattice action ran out of memory in the PG loss at 30^4).
+
+    The field's links are those of its patch: every direction at the sites of defect.cut_defect(buffer).
+    The plaquettes are gathered by flat link ids as DefectMCMCAdapter._defect_plaquette_tables (x + mu =
+    roll(+1), as in sun.plaquette_retr)."""
+
+    def __init__(self, flow_pars, beta, defect_mask, defect, buffer, device):
+        D = int(flow_pars.D)
+        self.D, self.N, self.beta = D, int(flow_pars.N), float(beta)
+        mask = defect_mask.to(device=device, dtype=torch.float64)
+        lattice = tuple(mask.shape[2:])
+        support = mask[1] != 0  # the defect links (kappa = c)
+        t, s, b = int(defect.time_slice), int(defect.space_slice), int(buffer)
+        box = torch.zeros(lattice, dtype=torch.bool, device=device)
+        box[(slice(t - b, t + b),) + tuple(slice(s - b, s + int(defect.dsize) + b) for _ in range(D - 1))] = True
+        support = support | box.unsqueeze(0)
+        V = int(box.numel())
+        ids = torch.arange(V, device=device).reshape(lattice)
+        shift = lambda axis: torch.roll(ids, 1, dims=axis).flatten()
+        k0, k1 = mask[0].flatten(), mask[1].flatten()
+        self.tables = []
+        for nu in range(1, D):
+            for mu in range(nu):
+                holds = (support[mu] | torch.roll(support[nu], 1, dims=mu) | torch.roll(support[mu], 1, dims=nu)
+                         | support[nu])
+                sites = holds.flatten().nonzero().squeeze(-1)
+                table = torch.stack((mu * V + sites, nu * V + shift(mu)[sites], mu * V + shift(nu)[sites],
+                                     nu * V + sites))
+                # kappa of each link of each plaquette: k0 + k1 c
+                self.tables.append((table, k0[table], k1[table]))
+        self.n_plaquettes = sum(int(table.shape[1]) for table, _, _ in self.tables)
+
+    def __call__(self, configs, parameter):
+        p = torch.as_tensor(parameter, dtype=configs.real.dtype, device=configs.device).reshape(-1)
+        if p.numel() == 1:
+            p = p.expand(configs.shape[0])
+        elif p.numel() != configs.shape[0]:
+            raise ValueError(f"parameter must be scalar or have shape ({configs.shape[0]},)")
+        flat = sun.flat_links(configs, self.D)
+        total = configs.real.new_zeros(configs.shape[0])
+        for table, k0, k1 in self.tables:
+            U = flat.index_select(1, table.flatten()).unflatten(1, table.shape)
+            U_mu, U_nu_xpmu, U_mu_xpnu, U_nu = U.unbind(1)
+            # Re tr (U_mu U_nu(x+mu)) (U_nu U_mu(x+nu))^dagger, as sun.plaquette_retr
+            retr = (sun.SUN_mul(U_mu, U_nu_xpmu) * sun.SUN_mul(U_nu, U_mu_xpnu).conj()).real.sum((-2, -1))
+            weight = (k0.to(p.dtype) + k1.to(p.dtype) * p.view(-1, 1, 1)).prod(dim=1)
+            total = total + (weight * retr).sum(-1)
+        return -self.beta / self.N * total
+
+    def table(self, configs, parameters):
+        """(B, len(parameters)) actions at every coupling of the ladder, for the swaps: the plaquettes are
+        evaluated once and only their weights change."""
+        c = torch.as_tensor(parameters, dtype=configs.real.dtype, device=configs.device).reshape(-1)
+        flat = sun.flat_links(configs, self.D)
+        total = configs.real.new_zeros((configs.shape[0], c.numel()))
+        for table, k0, k1 in self.tables:
+            U = flat.index_select(1, table.flatten()).unflatten(1, table.shape)
+            U_mu, U_nu_xpmu, U_mu_xpnu, U_nu = U.unbind(1)
+            retr = (sun.SUN_mul(U_mu, U_nu_xpmu) * sun.SUN_mul(U_nu, U_mu_xpnu).conj()).real.sum((-2, -1))
+            weight = (k0.to(c.dtype).unsqueeze(-1) + k1.to(c.dtype).unsqueeze(-1) * c).prod(dim=0)  # (n, K)
+            total = total + retr @ weight
+        return -self.beta / self.N * total
+
+
+class RungWeights:
+    """Weights of the PG loss by rung.
+
+    uniform: every rung counts the same, the gradient of sum_r Var_r(xi), dominated by the rungs of largest
+    variance. lambda: the gradient of the PINN thermodynamic length Lambda = int dc sqrt(Var_c(xi~)), which sets
+    the NEO-REX optimal ladder and its acceptance: since d sqrt(V) = dV / (2 sqrt V), the rung r weighs
+    tau_r / sqrt(Var_r), with tau_r the trapezoid weight of the ladder and Var_r an exponential moving average
+    of the measured PINN variance (a constant for the gradient). Normalized to mean 1; uniform until the first
+    variance is measured.
+    """
+
+    def __init__(self, mode, parameters, decay=0.8):
+        if mode not in {"uniform", "lambda"}:
+            raise ValueError(f"rung weight mode must be 'uniform' or 'lambda', got {mode!r}")
+        self.mode, self.decay = mode, float(decay)
+        c = torch.as_tensor(parameters, dtype=torch.float64).detach().cpu().reshape(-1)
+        dc = torch.diff(c).abs()
+        tau = torch.zeros_like(c)
+        tau[:-1] += 0.5 * dc
+        tau[1:] += 0.5 * dc
+        self.tau = tau
+        self.var = None
+
+    def weights(self, device=None):
+        n = self.tau.numel()
+        if self.mode == "uniform" or self.var is None:
+            w = torch.ones(n, dtype=torch.float64)
+        else:
+            w = self.tau / self.var.clamp_min(1e-300).sqrt()
+            w = w * n / w.sum()
+        return w if device is None else w.to(device)
+
+    def update(self, variances):
+        v = torch.as_tensor(variances, dtype=torch.float64).detach().cpu().reshape(-1)
+        self.var = v.clone() if self.var is None else self.decay * self.var + (1.0 - self.decay) * v
+
+    def state_dict(self):
+        return {"mode": self.mode, "var": None if self.var is None else self.var.clone()}
+
+    def load_state_dict(self, state):
+        if state.get("mode", self.mode) != self.mode:
+            raise ValueError(f"checkpoint rung weights {state.get('mode')!r}, this run {self.mode!r}")
+        self.var = None if state.get("var") is None else torch.as_tensor(state["var"], dtype=torch.float64)
+
+
+def _local_action(field, flow_pars, domain, beta, defect_mask, device, enabled=True):
+    """A DefectLocalAction for a defect field that acts on a patch (it has .defect and .buffer), else None."""
+    defect, buffer = getattr(field, "defect", None), getattr(field, "buffer", None)
+    if not enabled or domain != "defect" or defect_mask is None or defect is None or buffer is None:
+        return None
+    return DefectLocalAction(flow_pars, beta, defect_mask, defect, buffer, device)
+
+
 class CNFREXTrainer:
     """Train a parameter-conditioned drift on persistent replica-exchange samples."""
 
@@ -98,6 +222,8 @@ class CNFREXTrainer:
         initial_cfgs=None,
         chunk_size=None,
         directions_per_term=1,
+        local_action=True,
+        rung_weight="uniform",
     ):
         self.field = field
         self.flow_pars = flow_pars
@@ -138,6 +264,9 @@ class CNFREXTrainer:
             raise ValueError("beta must be finite and non-negative")
 
         self.volume = int(flow_pars.T) * int(flow_pars.L) ** (int(flow_pars.D) - 1)
+        # swaps and the PG loss on the defect patch only (local_action=False: the whole-lattice action)
+        self.local_action = _local_action(field, flow_pars, self.domain, self.beta, defect_mask, device, local_action)
+        self.rung_weights = RungWeights(rung_weight, self.parameters)
         self.parity = 0
         self.n_updates = 0
         shape = (
@@ -165,7 +294,15 @@ class CNFREXTrainer:
             self.updates.append(update)
 
     def action(self, configs, parameter):
-        """Wilson action along beta or defect parameter, differentiable in parameter."""
+        """The action the swaps and the PG loss use, differentiable in parameter: DefectLocalAction for a defect
+        field on a patch (exact for them, up to a term independent of the parameter and of the field's links),
+        else the whole-lattice Wilson action."""
+        if self.local_action is not None:
+            return self.local_action(configs, parameter)
+        return self.full_action(configs, parameter)
+
+    def full_action(self, configs, parameter):
+        """Wilson action of the whole lattice along beta or defect parameter, differentiable in parameter."""
         return ladder_action(self.flow_pars, self.domain, self.beta, self.defect_mask, self.volume, configs, parameter)
 
     def _sweep(self):
@@ -203,6 +340,7 @@ class CNFREXTrainer:
         losses, pinns = [], []
         residuals = []
         finite_loss = True
+        weights = self.rung_weights.weights()
         for i, parameter in enumerate(self.parameters):
             result = path_gradient_loss(
                 self.field,
@@ -216,7 +354,7 @@ class CNFREXTrainer:
             loss = result["loss"]
             xi = result["xi"]
             finite_loss = finite_loss and bool(torch.isfinite(loss).all()) and bool(torch.isfinite(xi).all())
-            (loss.mean() / self.parameters.numel()).backward()
+            (float(weights[i]) * loss.mean() / self.parameters.numel()).backward()
             losses.append(loss.detach().mean())
             residuals.append(xi.detach())
             pinn = self.volume * xi.var(unbiased=False)
@@ -238,16 +376,34 @@ class CNFREXTrainer:
             updated = True
 
         self.n_updates += 1
+        self.rung_weights.update([float(v) for v in pinns])
         swap_rates = accepted / proposed.clamp_min(1.0)
         return {
             "losses_by_rung": [float(v.cpu()) for v in losses],
             "pinn_by_rung": [float(v.cpu()) for v in pinns],
+            "rung_weights": [round(float(v), 6) for v in weights],
             "residuals_by_rung": [float(v.mean().cpu()) for v in residuals],
             "swap_acceptance_by_edge": [float(v) for v in swap_rates],
             "swap_acceptance": float(accepted.sum() / proposed.sum().clamp_min(1.0)),
             "grad_norm": grad_norm,
             "optimizer_updated": updated,
             "updates": self.n_updates,
+        }
+
+    def measure(self):
+        """One sweep and the PINN residual of every rung at frozen parameters: no loss, no update."""
+        accepted, proposed = self._sweep()
+        residuals = [
+            path_gradient_xi(self.field, self.action, self.x[i], parameter, volume=self.volume,
+                             chunk_size=self.chunk_size, directions_per_term=self.directions_per_term)
+            for i, parameter in enumerate(self.parameters)
+        ]
+        swap_rates = accepted / proposed.clamp_min(1.0)
+        return {
+            "pinn_by_rung": [float(self.volume * xi.var(unbiased=False)) for xi in residuals],
+            "residuals_by_rung": [float(xi.mean()) for xi in residuals],
+            "swap_acceptance_by_edge": [float(v) for v in swap_rates],
+            "swap_acceptance": float(accepted.sum() / proposed.sum().clamp_min(1.0)),
         }
 
     def state_dict(self):
@@ -258,6 +414,7 @@ class CNFREXTrainer:
             "n_updates": self.n_updates,
             "optimizer": self.optimizer.state_dict(),
             "torch_rng_state": torch.get_rng_state(),
+            "rung_weights": self.rung_weights.state_dict(),
         }
         if torch.cuda.is_available():
             state["cuda_rng_state_all"] = torch.cuda.get_rng_state_all()
@@ -274,6 +431,8 @@ class CNFREXTrainer:
             raise ValueError("checkpoint has invalid replica-swap parity")
         self.n_updates = int(state["n_updates"])
         self.optimizer.load_state_dict(state["optimizer"])
+        if "rung_weights" in state:
+            self.rung_weights.load_state_dict(state["rung_weights"])
         torch.set_rng_state(state["torch_rng_state"].cpu())
         if torch.cuda.is_available() and "cuda_rng_state_all" in state:
             torch.cuda.set_rng_state_all(state["cuda_rng_state_all"])
@@ -307,6 +466,8 @@ class DistributedCNFREXTrainer:
         chunk_size=None,
         directions_per_term=1,
         swap_parity="alternating",
+        local_action=True,
+        rung_weight="uniform",
     ):
         self.field = field
         self.flow_pars = flow_pars
@@ -351,6 +512,10 @@ class DistributedCNFREXTrainer:
             self.rank, self.world_size, self.device,
         )
         self.volume = int(flow_pars.T) * int(flow_pars.L) ** (int(flow_pars.D) - 1)
+        # swaps and the PG loss on the defect patch only (local_action=False: the whole-lattice action)
+        self.local_action = _local_action(field, flow_pars, self.domain, self.beta, defect_mask, self.device,
+                                          local_action)
+        self.rung_weights = RungWeights(rung_weight, self.parameters)
         self.n_updates = 0
         shape = (self.batch_size, int(flow_pars.D), int(flow_pars.T),
                  *([int(flow_pars.L)] * (int(flow_pars.D) - 1)), int(flow_pars.N))
@@ -359,7 +524,15 @@ class DistributedCNFREXTrainer:
         self.update = HBOR(flow_pars, beta=self.beta, defect_par=1.0)
 
     def action(self, configs, parameter):
-        """Wilson action along beta or defect parameter, differentiable in parameter."""
+        """The action the swaps and the PG loss use, differentiable in parameter: DefectLocalAction for a defect
+        field on a patch (exact for them, up to a term independent of the parameter and of the field's links),
+        else the whole-lattice Wilson action."""
+        if self.local_action is not None:
+            return self.local_action(configs, parameter)
+        return self.full_action(configs, parameter)
+
+    def full_action(self, configs, parameter):
+        """Wilson action of the whole lattice along beta or defect parameter, differentiable in parameter."""
         return ladder_action(self.flow_pars, self.domain, self.beta, self.defect_mask, self.volume, configs, parameter)
 
     def _labels(self):
@@ -387,7 +560,10 @@ class DistributedCNFREXTrainer:
                 for _ in range(self.updates_per_replica):
                     self.x = self.update(self.x, mask, defect)
             with record_function("rex.swap"):
-                table = torch.stack([self.action(self.x, p) for p in self.parameters], dim=1)
+                if self.local_action is not None:
+                    table = self.local_action.table(self.x, self.parameters)
+                else:
+                    table = torch.stack([self.full_action(self.x, p) for p in self.parameters], dim=1)
                 return self.pt.step(local_actions=table)
 
     def warmup(self, sweeps=1):
@@ -403,7 +579,9 @@ class DistributedCNFREXTrainer:
         result = path_gradient_loss(self.field, self.action, self.x, t, volume=self.volume, chunk_size=self.chunk_size,
                                     directions_per_term=self.directions_per_term)
         with record_function("pg.backward_to_weights"):
-            (result["loss"].mean() / self.world_size).backward()
+            # each chain weighs as its rung (RungWeights; 1 for uniform)
+            weights = self.rung_weights.weights(self.device).to(result["loss"].dtype).index_select(0, self._labels())
+            ((weights * result["loss"]).mean() / self.world_size).backward()
         with record_function("pg.allreduce"):
             for parameter in self.field.parameters():
                 if parameter.requires_grad:
@@ -449,7 +627,40 @@ class DistributedCNFREXTrainer:
                 updated = True
         self.n_updates += 1
 
-        labels, losses, residuals = self._gather(self._labels()), self._gather(loss), self._gather(xi)
+        losses = self._gather(loss)
+        weights = self.rung_weights.weights()
+        by_rung, rungs, costs = self._rung_metrics(stats, xi, swept - start, backward - swept)
+        self.rung_weights.update(rungs["pinn_by_rung"])  # the same on every rank
+        return {
+            "losses_by_rung": [float(losses[r].mean()) for r in by_rung],
+            **rungs,
+            "rung_weights": [round(float(v), 6) for v in weights],
+            "grad_norm": grad_norm,
+            "optimizer_updated": updated,
+            "updates": self.n_updates,
+            "sweep_s": costs[0],
+            "loss_s": costs[1],
+            "peak_memory_gb": costs[2],
+        }
+
+    def measure(self):
+        """One sweep and the PINN residual of every chain at frozen parameters: no loss, no update.
+
+        The PINN variance by rung measures the metric of the NEO-REX optimal ladder for this field.
+        """
+        start = self._clock()
+        stats = self._sweep()
+        swept = self._clock()
+        t = self.pt.local_parameters.to(dtype=self.x.real.dtype)
+        xi = path_gradient_xi(self.field, self.action, self.x, t, volume=self.volume, chunk_size=self.chunk_size,
+                              directions_per_term=self.directions_per_term)
+        measured = self._clock()
+        _, rungs, costs = self._rung_metrics(stats, xi, swept - start, measured - swept)
+        return {**rungs, "sweep_s": costs[0], "xi_s": costs[1], "peak_memory_gb": costs[2]}
+
+    def _rung_metrics(self, stats, xi, sweep_s, work_s):
+        """(chain masks by rung, PINN / residual / plaquette / swap metrics, rounded slowest costs)."""
+        labels, residuals = self._gather(self._labels()), self._gather(xi)
         # Average plaquette Re tr P / N per chain, to follow the thermalization of each rung.
         with torch.no_grad():
             plaquettes = self._gather(sun.plaquette_SUN(self.x, int(self.flow_pars.D), int(self.flow_pars.N)))
@@ -460,24 +671,18 @@ class DistributedCNFREXTrainer:
         dist.broadcast(links, src=0)
         accepted, proposed = links[:n_links], links[n_links:]
         # Slowest rank and largest peak memory over ranks.
-        costs = torch.tensor([swept - start, backward - swept,
+        costs = torch.tensor([sweep_s, work_s,
                               torch.cuda.max_memory_allocated(self.device) / 2**30 if self.device.type == "cuda" else 0.0],
                              dtype=torch.float64, device=self.device)
         dist.all_reduce(costs, op=dist.ReduceOp.MAX)
-        return {
-            "losses_by_rung": [float(losses[r].mean()) for r in by_rung],
+        rungs = {
             "pinn_by_rung": [float(self.volume * residuals[r].var(unbiased=False)) for r in by_rung],
             "residuals_by_rung": [float(residuals[r].mean()) for r in by_rung],
             "plaquette_by_rung": [float(plaquettes[r].mean()) for r in by_rung],
             "swap_acceptance_by_edge": [float(v) for v in accepted / proposed.clamp_min(1.0)],
             "swap_acceptance": float(accepted.sum() / proposed.sum().clamp_min(1.0)),
-            "grad_norm": grad_norm,
-            "optimizer_updated": updated,
-            "updates": self.n_updates,
-            "sweep_s": round(float(costs[0]), 3),
-            "loss_s": round(float(costs[1]), 3),
-            "peak_memory_gb": round(float(costs[2]), 2),
         }
+        return by_rung, rungs, (round(float(costs[0]), 3), round(float(costs[1]), 3), round(float(costs[2]), 2))
 
     def state_dict(self):
         """State shared by all ranks, saved by rank 0 with the field."""
@@ -489,6 +694,7 @@ class DistributedCNFREXTrainer:
             "pt_step": self.pt._pt_step,
             "n_updates": self.n_updates,
             "optimizer": self.optimizer.state_dict(),
+            "rung_weights": self.rung_weights.state_dict(),
         }
 
     def shard_state_dict(self):
@@ -519,6 +725,8 @@ class DistributedCNFREXTrainer:
         self.x.copy_(shard["configs"].to(device=self.device, dtype=self.x.dtype))
         self.n_updates = int(state["n_updates"])
         self.optimizer.load_state_dict(state["optimizer"])
+        if "rung_weights" in state:
+            self.rung_weights.load_state_dict(state["rung_weights"])
         torch.set_rng_state(shard["torch_rng_state"].cpu())
         if self.device.type == "cuda" and "cuda_rng_state" in shard:
             torch.cuda.set_rng_state(shard["cuda_rng_state"], self.device)

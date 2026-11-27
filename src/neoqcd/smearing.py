@@ -3,6 +3,8 @@ import torch.utils.checkpoint as checkpoint
 from torch.profiler import record_function
 import numpy as np
 import neoqcd.sun_utils as sun
+import neoqcd.fused as fused
+import neoqcd.fused_residual as fused_residual
 import neoqcd.fused_smearing as fused_smearing
 from neoqcd.smearing_jacobian import SmearingStep as ExactSmearingStep
 from neoqcd.smearing_jacobian import DeferredChecks, StepQuantities, exp_coefficients, inverse_smearing_step, smearing_step
@@ -673,7 +675,21 @@ class ResidualNormalizingFlows(torch.nn.Module):
     residual_mode "class" (defect patch only): the hypernetwork gives lin and H for each defect
     class, and every staple takes those of its class, as in the class mode of hyper-smearing.
     Links with no classified staple are not transformed.
+
+    Fused kernels (neoqcd.fused_residual): with use_fused_kernels (main_pt_obc.py --fused-kernels) the
+    per-link map of every masked update (features, staple sum, exp(iQ), U' and log|det J|) and its
+    fixed-point inverse run in one kernel launch each, where no gradient is recorded, and so do the staples of
+    the moving links with the frozen-link convolution (residual_n_pt <= 1; torch for more points); a call
+    copies the patch once and updates it in place, without host reads once its masks are planned (CUDA
+    graphs: main_pt_obc.py --cuda-graphs). fused_emulate runs the CPU emulation of the kernels on CPU tensors (tests); fused_strict raises
+    instead of falling back to torch; fused_used is the path of the last forward or inverse ('cuda', 'cpu',
+    or 'torch').
     """
+
+    use_fused_kernels = False
+    fused_emulate = False
+    fused_strict = False
+    fused_used = None
 
     def __init__(self, flow_pars, time=1.0):
         super().__init__()
@@ -707,6 +723,13 @@ class ResidualNormalizingFlows(torch.nn.Module):
         self.mode = str(getattr(flow_pars, "residual_mode", "shared"))
         if self.mode not in {"shared", "class"}:
             raise ValueError(f"residual_mode must be 'shared' or 'class', got {self.mode!r}")
+        # Convolution weights: one learned set (static), or per chain from the hypernetwork as a function of the
+        # parameter, like the coefficients (hyper).
+        self.eta_mode = str(getattr(flow_pars, "residual_eta_mode", "static"))
+        if self.eta_mode not in {"static", "hyper"}:
+            raise ValueError(f"residual_eta_mode must be 'static' or 'hyper', got {self.eta_mode!r}")
+        if self.eta_mode == "hyper" and (self.parameterization != "hyper" or self.n_pt < 1):
+            raise ValueError("residual_eta_mode='hyper' needs the hyper parameterization and residual_n_pt >= 1")
 
         self.n_oriented_plaquettes = 2 * (self.D - 1)
         self.n_features = self.n_oriented_plaquettes * (2 if self.include_imag else 1)
@@ -724,8 +747,9 @@ class ResidualNormalizingFlows(torch.nn.Module):
         # Keep this constant out of buffers: NCCL DDP cannot broadcast ComplexDouble buffers.
         self.generators = _su3_generators(dtype=torch.cdouble, device=torch.device("cpu"))
         coeff_init = float(getattr(flow_pars, "residual_coeff_init", getattr(flow_pars, "hyper_rho_init", 1e-3)))
-        if self.n_pt:
-            eta_init = 0.01 / (2.0 * max(1, self.D - 1))
+        eta_init = 0.01 / (2.0 * max(1, self.D - 1))
+        self.n_eta = self.steps * self.n_pt * self.D * (self.D - 1) if self.eta_mode == "hyper" else 0
+        if self.n_pt and self.eta_mode == "static":
             self.conv_eta = torch.nn.Parameter(
                 torch.full(
                     (self.steps, self.n_pt, self.D, self.D - 1),
@@ -768,7 +792,8 @@ class ResidualNormalizingFlows(torch.nn.Module):
             freqs = 2.0 ** torch.arange(emb_dim // 2, dtype=torch.float64)
             self.register_buffer("freqs", freqs)
             in_dim = emb_dim + 1  # Fourier(beta) || beta
-            out_dim = self.steps * self.coeffs_per_step
+            # the coefficients, then (eta_mode hyper) the convolution weights
+            out_dim = self.steps * self.coeffs_per_step + self.n_eta
             layers = []
             current_dim = in_dim
             for _ in range(depth):
@@ -780,7 +805,10 @@ class ResidualNormalizingFlows(torch.nn.Module):
             with torch.no_grad():
                 self.mlp[-1].weight.zero_()
                 self.mlp[-1].bias.zero_()
-                self.mlp[-1].bias.view(self.steps, self.n_classes, self.coeffs_per_class)[..., : self.n_features].fill_(coeff_init)
+                n_coeffs = self.steps * self.coeffs_per_step
+                bias = self.mlp[-1].bias
+                bias[:n_coeffs].view(self.steps, self.n_classes, self.coeffs_per_class)[..., : self.n_features].fill_(coeff_init)
+                bias[n_coeffs:].fill_(eta_init)  # the hyper eta starts where the static one does
 
     def _class_staple_masks(self, flow_pars):
         """(classes, D, oriented staple, *site) masks, staples in _oriented_staples order."""
@@ -824,7 +852,9 @@ class ResidualNormalizingFlows(torch.nn.Module):
         arg = beta.unsqueeze(-1) * self.freqs.unsqueeze(0)
         return torch.cat((torch.sin(arg), torch.cos(arg)), dim=-1)
 
-    def _coefficients(self, beta, delta_beta, batch_size, dtype, device):
+    def _coefficients(self, beta, delta_beta, batch_size, dtype, device, with_eta=False):
+        """(lin, quad, delta) per chain; with_eta adds the convolution weights per chain (batch, steps, n_pt, D,
+        D - 1) of eta_mode hyper, or None (the static conv_eta, or no convolution)."""
         if self.parameterization == "static":
             delta_v = _as_batched_parameter(delta_beta, batch_size, torch.float64, device, 0.0)
             lin = self.static_linear.to(device=device, dtype=dtype).unsqueeze(0).expand(batch_size, -1, -1)
@@ -840,7 +870,7 @@ class ResidualNormalizingFlows(torch.nn.Module):
                     dtype=dtype,
                     device=device,
                 )
-            return lin, quad, delta_v
+            return (lin, quad, delta_v, None) if with_eta else (lin, quad, delta_v)
 
         beta_v = _as_batched_parameter(beta, batch_size, torch.float64, self.freqs.device, self.time)
         delta_v = _as_batched_parameter(delta_beta, batch_size, torch.float64, self.freqs.device, 0.0)
@@ -852,7 +882,12 @@ class ResidualNormalizingFlows(torch.nn.Module):
             dim=-1,
         )
         classes = (self.n_classes,) if self.mode == "class" else ()
-        raw = self.mlp(emb).view(batch_size, self.steps, *classes, self.coeffs_per_class)
+        out = self.mlp(emb)
+        n_coeffs = self.steps * self.coeffs_per_step
+        eta = None
+        if self.n_eta:
+            eta = out[:, n_coeffs:].view(batch_size, self.steps, self.n_pt, self.D, self.D - 1).to(device=device)
+        raw = out[:, :n_coeffs].reshape(batch_size, self.steps, *classes, self.coeffs_per_class)
         if self.coeff_max > 0.0:
             raw = self.coeff_max * torch.tanh(raw / self.coeff_max)
 
@@ -870,7 +905,23 @@ class ResidualNormalizingFlows(torch.nn.Module):
                 device=device,
             )
         delta_v = delta_v.to(device=device, dtype=dtype)
-        return lin, quad, delta_v
+        return (lin, quad, delta_v, eta) if with_eta else (lin, quad, delta_v)
+
+    def _conv_weights(self, step, point, eta, dtype, device):
+        """Weights of convolution point `point` of step `step`: (D, D - 1) static, or (batch, D, D - 1) per chain
+        from eta (batch, steps, n_pt, D, D - 1) of eta_mode hyper."""
+        if eta is None:
+            if self.eta_mode == "hyper":
+                raise ValueError("eta_mode hyper: the convolution needs the per-chain eta of _coefficients")
+            return self.conv_eta[int(step), int(point)].to(dtype=dtype, device=device)
+        return eta[:, int(step), int(point)].to(dtype=dtype, device=device)
+
+    @staticmethod
+    def _conv_scale(weights, direction, nu_index, like):
+        """weights[direction, nu_index] of _conv_weights, shaped to scale `like` (batch first) chain by chain."""
+        if weights.dim() == 2:
+            return weights[direction, nu_index]
+        return weights[:, direction, nu_index].view((-1,) + (1,) * (like.dim() - 1))
 
     def _staple_pair(self, links, daggers, mu, nu):
         """sun.pstaple and sun.nstaple of direction mu in the plane (mu, nu), bit for bit.
@@ -1011,11 +1062,11 @@ class ResidualNormalizingFlows(torch.nn.Module):
                 runtime_mask[color + self.mask_mod * mu, 0, mu] = (colors == color).unsqueeze(-1).unsqueeze(-1)
         return runtime_mask
 
-    def _frozen_convolution(self, values, step, point):
+    def _frozen_convolution(self, values, step, point, eta=None):
         # Staple helpers run opposite to a link; their daggers are link-like.
         # With real eta, the dagger of the weighted staple sum is the weighted sum of the daggers.
         # Cast once to the complex dtype: per-term type promotion would launch a cast per product.
-        eta = self.conv_eta[int(step), int(point)].to(dtype=values.dtype, device=values.device)
+        weights = self._conv_weights(step, point, eta, values.dtype, values.device)
         links, daggers = self._links_and_daggers(values)
         values_next = []
         for mu in range(self.D):
@@ -1025,13 +1076,13 @@ class ResidualNormalizingFlows(torch.nn.Module):
                 if nu == mu:
                     continue
                 upper, lower = self._staple_pair(links, daggers, mu, nu)
-                term = eta[mu, nu_index] * (upper + lower)
+                term = self._conv_scale(weights, mu, nu_index, upper) * (upper + lower)
                 update = term if update is None else update + term
                 nu_index += 1
             values_next.append(links[mu] + sun.SUN_dagger(update))
         return torch.stack(values_next, dim=1)
 
-    def _mask_staples(self, cfgs, mu, step, current_mask):
+    def _mask_staples(self, cfgs, mu, step, current_mask, eta=None):
         """Oriented staples (B, 2(D-1), *site, N, N) of direction mu; none contains a link of current_mask."""
         if self.n_pt:
             if current_mask is None:
@@ -1039,7 +1090,7 @@ class ResidualNormalizingFlows(torch.nn.Module):
             with record_function("residual.frozen_convolution"):
                 values = (1.0 - current_mask) * cfgs
                 for point in range(self.n_pt):
-                    values = self._frozen_convolution(values, step, point)
+                    values = self._frozen_convolution(values, step, point, eta)
             with record_function("residual.staples"):
                 return self._oriented_staples(values, mu)
         with record_function("residual.staples"):
@@ -1069,21 +1120,22 @@ class ResidualNormalizingFlows(torch.nn.Module):
         cache[key] = (final, stages[::-1])
         return cache[key]
 
-    def _selected_staples(self, cfgs, mu, step, current_mask, sites):
-        """_mask_staples gathered at sites, with every convolution evaluated only where it is read."""
+    def _selected_staples(self, cfgs, mu, step, current_mask, sites, plan=None, eta=None):
+        """_mask_staples gathered at sites, with every convolution evaluated only where it is read. plan: the
+        _convolution_plan of (mu, sites), if the caller has it (no lookup, which reads sites on the host)."""
         lattice = tuple(cfgs.shape[2:2 + self.D])
-        final, stages = self._convolution_plan(lattice, mu, sites, cfgs.device)
+        final, stages = self._convolution_plan(lattice, mu, sites, cfgs.device) if plan is None else plan
         if self.n_pt:
             with record_function("residual.frozen_convolution"):
                 flat = ((1.0 - current_mask) * cfgs).flatten(1, self.D + 1)
                 for point, stage in enumerate(stages):
-                    eta = self.conv_eta[int(step), point].to(dtype=cfgs.dtype, device=cfgs.device)
+                    weights = self._conv_weights(step, point, eta, cfgs.dtype, cfgs.device)
                     convolved = flat
                     for direction, ids, tables in stage:
                         update = None
                         for nu_index, table in enumerate(tables):
                             upper, lower = sun.staples_at(flat, table)
-                            term = eta[direction, nu_index] * (upper + lower)
+                            term = self._conv_scale(weights, direction, nu_index, upper) * (upper + lower)
                             update = term if update is None else update + term
                         convolved = convolved.index_copy(1, ids, flat.index_select(1, ids) + sun.SUN_dagger(update))
                     flat = convolved
@@ -1092,7 +1144,7 @@ class ResidualNormalizingFlows(torch.nn.Module):
         with record_function("residual.staples"):
             return torch.stack([staple for table in final for staple in sun.staples_at(flat, table)], dim=1)
 
-    def staple_sum(self, cfgs, mu, lin, quad, delta_v, step, current_mask):
+    def staple_sum(self, cfgs, mu, lin, quad, delta_v, step, current_mask, eta=None):
         """
         The weighted staple sum C of the links in direction mu, with exp(iQ(C U^dagger)) their
         update. With frozen-link convolutions, current_mask marks the links being updated:
@@ -1100,7 +1152,7 @@ class ResidualNormalizingFlows(torch.nn.Module):
         """
         lin, quad = self._site_coefficients(lin, quad, mu)
         U = cfgs[:, mu]
-        staples = self._mask_staples(cfgs, mu, step, current_mask)
+        staples = self._mask_staples(cfgs, mu, step, current_mask, eta)
         with record_function("residual.features_and_sum"):
             features = self._features(staples, U)
             weights = self._feature_weights(features, lin, quad)
@@ -1120,7 +1172,8 @@ class ResidualNormalizingFlows(torch.nn.Module):
         expQ = generate_expQ(Q, Q2, eye, f0, f1, f2)
         return C, expQ, (Q, Q2, B1, B2, f1, f2, eye, oidid, oidQ)
 
-    def _update_mask(self, cfgs, mu, lin, quad, delta_v, step, current_mask, inverse=False, tol=1e-12, max_iter=100):
+    def _update_mask(self, cfgs, mu, lin, quad, delta_v, step, current_mask, inverse=False, tol=1e-12, max_iter=100,
+                     eta=None):
         """Update (or undo) the links of current_mask in direction mu; returns (cfgs, logdet per chain).
 
         Staples hold only links the mask leaves fixed: they are built once, and the per-link
@@ -1135,7 +1188,7 @@ class ResidualNormalizingFlows(torch.nn.Module):
         if lin.dim() > 2:  # per-staple coefficients carry the site axes
             lin = lin.flatten(2).index_select(2, sites)
             quad = quad.flatten(3).index_select(3, sites)
-        staples = self._selected_staples(cfgs, mu, step, current_mask, sites)
+        staples = self._selected_staples(cfgs, mu, step, current_mask, sites, eta=eta)
         links = cfgs[:, mu].flatten(1, self.D)
         U = links.index_select(1, sites)
         iterations, residual = 0, 0.0
@@ -1152,9 +1205,158 @@ class ResidualNormalizingFlows(torch.nn.Module):
         cfgs[:, mu] = links.index_copy(1, sites, U if inverse else U_out).view_as(cfgs[:, mu])
         return cfgs, (-logdet if inverse else logdet), iterations, residual
 
-    def _staples_and_generator(self, cfgs, mu, lin, quad, delta_v, step, current_mask):
+    # ------------------------------------------------------------------------------------------------
+    # Fused kernels (neoqcd.fused_residual): a whole forward or inverse call
+    # ------------------------------------------------------------------------------------------------
+
+    def _fused_call(self, cfgs):
+        """The kernel library when the whole call can run through the kernels (use_fused_kernels, and no gradient
+        recorded through the links or the hypernetwork), else None (the torch path)."""
+        if not self.use_fused_kernels or self.n_oriented_plaquettes != 6:
+            return None
+        if torch.is_grad_enabled() and (cfgs.requires_grad or any(p.requires_grad for p in self.parameters())):
+            return None
+        return fused_residual.backend_for(self, cfgs)
+
+    def _fused_plan(self, mask, dmasking, dmask, mu, eo, cfgs, ident=()):
+        """What the masked update (mu, eo) needs, fixed for the layer and computed once (the first call syncs, the
+        later ones do not, as CUDA graph captures require): (sites of the moving links, class of each staple slot
+        (n, 6) int32, the update mask, the convolution plan), None for a mask without links; False when a staple
+        of the mask belongs to more than one class (the kernel takes one class per staple)."""
+        key = (bool(dmasking), int(mu), int(eo), tuple(cfgs.shape[2:2 + self.D]), str(cfgs.device)) + tuple(ident)
+        cache = self.__dict__.setdefault("_fused_plans", {})
+        if key in cache:
+            return cache[key]
+        current_mask = self._active_mask(mask[eo + mu * self.mask_mod, :] * dmask if dmasking
+                                         else mask[eo + mu * self.mask_mod, :])
+        sites = torch.nonzero(current_mask[0, mu, ..., 0, 0].flatten()).squeeze(1)
+        if sites.numel() == 0:
+            cache[key] = None
+            return None
+        n = int(sites.numel())
+        if self.mode == "class":
+            masks = self.class_staple_masks[:, mu].flatten(2).index_select(2, sites.to(self.class_staple_masks.device))
+            masks = masks.to(device=cfgs.device, dtype=torch.float64)
+            counts = masks.sum(0)
+            if bool(((masks != 0) & (masks != 1)).any()) or bool((counts > 1).any()):
+                fused._warn_once("fused residual: a staple belongs to more than one class; using the torch residual step")
+                cache[key] = False
+                return False
+            cls = torch.where(counts > 0, masks.argmax(0), torch.full_like(counts, -1, dtype=torch.long))
+            cls = cls.t().contiguous().to(torch.int32)
+        else:
+            cls = torch.zeros((n, 6), dtype=torch.int32, device=cfgs.device)
+        lattice = tuple(cfgs.shape[2:2 + self.D])
+        if self.n_pt <= 1:
+            # the staples kernel: flat ids of the moving links, the tables of every link of the patch, the links
+            # zeroed in the convolution
+            V = int(np.prod(lattice))
+            tables_cache = ResidualNormalizingFlows.__dict__.get("_link_tables_cache")
+            if tables_cache is None:
+                tables_cache = {}
+                setattr(ResidualNormalizingFlows, "_link_tables_cache", tables_cache)
+            tkey = (lattice, str(cfgs.device))
+            if tkey not in tables_cache:
+                tables_cache[tkey] = fused_residual.link_tables(lattice, cfgs.device)
+            links = (int(mu) * V + sites).to(torch.int32)
+            moving = (current_mask[0, :, ..., 0, 0].flatten() != 0).to(torch.uint8) if self.n_pt else None
+            conv_plan = ("kernel", links, tables_cache[tkey], moving)
+        else:
+            conv_plan = ("torch", self._convolution_plan(lattice, mu, sites, cfgs.device))
+        cache[key] = (sites, cls, current_mask, conv_plan)
+        return cache[key]
+
+    def _fused_coefficients(self, lin, quad):
+        """lin (B, classes, F) and quad (B, classes, F, F) (None without the quadratic term) for the kernel."""
+        if not (self.mode == "class" and lin.dim() == 3):
+            lin, quad = lin.unsqueeze(1), quad.unsqueeze(1)
+        return lin.to(torch.float64), (quad.to(torch.float64) if self.use_quadratic else None)
+
+    def _fused_update(self, backend, cfgs, mu, coefficients, delta, step, plan, inverse, tol, max_iter, eta=None):
+        """One masked update through the kernels, in place on cfgs (contiguous, owned by the call): the staples in
+        torch, the per-link map or its fixed-point inverse and log|det J| in one launch. Returns (log J per chain,
+        residual per link and iterations per link of the inverse, or None)."""
+        sites, cls, current_mask, conv_plan = plan
+        lin, quad = coefficients
+        with record_function("residual.fused_staples"):
+            if conv_plan[0] == "kernel":
+                _, link_ids, tables, moving = conv_plan
+                weights = (self._conv_weights(step, 0, eta, torch.float64, cfgs.device).contiguous() if self.n_pt
+                           else None)
+                staples = fused_residual.residual_staples(cfgs.flatten(1, self.D + 1), link_ids, tables, moving,
+                                                          weights, backend=backend)
+            else:
+                staples = self._selected_staples(cfgs, mu, step, current_mask, sites, plan=conv_plan[1], eta=eta)
+        links = cfgs[:, mu].flatten(1, self.D)  # a view: cfgs is contiguous
+        U = links.index_select(1, sites)
+        with record_function("residual.fused_links"):
+            if inverse:
+                U_new, ld, residual, iterations = fused_residual.residual_links_inverse(
+                    U, staples, lin, quad, delta, cls, tol=tol, max_iter=max_iter, backend=backend)
+            else:
+                (U_new, ld), residual, iterations = fused_residual.residual_links(
+                    U, staples, lin, quad, delta, cls, backend=backend), None, None
+        links.index_copy_(1, sites, U_new)
+        return ld.sum(1).to(dtype=cfgs.real.dtype), residual, iterations
+
+    def _fused_layer(self, backend, cfgs, mask, dmasking, dmask, beta, delta_beta, inverse, tol, max_iter):
+        """forward or inverse through the kernels; None when a mask cannot (the caller runs the torch path).
+        Without host syncs once the plans are cached; the inverse residual is recorded by the active
+        smearing_jacobian.DeferredChecks scope, if any, and checked here otherwise."""
+        from neoqcd import smearing_jacobian as sj
+        # The masks of the call (the layer's fixed mask tensors, before _runtime_mask) identify its plans: once
+        # planned, a call reads nothing from the device and builds no mask.
+        ident = (mask.data_ptr(), dmask.data_ptr() if dmasking and torch.is_tensor(dmask) else 0)
+        layer_key = (bool(dmasking), tuple(cfgs.shape[2:2 + self.D]), str(cfgs.device)) + ident
+        layer_plans = self.__dict__.setdefault("_fused_layer_plans", {})
+        plans = layer_plans.get(layer_key)
+        if plans is None:
+            runtime = self._runtime_mask(mask, cfgs, periodic=not dmasking)
+            plans = {}
+            for mu in range(self.D):
+                for eo in range(self.mask_mod):
+                    plans[(mu, eo)] = self._fused_plan(runtime, dmasking, dmask, mu, eo, cfgs, ident)
+            layer_plans[layer_key] = plans
+        if any(plan is False for plan in plans.values()):
+            return None
+        cfgs = cfgs.clone(memory_format=torch.contiguous_format)
+        dlogJ = torch.zeros(cfgs.shape[0], dtype=cfgs.real.dtype, device=cfgs.device)
+        residuals, iterations = [], []
+        order = list(range(self.steps))
+        for sm in (reversed(order) if inverse else order):
+            # delta = 0 (an inactive chain) gives the identity and log J = 0 exactly: no host test
+            lin, quad, delta_v, eta = self._step_coefficients(cfgs, beta, delta_beta, sm)
+            coefficients = self._fused_coefficients(lin, quad)
+            delta = delta_v.to(dtype=torch.float64).reshape(-1).expand(cfgs.shape[0])
+            for mu in (reversed(range(self.D)) if inverse else range(self.D)):
+                for eo in (reversed(range(self.mask_mod)) if inverse else range(self.mask_mod)):
+                    plan = plans[(mu, eo)]
+                    if plan is None:
+                        continue
+                    ld, residual, its = self._fused_update(backend, cfgs, mu, coefficients, delta, sm, plan, inverse,
+                                                           tol, max_iter, eta)
+                    dlogJ = dlogJ + ld
+                    if inverse:
+                        residuals.append(residual.amax() if residual.numel() else residual.new_zeros(()))
+                        iterations.append(its.max() if its.numel() else its.new_zeros(()))
+        self.fused_used = backend.target
+        if inverse:
+            residual = torch.stack(residuals).amax() if residuals else dlogJ.new_zeros(())
+            if sj._DEFERRED is not None:
+                sj._DEFERRED.note_residual(residual)
+                self.last_inverse_stats = {"iterations": None, "residual": residual}
+            else:
+                value = float(residual)
+                if not value <= tol:
+                    raise RuntimeError(f"residual-flow inverse did not converge: residual {value:.3e} after at most "
+                                       f"{max_iter} iterations")
+                self.last_inverse_stats = {"iterations": torch.stack(iterations).tolist() if iterations else [],
+                                           "residual": value}
+        return cfgs, 0, dlogJ
+
+    def _staples_and_generator(self, cfgs, mu, lin, quad, delta_v, step, current_mask, eta=None):
         U = cfgs[:, mu]
-        staples, C = self.staple_sum(cfgs, mu, lin, quad, delta_v, step, current_mask)
+        staples, C = self.staple_sum(cfgs, mu, lin, quad, delta_v, step, current_mask, eta)
         eye = sun.SUN_identity(U.shape[:-1], dtype=U.dtype, device=U.device)
         omega = generate_omega(C, U)
         Q = generate_Q(omega, self.N)
@@ -1166,14 +1368,16 @@ class ResidualNormalizingFlows(torch.nn.Module):
         return staples, C, expQ, (Q, Q2, B1, B2, f1, f2, eye, oidid, oidQ)
 
     def _step_coefficients(self, cfgs, beta, delta_beta, step):
-        lin_all, quad_all, delta_v = self._coefficients(
-            beta, delta_beta, int(cfgs.shape[0]), cfgs.real.dtype, cfgs.device
+        """(lin, quad, delta, eta) of step `step`: eta is the per-chain convolution weights of all steps (eta_mode
+        hyper; _conv_weights picks the step) or None."""
+        lin_all, quad_all, delta_v, eta = self._coefficients(
+            beta, delta_beta, int(cfgs.shape[0]), cfgs.real.dtype, cfgs.device, with_eta=True
         )
-        return lin_all[:, int(step)], quad_all[:, int(step)], delta_v
+        return lin_all[:, int(step)], quad_all[:, int(step)], delta_v, eta
 
     def residual_update_mu(self, cfgs, mu, beta=None, delta_beta=None, step=0, current_mask=None):
         real_dtype = cfgs.real.dtype
-        lin, quad, delta_v = self._step_coefficients(cfgs, beta, delta_beta, step)
+        lin, quad, delta_v, eta = self._step_coefficients(cfgs, beta, delta_beta, step)
         lin, quad = self._site_coefficients(lin, quad, mu)
 
         U = cfgs[:, mu]
@@ -1183,7 +1387,8 @@ class ResidualNormalizingFlows(torch.nn.Module):
             detjac = torch.ones(U.shape[:-2], dtype=real_dtype, device=cfgs.device)
             return U.clone(), detjac, jac
 
-        staples, C, expQ, exp_terms = self._staples_and_generator(cfgs, mu, lin, quad, delta_v, step, current_mask)
+        staples, C, expQ, exp_terms = self._staples_and_generator(cfgs, mu, lin, quad, delta_v, step, current_mask,
+                                                                  eta)
         dexpQdQ = generate_dexpQ_dQ(*exp_terms)
         U_out = sun.SUN_mul(expQ, U)
 
@@ -1198,23 +1403,30 @@ class ResidualNormalizingFlows(torch.nn.Module):
                 f"patch_buffer >= {residual_patch_buffer(self.n_pt)}, got {self.patch_buffer}"
             )
         real_dtype = cfgs.real.dtype
-        mask = self._runtime_mask(mask, cfgs, periodic=not dmasking)
-        dlogJ = torch.zeros(cfgs.shape[0], dtype=real_dtype, device=cfgs.device)
         if cfgs.shape[0] == 0:
+            dlogJ = torch.zeros(0, dtype=real_dtype, device=cfgs.device)
             # Inactive DDP ranks must accumulate zero gradients for every parameter.
             for parameter in self.parameters():
                 dlogJ = dlogJ + parameter.sum() * 0.0
             return cfgs, 0, dlogJ
-
+        backend = self._fused_call(cfgs)
+        if backend is not None:
+            out = self._fused_layer(backend, cfgs, mask, dmasking, dmask, beta, delta_beta, False, None, None)
+            if out is not None:
+                return out
+        if self.use_fused_kernels:
+            self.fused_used = "torch"
+        mask = self._runtime_mask(mask, cfgs, periodic=not dmasking)
+        dlogJ = torch.zeros(cfgs.shape[0], dtype=real_dtype, device=cfgs.device)
         for sm in range(self.steps):
-            lin, quad, delta_v = self._step_coefficients(cfgs, beta, delta_beta, sm)
+            lin, quad, delta_v, eta = self._step_coefficients(cfgs, beta, delta_beta, sm)
             if bool(torch.all(delta_v == 0.0).item()):
                 continue
             for mu in range(self.D):
                 for eo in range(self.mask_mod):
                     current_mask = self._active_mask(mask[eo + mu * self.mask_mod, :] * dmask if dmasking
                                                      else mask[eo + mu * self.mask_mod, :])
-                    cfgs, logdet, _, _ = self._update_mask(cfgs, mu, lin, quad, delta_v, sm, current_mask)
+                    cfgs, logdet, _, _ = self._update_mask(cfgs, mu, lin, quad, delta_v, sm, current_mask, eta=eta)
                     dlogJ = dlogJ + logdet
         return cfgs, 0, dlogJ
 
@@ -1232,12 +1444,19 @@ class ResidualNormalizingFlows(torch.nn.Module):
                 f"patch_buffer >= {residual_patch_buffer(self.n_pt)}, got {self.patch_buffer}"
             )
         real_dtype = cfgs.real.dtype
+        backend = self._fused_call(cfgs)
+        if backend is not None:
+            out = self._fused_layer(backend, cfgs, mask, dmasking, dmask, beta, delta_beta, True, tol, max_iter)
+            if out is not None:
+                return out
+        if self.use_fused_kernels:
+            self.fused_used = "torch"
         mask = self._runtime_mask(mask, cfgs, periodic=not dmasking)
         dlogJ = torch.zeros(cfgs.shape[0], dtype=real_dtype, device=cfgs.device)
         stats = {"iterations": [], "residual": 0.0}
 
         for sm in reversed(range(self.steps)):
-            lin, quad, delta_v = self._step_coefficients(cfgs, beta, delta_beta, sm)
+            lin, quad, delta_v, eta = self._step_coefficients(cfgs, beta, delta_beta, sm)
             if bool(torch.all(delta_v == 0.0).item()):
                 continue
             for mu in reversed(range(self.D)):
@@ -1245,7 +1464,8 @@ class ResidualNormalizingFlows(torch.nn.Module):
                     current_mask = self._active_mask(mask[eo + mu * self.mask_mod, :] * dmask if dmasking
                                                      else mask[eo + mu * self.mask_mod, :])
                     cfgs, logdet, iterations, residual = self._update_mask(
-                        cfgs, mu, lin, quad, delta_v, sm, current_mask, inverse=True, tol=tol, max_iter=max_iter
+                        cfgs, mu, lin, quad, delta_v, sm, current_mask, inverse=True, tol=tol, max_iter=max_iter,
+                        eta=eta,
                     )
                     if not residual <= tol:
                         raise RuntimeError(

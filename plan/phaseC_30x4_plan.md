@@ -159,3 +159,21 @@ stopped early. All of it in the production queue; the debug queue only for tests
 
 ## Out of scope for now
 Continuum limit (other lattice spacings: later), residual layer, clover-chair.
+
+## Status 26/11
+- PG training at 30^4 runs in one debug job: the trainer's swaps and PG loss use the plaquettes of the
+  defect and of the field's patch only (DefectLocalAction in cnf_training; exact for the swap
+  differences, dS/dc, F.grad S and the link gradients; --pg-action full keeps the whole-lattice action),
+  and the PG loss is contracted on generator coordinates chunk by chunk. The whole-lattice version ran out
+  of GPU memory at 30^4. 4.0 s/epoch (smearing class), 6.3 s/epoch (residual), 38 GB, batch 16.
+- Thermalized caches at 30^4, batch 16: n8 on ladders/16x4_Ld3_n8.json (3.5 min), n4 on
+  ladders/16x4_Ld3_n4.json (3.5 min).
+- PINN of the trained fields (8 rungs, last quarter of the epochs), Lambda_NF: smearing class 11.02(9)
+  (65314647, 330 epochs), residual class with --residual-eta-mode hyper 8.52(9) (65314649, 210 epochs):
+  predicted work ratio (11.02/8.52)^2 = 1.67 (16^4 L_d 3: 1.55).
+- Patch pilots, O-REX n4 K50 batch 16, 25 min each (h = 0..4): acceptance .26/.41/.43/.43/.43, the
+  cost C = n + 2(n-1)(K-1)v with v = V_patch/V = 3.1e-4/1.7e-3/5.4e-3/1.3e-2/2.7e-2 is
+  4.09/4.50/5.59/7.87/11.97. tau_int(Q^2) per patch is not resolved in ~1000 steps: the Gamma sum keeps
+  growing to a window of 300 steps; all patches pooled give tau_int(Q^2) >= 5.5 measurements (55 steps).
+- Patch test in production (26/11): orex30-h0..h4, 20000 steps each, Q every 10 steps, to measure
+  tau_int(Q^2) per h and choose the patch by C tau_int(Q^2).

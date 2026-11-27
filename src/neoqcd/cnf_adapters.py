@@ -139,7 +139,7 @@ class ExistingDrift(nn.Module):
             q = q + generate_Q(generate_omega(staples, cfgs[:, mu]), 3)
         return q
 
-    def _residual_generator(self, cfgs, t, mu, color, sites, lin_all, quad_all):
+    def _residual_generator(self, cfgs, t, mu, color, sites, lin_all, quad_all, eta_all=None):
         residual = self.residual
         bs = int(cfgs.shape[0])
         q = cfgs.new_zeros(bs, *cfgs.shape[2:-2], 3, 3)
@@ -148,7 +148,7 @@ class ExistingDrift(nn.Module):
         mask[:, mu] = sites.to(dtype=cfgs.real.dtype).view(1, *sites.shape, 1, 1)
         unit = torch.ones(bs, dtype=cfgs.real.dtype, device=cfgs.device)
         for step in range(self.steps):
-            _, C = residual.staple_sum(cfgs, mu, lin_all[:, step], quad_all[:, step], unit, step, mask)
+            _, C = residual.staple_sum(cfgs, mu, lin_all[:, step], quad_all[:, step], unit, step, mask, eta_all)
             q = q + generate_Q(generate_omega(C, cfgs[:, mu]), 3)
         return q
 
@@ -159,9 +159,10 @@ class ExistingDrift(nn.Module):
         elif t.numel() != cfgs.shape[0]:
             raise ValueError(f"t has {t.numel()} values, expected 1 or {cfgs.shape[0]}")
         delta = torch.ones_like(t)
-        return self.residual._coefficients(
-            t, delta, cfgs.shape[0], cfgs.real.dtype, cfgs.device
-        )[:2]
+        lin, quad, _, eta = self.residual._coefficients(
+            t, delta, cfgs.shape[0], cfgs.real.dtype, cfgs.device, with_eta=True
+        )
+        return lin, quad, eta
 
     def _generator(self, cfgs, t, mu, color, sites, rho, residual_coeffs):
         if self.architecture in {"smearing", "hyper-smearing"}:
@@ -342,6 +343,16 @@ class DefectResidualDrift(nn.Module):
     features) acts on the links the finite layer transforms in its cropped patch; every
     other link has zero velocity. Coefficients are evaluated with unit delta, so the field
     is a velocity per unit boundary coupling.
+
+    Compact evaluation: for each link class (direction mu, colour) the staples are gathered at
+    the class's links only, with the frozen-link convolution (residual_n_pt = 1) evaluated on the
+    links they read, from tables of link ids fixed per patch (ResidualNormalizingFlows._selected_staples,
+    the finite layer's path; the coefficients of the staples' classes gathered per link). The staples
+    of a class never contain its links (the convolution sees them as zero), so the generator of a link
+    depends on the link itself only through U in the loops and in Om = C U^dagger: the divergence term
+    of a class is a forward derivative with respect to the class's links alone, with tangents of their
+    size. Same field and divergence as the evaluation on the whole patch (test/test_cnf_adapters.py),
+    with work and memory proportional to the transformed links.
     """
 
     def __init__(self, flow_pars):
@@ -352,6 +363,8 @@ class DefectResidualDrift(nn.Module):
             raise ValueError("DefectResidualDrift requires the hyper residual parameterization")
         if flow_pars.defect is None or not flow_pars.small_mask or not flow_pars.smeared_defect_mask:
             raise ValueError("DefectResidualDrift requires the defect patch masks")
+        if int(getattr(flow_pars, "residual_n_pt", 0)) > 1:
+            raise ValueError("DefectResidualDrift supports residual_n_pt = 0 or 1")
         self.D = 4
         self.defect = flow_pars.defect
         self.residual = ResidualNormalizingFlows(flow_pars, time=1.0)
@@ -367,8 +380,101 @@ class DefectResidualDrift(nn.Module):
         if cfgs.dim() != self.D + 4 or cfgs.shape[1] != self.D:
             raise ValueError(f"cfgs must have shape (B, {self.D}, *lattice, 3, 3)")
 
-    def _class_generator(self, cfgs, t, mu, color):
-        """The patch, the transformed links of class (mu, color), and their generator coordinates."""
+    def _plan(self, small, mu, color):
+        """Index tables of class (mu, colour) on the patch of `small`, fixed per patch shape and device."""
+        lattice = tuple(small.shape[2:2 + self.D])
+        key = (lattice, int(mu), int(color), str(small.device))
+        cache = self.__dict__.setdefault("_plans", {})
+        if key in cache:
+            return cache[key]
+        from neoqcd.fused_residual import link_tables
+        residual = self.residual
+        V = 1
+        for size in lattice:
+            V *= int(size)
+        mask = residual._runtime_mask(self.small_mask, small, periodic=False)
+        dmask = self.smeared_defect_mask.to(device=small.device, dtype=small.real.dtype)
+        # As in the finite layer: in class mode the unclassified links are not updated.
+        current_mask = residual._active_mask(mask[color + mu * residual.mask_mod, :] * dmask)
+        sites = torch.nonzero(current_mask[0, mu, ..., 0, 0].flatten()).squeeze(1)
+        index = int(mu) * V + sites
+        plan = {"index": index, "n": int(sites.numel())}
+        if plan["n"]:
+            tables = link_tables(lattice, small.device).long()
+            final = tables.index_select(0, index)  # (n, 3, 6) ids read by the staples
+            if residual.n_pt:
+                moving = (current_mask[0, :, ..., 0, 0].flatten() != 0)
+                needed = final.flatten().unique()
+                conv = tables.index_select(0, needed)  # (n_needed, 3, 6)
+                raw = torch.cat((needed, conv.flatten())).unique()
+                plan.update(
+                    raw_ids=raw,
+                    keep=(~moving.index_select(0, raw)).to(small.real.dtype)[:, None, None],
+                    self_pos=torch.searchsorted(raw, needed),
+                    conv_pos=torch.searchsorted(raw, conv),
+                    needed_dir=torch.div(needed, V, rounding_mode="floor"),
+                    final_pos=torch.searchsorted(needed, final),
+                )
+            else:
+                raw = final.flatten().unique()
+                plan.update(raw_ids=raw, final_pos=torch.searchsorted(raw, final))
+            if residual.mode == "class":
+                masks = residual.class_staple_masks[:, mu].flatten(2).index_select(
+                    2, sites.to(residual.class_staple_masks.device)).to(device=small.device, dtype=torch.float64)
+                counts = masks.sum(0)
+                if bool(((masks != 0) & (masks != 1)).any()) or bool((counts > 1).any()):
+                    raise ValueError("DefectResidualDrift: a staple belongs to more than one class")
+                n_classes = int(masks.shape[0])
+                cls = torch.where(counts > 0, masks.argmax(0), torch.full_like(counts, n_classes, dtype=torch.long))
+                n_feat = residual.n_features
+                # class of the staple of each feature (real then imaginary parts), n_classes for none
+                plan["feature_class"] = cls.t().repeat(1, n_feat // residual.n_oriented_plaquettes)  # (n, F)
+        cache[key] = plan
+        return plan
+
+    @staticmethod
+    def _staple_pair(L):
+        """sun.staples_at on gathered links L (B, n, 6, 3, 3)."""
+        upper = sun.SUN_mul(sun.SUN_mul(L[:, :, 0], sun.SUN_dagger(L[:, :, 1])), sun.SUN_dagger(L[:, :, 2]))
+        lower = sun.SUN_mul(sun.SUN_mul(sun.SUN_dagger(L[:, :, 3]), sun.SUN_dagger(L[:, :, 4])), L[:, :, 5])
+        return upper, lower
+
+    def _staples(self, flat, plan, step, eta_all=None):
+        """The oriented staples (B, 6, n, 3, 3) of the class's links, as ResidualNormalizingFlows._selected_staples."""
+        raw = flat.index_select(1, plan["raw_ids"])
+        if self.residual.n_pt:
+            raw = raw * plan["keep"]
+            # (needed, 3) static, or (B, needed, 3) per chain (eta_mode hyper)
+            eta = self.residual._conv_weights(step, 0, eta_all, flat.dtype, flat.device).index_select(
+                -2, plan["needed_dir"])
+            update = None
+            n_needed = plan["self_pos"].shape[0]
+            for nu in range(3):
+                L = raw.index_select(1, plan["conv_pos"][:, nu].flatten()).unflatten(1, (n_needed, 6))
+                upper, lower = self._staple_pair(L)
+                term = eta[..., nu, None, None] * (upper + lower)
+                update = term if update is None else update + term
+            source = raw.index_select(1, plan["self_pos"]) + sun.SUN_dagger(update)
+        else:
+            source = raw
+        staples = []
+        for nu in range(3):
+            L = source.index_select(1, plan["final_pos"][:, nu].flatten()).unflatten(1, (plan["n"], 6))
+            staples.extend(self._staple_pair(L))
+        return torch.stack(staples, dim=1)
+
+    def _site_coefficients(self, lin, quad, plan):
+        """Per-link coefficients (B, F, n), (B, F, F, n) of the class's links (class mode), or the shared ones."""
+        if "feature_class" not in plan:
+            return lin, quad
+        fc = plan["feature_class"]  # (n, F)
+        f = torch.arange(fc.shape[1], device=fc.device).expand_as(fc)
+        lin = torch.cat((lin, lin.new_zeros(lin.shape[0], 1, lin.shape[2])), dim=1)
+        quad = torch.cat((quad, quad.new_zeros(quad.shape[0], 1, *quad.shape[2:])), dim=1)
+        return lin[:, fc, f].permute(0, 2, 1), quad[:, fc, f].permute(0, 2, 3, 1)
+
+    def _class_terms(self, cfgs, t, mu, color):
+        """The patch links (flat), the class plan, and per substep (staples, coefficients) of class (mu, colour)."""
         residual = self.residual
         bs = int(cfgs.shape[0])
         t = torch.as_tensor(t, dtype=torch.float64, device=cfgs.device).reshape(-1)
@@ -376,39 +482,37 @@ class DefectResidualDrift(nn.Module):
             t = t.expand(bs)
         elif t.numel() != bs:
             raise ValueError(f"t has {t.numel()} values, expected 1 or {bs}")
-        unit = torch.ones(bs, dtype=cfgs.real.dtype, device=cfgs.device)
-        lin_all, quad_all, _ = residual._coefficients(t, unit, bs, cfgs.real.dtype, cfgs.device)
         small = self.defect.cut_defect(cfgs, buffer=self.buffer)
-        mask = residual._runtime_mask(self.small_mask, small, periodic=False)
-        dmask = self.smeared_defect_mask.to(device=cfgs.device, dtype=cfgs.real.dtype)
-        # As in the finite layer: in class mode the unclassified links are not updated.
-        current_mask = residual._active_mask(mask[color + mu * residual.mask_mod, :] * dmask)
-        active = current_mask[:, mu].squeeze(-1).squeeze(-1)  # (1, *patch)
-        generators = self.generators.to(device=cfgs.device, dtype=cfgs.dtype)
+        plan = self._plan(small, mu, color)
+        flat = sun.flat_links(small, self.D)
+        if not plan["n"]:
+            return flat, plan, None, None
+        unit = torch.ones(bs, dtype=cfgs.real.dtype, device=cfgs.device)
+        lin_all, quad_all, _, eta_all = residual._coefficients(t, unit, bs, cfgs.real.dtype, cfgs.device, with_eta=True)
+        steps = [(self._staples(flat, plan, step, eta_all),)
+                 + self._site_coefficients(lin_all[:, step], quad_all[:, step], plan)
+                 for step in range(residual.steps)]
+        return flat, plan, steps, unit
 
-        def q_fn(value):
-            q = 0
-            # Every substep contributes its instantaneous generator at the same configuration.
-            for step in range(residual.steps):
-                _, C = residual.staple_sum(value, mu, lin_all[:, step], quad_all[:, step], unit, step, current_mask)
-                q = q + generate_Q(generate_omega(C, value[:, mu]), 3)
-            return _matrix_to_coordinates(q, generators) * active.unsqueeze(-1)
-
-        return small, active, q_fn
+    def _generator(self, U, steps, unit):
+        """Generator coordinates (B, n, 8) of links U (B, n, 3, 3): every substep contributes its instantaneous
+        generator at the same configuration."""
+        residual = self.residual
+        q = 0
+        for staples, lin, quad in steps:
+            features = residual._features(staples, U)
+            C = residual._staple_sum(staples, residual._feature_weights(features, lin, quad), unit)
+            q = q + generate_Q(generate_omega(C, U), 3)
+        return _matrix_to_coordinates(q, self.generators.to(device=U.device, dtype=U.dtype))
 
     def _divergence_term(self, cfgs, t, mu, color, directions):
-        # The generator of an updated link never depends on another link of its class,
-        # so perturbing the whole class at once leaves only the diagonal derivatives.
-        small, active, q_fn = self._class_generator(cfgs, t, mu, color)
-        if not bool(active.any()):
+        flat, plan, steps, unit = self._class_terms(cfgs, t, mu, color)
+        if not plan["n"]:
             return cfgs.real.new_zeros(cfgs.shape[0])
+        U = flat.index_select(1, plan["index"])
         generators = self.generators.to(device=cfgs.device, dtype=cfgs.dtype)
-        tangents = []
-        for a in directions:
-            tangent = torch.zeros_like(small)
-            tangent[:, mu] = sun.SUN_mul(1j * generators[a], small[:, mu]) * active.unsqueeze(-1).unsqueeze(-1)
-            tangents.append(tangent)
-        return diagonal_derivative(q_fn, small, tangents, directions).flatten(1).sum(1)
+        tangents = [sun.SUN_mul(1j * generators[a], U) for a in directions]
+        return diagonal_derivative(lambda value: self._generator(value, steps, unit), U, tangents, directions).sum(1)
 
     def divergence_terms(self, t, directions_per_term=1):
         """Callables cfgs -> (B,) summing to the divergence: one per link class and direction group."""
@@ -423,11 +527,14 @@ class DefectResidualDrift(nn.Module):
         coeffs = None
         for mu in range(self.D):
             for color in range(self.residual.mask_mod):
-                small, active, q_fn = self._class_generator(cfgs, t, mu, color)
+                flat, plan, steps, unit = self._class_terms(cfgs, t, mu, color)
                 if coeffs is None:
-                    coeffs = cfgs.real.new_zeros((*small.shape[:-2], 8))
-                if bool(active.any()):
-                    coeffs[:, mu] = coeffs[:, mu] + q_fn(small)
+                    coeffs = cfgs.real.new_zeros((*flat.shape[:2], 8))
+                if plan["n"]:
+                    U = flat.index_select(1, plan["index"])
+                    coeffs = coeffs.index_copy(1, plan["index"], self._generator(U, steps, unit))
+        small_shape = self.defect.cut_defect(cfgs, buffer=self.buffer).shape
+        coeffs = coeffs.reshape(*small_shape[:-2], 8)
         full = cfgs.real.new_zeros((*cfgs.shape[:-2], 8))
         F = self.defect.embedding(coeffs, full, buffer=self.buffer)
         if not divergence:
