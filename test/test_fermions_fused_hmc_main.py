@@ -18,6 +18,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -173,6 +174,31 @@ class MDKernelsDriverTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             MAIN.main(COMMON + ["--kernel", "cpu", "--md-kernels", "all", "--n-traj", "2", "--out", str(old),
                                 "--resume"])
+
+    def test_resume_compares_what_auto_resolved_to(self):
+        """--kernel auto: the checkpoint holds what the hop and the MD kernels resolved to, and a resume
+        where they resolve otherwise (simulated: the first segment records the host build) is refused
+        unless --allow-kernel-change; run_meta.json keeps one record per segment."""
+        base = COMMON + ["--kernel", "auto", "--md-kernels", "all", "--checkpoint-every", "1"]
+        out = self.tmp / "auto"
+        first = {"hop": "cpu", "md": "cpu"}
+        with mock.patch.object(MAIN, "resolved_kernels", lambda fused_info, md_target: dict(first)):
+            MAIN.main(base + ["--n-traj", "1", "--out", str(out)])
+        ckpt = json.loads((out / "checkpoint.json").read_text())
+        self.assertEqual(ckpt["extra"]["resolved_kernels"], first)
+        with self.assertRaises(SystemExit) as caught:
+            MAIN.main(base + ["--n-traj", "2", "--out", str(out), "--resume"])
+        self.assertIn("--allow-kernel-change", str(caught.exception))
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            MAIN.main(base + ["--n-traj", "2", "--out", str(out), "--resume", "--allow-kernel-change"])
+        self.assertIn("other arithmetic", err.getvalue())
+        segments = json.loads((out / "run_meta.json").read_text())["run"]["segments"]
+        self.assertEqual([s["kernels"] for s in segments], [first, {"hop": "fast", "md": None}])
+        self.assertEqual([s["first_trajectory"] for s in segments], [0, 1])
+        MAIN.main(base + ["--n-traj", "3", "--out", str(out), "--resume"])  # now the same resolution: no flag
+        self.assertEqual(len(json.loads((out / "run_meta.json").read_text())["run"]["segments"]), 3)
+        plain = self.run_main(COMMON + ["--n-traj", "1"], "plain")  # --kernel off: checkpoint unchanged
+        self.assertNotIn("resolved_kernels", json.loads((plain / "checkpoint.json").read_text())["extra"])
 
 
 class CudaDriverTest(unittest.TestCase):

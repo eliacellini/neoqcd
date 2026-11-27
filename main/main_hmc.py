@@ -244,6 +244,10 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
     p.add_argument("--out", type=str, default=None, help="Output directory (default output/hmc_fermions/<name>).")
     p.add_argument("--resume", action="store_true", help="Continue from <out>/checkpoint.*.")
+    p.add_argument("--allow-kernel-change", action="store_true",
+                   help="With --resume: continue even if the hop kernel or the MD target resolves otherwise than "
+                        "in the checkpoint (e.g. --kernel auto without nvcc): other arithmetic from there on, "
+                        "recorded per segment in run_meta.json.")
     p.add_argument("--overwrite", action="store_true", help="Start afresh in a directory that holds a previous run.")
     p.add_argument("--exact-logdet", action="store_true", help="Measure the exact fermion log det (tiny lattices only).")
     p.add_argument("--exact-max-dim", type=int, default=DEFAULT_EXACT_MAX_DIM,
@@ -563,6 +567,27 @@ def resolve_md_kernels(args, fused_info, device):
             "backend_status": status if status is not None else f"torch code ({reason})"}
 
 
+def resolved_kernels(fused_info, md_target):
+    """What the kernel requests resolved to: the hop ("cuda", "cpu", "loop", "fast"; None with
+    --kernel off) and the MD target (None: torch). Stored in the checkpoint and compared on
+    --resume: the request alone ("auto") does not fix the arithmetic of the chain."""
+    return {"hop": None if fused_info is None else fused_info["resolved"], "md": md_target}
+
+
+def run_segments(meta_path, resumed, segment):
+    """The per-segment records of run_meta.json ("run" -> "segments"): those of the previous
+    run_meta.json when resuming (one record rebuilt from its "run" if it predates segments), then
+    `segment`."""
+    previous = []
+    if resumed and meta_path.exists():
+        run = json.loads(meta_path.read_text()).get("run", {})
+        previous = run.get("segments") or [{
+            "started": run.get("started"), "device": run.get("device"), "first_trajectory": None,
+            "kernels": {"hop": (run.get("fused_kernel") or {}).get("resolved"),
+                        "md": (run.get("md_kernels") or {}).get("target")}}]
+    return previous + [segment]
+
+
 def fused_kernel_log_line(info):
     """(line, is_warning) for the log when --kernel runs the --fast operator instead of a compiled
     kernel, else None. A compiled backend that was tried and is unavailable ("auto" on a CUDA
@@ -880,6 +905,7 @@ def main(argv=None):
 
     started = datetime.now().isoformat(timespec="seconds")
     resumed_dd_state = None
+    resumed_kernels = None
     if args.resume:
         if not state_prefix.with_suffix(".json").exists():
             raise SystemExit(f"--resume: no checkpoint in {out}")
@@ -899,6 +925,7 @@ def main(argv=None):
             raise SystemExit(f"--resume: checkpoint RNG is for {meta['rng']['device']}, run on {device}")
         restore_generator(generator, rng_state)
         resumed_dd_state = meta.get("extra", {}).get("dd_state")
+        resumed_kernels = meta.get("extra", {}).get("resolved_kernels")  # None: older checkpoint or --kernel off
         if args.dd_blocks is not None and resumed_dd_state is None:
             raise SystemExit("--resume: the DD-HMC checkpoint has no translation state (extra.dd_state)")
         traj_done = int(meta["trajectory"])
@@ -933,6 +960,13 @@ def main(argv=None):
             print("WARNING: " + line, file=sys.stderr, flush=True)
         else:
             _log(args, line)
+    kernels = resolved_kernels(fused_info, md_target)
+    if resumed_kernels is not None and resumed_kernels != kernels:
+        line = (f"--resume: the checkpoint's kernels resolved to {resumed_kernels}, this run's to {kernels} "
+                "(other arithmetic from here on)")
+        if not args.allow_kernel_change:
+            raise SystemExit(line + ": pass --allow-kernel-change to continue anyway")
+        print("WARNING: " + line, file=sys.stderr, flush=True)
     ham, fermion = build_hamiltonian(args, geometry, device, md_target=md_target)
     integrator = args.integrator_levels
     if args.dd_blocks is None and md_target is not None and "update" in args.md_kernels:
@@ -967,6 +1001,8 @@ def main(argv=None):
                              "half_lattice_fast" if fused_info is None else "half_lattice_fused"),
         "fused_kernel": fused_info,
         "md_kernels": md_info,
+        "segments": run_segments(meta_path, args.resume, {"started": started, "device": str(device),
+                                                          "first_trajectory": traj_done, "kernels": kernels}),
         "precision": args.precision,
         "colour_product": resolve_colour_product(args.colour_product, device) if args.fast else None,
         "hasenbusch": (None if args.kappa_heavy is None else
@@ -986,6 +1022,8 @@ def main(argv=None):
                  "link_layout": args.link_layout, "solver": solver_key(vars(args))}
         if args.md_kernels:  # runs without --md-kernels keep the checkpoint they always had
             extra["md_kernels"] = list(args.md_kernels)
+        if args.kernel != "off":  # what "auto" resolved to: compared on --resume
+            extra["resolved_kernels"] = kernels
         if args.dd_blocks is not None:  # plain runs keep the checkpoint they always had
             extra.update(dd=dd_key(args), dd_state=dd_state(hmc))
             run_info["dd"]["cost_this_process"] = dd_cost(ham)
