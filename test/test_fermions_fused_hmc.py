@@ -213,12 +213,16 @@ class _GaugeForceEquality(_Target):
         U = self.dev(links(geo, 2, 12))
         P = self.dev(momenta(geo, 2, 13))
         beta = self.dev(torch.tensor([5.6, 5.0], dtype=torch.float64)).requires_grad_()
+        # a float32 beta is converted (copied) on its way to the kernel: a copy made under no_grad
+        # would not require grad, so only a cache that skips such a beta keeps the guard working
+        beta32 = self.dev(torch.tensor([5.6, 5.0], dtype=torch.float32)).requires_grad_()
         weights = defect_plaquette_weights(self.dev(defect_mask(geo, 14)), 0.3, geo.D)
         weights = {k: v.clone().requires_grad_() for k, v in weights.items()}
-        cases = {"beta": M.FusedWilsonGaugeAction(beta, geo, target=self.target, strict=True),
-                 "weights": M.FusedWilsonGaugeAction(5.6, geo, weights, target=self.target, strict=True)}
-        for name, act in cases.items():
-            with self.subTest(input=name):
+        cases = {("beta", "float64"): M.FusedWilsonGaugeAction(beta, geo, target=self.target, strict=True),
+                 ("beta", "float32"): M.FusedWilsonGaugeAction(beta32, geo, target=self.target, strict=True),
+                 ("weights", "float64"): M.FusedWilsonGaugeAction(5.6, geo, weights, target=self.target, strict=True)}
+        for (name, dtype), act in cases.items():
+            with self.subTest(input=name, dtype=dtype):
                 with torch.no_grad():
                     want = WilsonGaugeAction(act.beta, geo, act.plaquette_weights).force(U)
                     self.assertLess(rel(act.force(U), want), 1e-14)
