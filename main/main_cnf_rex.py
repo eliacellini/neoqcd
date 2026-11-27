@@ -76,6 +76,9 @@ def parse_args(argv=None):
     p.add_argument("--grad-clip-norm", type=float, default=1.0)
     p.add_argument("--pg-chunk-size", type=int, default=0,
                    help="Chains per path-gradient chunk to bound memory (0: all chains of a rung at once)")
+    p.add_argument("--pg-rung-weight", choices=("uniform", "lambda"), default="uniform",
+                   help="weight of each rung in the PG loss: uniform (the gradient of sum_r Var_r) or lambda (the "
+                        "gradient of the PINN thermodynamic length int dc sqrt(Var), weight tau_r / sqrt(Var_r))")
     p.add_argument("--pg-action", choices=("local", "full"), default="local",
                    help="action of the swaps and the PG loss for a defect field on a patch: the plaquettes of the "
                         "defect and of the field's links (local, exact for them) or the whole lattice (full)")
@@ -364,7 +367,7 @@ def main(argv=None):
     options = dict(domain=config["domain"], beta=config["beta"], defect_mask=mask, batch_size=config["batch_size"],
                    updates_per_replica=config["mcmc_steps"], grad_clip_norm=config["grad_clip_norm"],
                    chunk_size=args.pg_chunk_size or None, directions_per_term=args.pg_direction_batch,
-                   local_action=args.pg_action == "local")
+                   local_action=args.pg_action == "local", rung_weight=args.pg_rung_weight)
     if distributed:
         trainer = DistributedCNFREXTrainer(field, pars, ladder, optimizer, rank=rank, world_size=world_size,
                                            swap_parity=args.swap_parity, **options)

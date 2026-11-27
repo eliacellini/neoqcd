@@ -86,3 +86,14 @@ the PG training, so that it can enter the 16^4 / 30^4 studies next to the smeari
 - If the PG loss is still the bottleneck: fused forward/backward of the residual generator for the path gradient
   (second derivatives), or CUDA graphs of the PG step.
 - If the NEO-REX step is dominated by bookkeeping: gather/scatter of the moving links inside the kernels.
+
+## Results 27/11 (16^4 L_d = 3, residual class with --residual-eta-mode hyper, 220 PG epochs)
+- The residual class field reproduces the smearing class field exactly with lin[c, real staple k] = 3 rho_c and
+  the imaginary, quadratic and convolution terms off (max |dF| 7e-18, same links moved): the residual's c = 0
+  floor (V Var(xi~) ~2 against 0.013 for the smearing class) is a training effect, not a limit of the map.
+- A larger hypernetwork (64 hidden units, 3 layers, 65349571) gives the same PINN at every rung and the same
+  Lambda (8.568 against 8.568): the coefficients' dependence on c is not the limit either.
+- --pg-rung-weight lambda (RungWeights: each rung weighs tau_r / sqrt(Var_r), the gradient of
+  Lambda = int dc sqrt(Var) instead of sum_r Var_r; 65351451): c = 0 2.19 -> 0.59, Lambda 8.568 -> 8.471(39),
+  the high-c rungs 1-2% worse. A small gain; the default stays uniform.
+- Lambda comes mostly from c ~ 0.5-0.9, where only the form of the map can help (n_pt = 2, larger loops).
