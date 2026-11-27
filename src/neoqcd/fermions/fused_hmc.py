@@ -965,7 +965,16 @@ def md_backend_status(target, device=None):
 
 
 # ---- helpers -------------------------------------------------------------------------------------
-_raw = _fused._raw
+def _raw(t):
+    """`fused._raw` (plain contiguous memory), and an aligned copy of a complex tensor whose data
+    pointer is not a multiple of its element size: MdC<T> is alignas(2 sizeof(T)) (16 bytes for
+    complex128), which torch's allocators always give but a tensor over foreign memory (e.g.
+    torch.frombuffer at an odd 8-byte offset) need not. The copy goes through the real view, whose
+    8-byte alignment torch handles."""
+    t = _fused._raw(t)
+    if t.is_complex() and t.data_ptr() % t.element_size() != 0:
+        t = torch.view_as_complex(torch.view_as_real(t).clone())
+    return t
 
 
 def _device_index(device):
@@ -988,13 +997,21 @@ def _launch(backend, name, args, device):
 
 def _refuse_autograd(what, **inputs):
     """The kernels read raw memory: with grad mode on, an input that requires grad is an error
-    rather than a silently detached result."""
+    rather than a silently detached result. Every tensor the result depends on is listed (links,
+    momenta, fields, beta, plaquette weights, scale factors, the CG's A p)."""
     if not torch.is_grad_enabled():
         return
     needs = [name for name, v in inputs.items() if torch.is_tensor(v) and v.requires_grad]
     if needs:
         raise RuntimeError(f"{what} (fused MD kernel) is not differentiable, but {', '.join(needs)} require(s) "
                            "grad with grad mode on: use the torch path or call it under torch.no_grad()")
+
+
+def _check_backend(backend, device, what):
+    """A library of the other target would get pointers it cannot dereference (a CPU loop over
+    device memory, or a CUDA kernel over host memory): refuse before the launch."""
+    if backend.target != _target_of(device):
+        raise ValueError(f"{what}: the {backend.target} library cannot run on tensors on {device}")
 
 
 def _lattice_args(args, geometry):
@@ -1059,13 +1076,16 @@ def gauge_force(U, beta, geometry, weights=None, mom=None, coef=0.0, h=None, bac
     """The force of `WilsonGaugeAction` (beta, plaquette weights as a `plaquette_weight_tensor`) through
     the kernel; with `mom`, the kicked momenta mom - coef F instead (F never stored); with `mom` and
     `h`, the pair (mom - coef F, exp(i h (mom - coef F)) U) (kick and move in one pass). U complex128
-    (B, D, lattice, N, N) on the device of `backend` (default: the library of U's device)."""
-    _refuse_autograd("gauge_force", U=U, mom=mom)
+    (B, D, lattice, N, N) on the device of `backend` (default: the library of U's device). `beta`
+    is a float or a (1 or B,) tensor; a float64 tensor already on U's device is used without a copy
+    (`FusedWilsonGaugeAction` keeps one per device: no host-to-device copy per call)."""
+    _refuse_autograd("gauge_force", U=U, mom=mom, beta=beta, weights=weights)
     reason = kernel_supports(geometry, U.dtype)
     if reason is not None:
         raise ValueError(reason)
     dev = U.device
     backend = load_md_backend(_target_of(dev), dev) if backend is None else backend
+    _check_backend(backend, dev, "gauge_force")
     B = U.shape[0]
     if tuple(U.shape) != tuple(geometry.link_shape(B)):
         raise ValueError(f"links of shape {tuple(U.shape)} do not match {geometry}")
@@ -1119,6 +1139,7 @@ def md_update(P, U=None, F=None, coef=0.0, h=None, backend=None):
         raise ValueError("md_update: the move needs both U and h")
     dev = P.device
     backend = load_md_backend(_target_of(dev), dev) if backend is None else backend
+    _check_backend(backend, dev, "md_update")
     P = _raw(P)
     a = _UpdateArgs()
     a.P = P.data_ptr()
@@ -1154,20 +1175,44 @@ def _force_tables(op):
     return hit
 
 
+_PROJECTOR_ARGS = {}
+
+
+def _projector_args(op):
+    """A new _FermionForceArgs with the projector tables of `op` (proj_perm, proj_coef of
+    `fast.spin_projection_tables`) filled in, the rest zero. The tables are a function of D only,
+    so the filled structure is built once per D and copied per call (from_buffer_copy) instead of
+    48 tensor-scalar conversions in every force."""
+    D, H = op.geometry.D, op._spin["H"]
+    template = _PROJECTOR_ARGS.get((D, H))
+    if template is None:
+        K = 2 * D
+        a = _FermionForceArgs()
+        pp = op._spin["proj_perm"].reshape(K, H).tolist()
+        pc = op._spin["proj_coef"].reshape(K, H).tolist()
+        for k in range(K):
+            for j in range(H):
+                a.proj_perm[k][j] = int(pp[k][j])
+                a.proj_coef[k][j][0] = float(pc[k][j].real)
+                a.proj_coef[k][j][1] = float(pc[k][j].imag)
+        template = _PROJECTOR_ARGS[(D, H)] = bytes(a)
+    return _FermionForceArgs.from_buffer_copy(template)
+
+
 def fermion_force(op, a_e, a_o, b_e, b_o, scale, mom=None, coef=0.0, backend=None):
     """scale * `HalfLatticeWilson.hopping_derivative`(a_e, a_o, b_e, b_o) through the kernel, shape
     (B, D, lattice, N, N); with `mom` the kicked momenta mom - coef F instead. `op` is the
     complex128 half-lattice operator (its gathered links, site and spin tables), the fields are
     half-lattice (B, V/2, S, N) complex128, `scale` a (B,) or (1,) real tensor (2 kappa^2)."""
-    _refuse_autograd("fermion_force", a_e=a_e, a_o=a_o, b_e=b_e, b_o=b_o, mom=mom, links=op.U)
+    _refuse_autograd("fermion_force", a_e=a_e, a_o=a_o, b_e=b_e, b_o=b_o, mom=mom, links=op.U, scale=scale)
     geo = op.geometry
     reason = kernel_supports(geo, op.dtype)
     if reason is not None:
         raise ValueError(reason)
     dev = op.device
     backend = load_md_backend(_target_of(dev), dev) if backend is None else backend
-    D, H, N = geo.D, op._spin["H"], geo.N
-    K = 2 * D
+    _check_backend(backend, dev, "fermion_force")
+    D, N = geo.D, geo.N
     fields = [a_e, a_o, b_e, b_o]
     B = a_e.shape[0]
     for f in fields:
@@ -1182,7 +1227,7 @@ def fermion_force(op, a_e, a_o, b_e, b_o, scale, mom=None, coef=0.0, backend=Non
     scale = _raw(torch.as_tensor(scale, dtype=torch.float64, device=dev).reshape(-1))
     if scale.numel() not in (1, B):
         raise ValueError(f"scale of {scale.numel()} values for a batch of {B}")
-    a = _FermionForceArgs()
+    a = _projector_args(op)
     for t in (0, 1):
         a.a[t] = (a_e, a_o)[t].data_ptr()
         a.b[t] = (b_e, b_o)[t].data_ptr()
@@ -1194,13 +1239,6 @@ def fermion_force(op, a_e, a_o, b_e, b_o, scale, mom=None, coef=0.0, backend=Non
     a.batch, a.half_volume = B, geo.volume // 2
     a.link_batch_stride = 0 if links[0].shape[0] == 1 else links[0][0].numel()
     a.D, a.N, a.dtype, a.device = D, N, 0, _device_index(dev)
-    pp = op._spin["proj_perm"].reshape(K, H)
-    pc = op._spin["proj_coef"].reshape(K, H)
-    for k in range(K):
-        for j in range(H):
-            a.proj_perm[k][j] = int(pp[k, j])
-            a.proj_coef[k][j][0] = float(pc[k, j].real)
-            a.proj_coef[k][j][1] = float(pc[k, j].imag)
     shape = geo.link_shape(B)
     if mom is not None:
         if tuple(mom.shape) != tuple(shape) or mom.dtype != op.dtype or mom.device != dev:
@@ -1219,7 +1257,8 @@ CG_ELEMENTS_PER_THREAD = 8  # complex elements summed by one thread of the reduc
 
 
 def _plain(t):
-    return t.is_contiguous() and not t.is_conj() and not t.is_neg()
+    """Writable in place by the CG kernel: contiguous, no lazy bits, aligned as MdC (see `_raw`)."""
+    return t.is_contiguous() and not t.is_conj() and not t.is_neg() and t.data_ptr() % t.element_size() == 0
 
 
 class FusedCGStep:
@@ -1230,7 +1269,9 @@ class FusedCGStep:
     pAp, rr <= tiny, NaN), the dot products summed in double in another order: rounding-level
     differences. complex128 and complex64 (the inner solves of mixed precision). Returns None (the
     torch body runs) for inputs it cannot write in place (not contiguous, conj/neg bits, another
-    device or dtype)."""
+    device or dtype, x, r, p, rr and the counters not all on one device). With grad mode on, x, r, p
+    or A p (an operator whose links require grad), rr or the target requiring grad is an error: the
+    iteration would come back without its graph."""
 
     def __init__(self, backend, device):
         self.backend = backend
@@ -1253,12 +1294,15 @@ class FusedCGStep:
         code, real = _CG_DTYPES[x.dtype]
         if not (all(_plain(t) and t.dtype == x.dtype and t.shape == x.shape for t in (x, r, p))
                 and rr.dtype == real and iterations.dtype == torch.int64 and iterations.is_contiguous()
-                and converged.dtype == torch.bool):
+                and converged.dtype == torch.bool
+                and all(t.device == x.device for t in (r, p, rr, iterations, converged))):
             return None
-        if torch.is_grad_enabled() and any(t.requires_grad for t in (x, r, p)):
-            return None
+        _refuse_autograd("FusedCGStep", x=x, r=r, p=p, rr=rr, target=target)
         backend = self._get_backend()
-        Ap = _raw(apply_normal(p))
+        Ap = apply_normal(p)
+        # the operator itself may carry the graph (links that require grad): known only from A p
+        _refuse_autograd("FusedCGStep", Ap=Ap)
+        Ap = _raw(Ap)
         dev = x.device
         B = x.shape[0]
         n = x[0].numel()
@@ -1346,14 +1390,21 @@ class FusedWilsonGaugeAction(WilsonGaugeAction):
     then the parent class exactly), `strict` (raise BackendUnavailable instead of falling back to
     the torch force). Action, action difference and staple sums are the parent's. The plaquette
     weights (any of the parent's layouts) are packed once per device and weights dict
-    (`plaquette_weight_tensor`). `force_kick(U, P, c)` returns P - c F(U) in one pass.
-    The path of the last force is the attribute `kernel_used` ("cuda", "cpu" or "torch").
+    (`plaquette_weight_tensor`), beta is moved to the device once (a float would otherwise be
+    copied host-to-device, a stream synchronisation, at every force); both caches hold the objects
+    they were built from and compare them by identity and _version, so a replaced or modified
+    weight field or beta is seen (never a key of id()s: an id is reused once its object is freed).
+    `force_kick(U, P, c)` returns P - c F(U) in one pass. The path of the last force is the
+    attribute `kernel_used` ("cuda", "cpu" or "torch"); `last_kick_fused` says whether the last
+    `force_kick` ran the kick in the kernel.
     """
 
     def __init__(self, beta, geometry, plaquette_weights=None, target=None, strict=False):
         super().__init__(beta, geometry, plaquette_weights)
         self._choice = _KernelChoice(target, strict, "gauge force")
         self._weights_cache = None
+        self._beta_cache = None
+        self.last_kick_fused = False
 
     @property
     def kernel_used(self):
@@ -1365,20 +1416,49 @@ class FusedWilsonGaugeAction(WilsonGaugeAction):
         return self._choice.target is not None
 
     def _packed_weights(self, U):
+        """The (BW, P, V) weights of `plaquette_weight_tensor` on U's device, cached. Weights that
+        require grad are packed afresh every time, so that the autograd guard of `gauge_force` sees
+        them even when an earlier call packed them under no_grad."""
         w = self.plaquette_weights
         if w is None:
             return None
-        key = (id(w), tuple((k, id(v), getattr(v, "_version", None)) for k, v in sorted(w.items())),
-               str(U.device), U.shape[0])
+        items = sorted(w.items())
+        if any(torch.is_tensor(v) and v.requires_grad for _, v in items):
+            return plaquette_weight_tensor(w, self.geometry, U.shape[0], U.device)
+        #    __
+        # <(o )___
+        #  ( ._> /
+        #   `---'
         c = self._weights_cache
-        if c is not None and c[0] == key:
-            return c[1]
+        if (c is not None and c["weights"] is w and c["device"] == U.device and c["batch"] == U.shape[0]
+                and len(c["items"]) == len(items)
+                and all(k0 == k and v0 is v and ver == getattr(v, "_version", None)
+                        for (k0, v0, ver), (k, v) in zip(c["items"], items))):
+            return c["packed"]
         packed = plaquette_weight_tensor(w, self.geometry, U.shape[0], U.device)
-        self._weights_cache = (key, packed)
+        self._weights_cache = {"weights": w, "items": [(k, v, getattr(v, "_version", None)) for k, v in items],
+                               "device": U.device, "batch": U.shape[0], "packed": packed}
         return packed
+
+    def _beta_on(self, device):
+        """beta as a float64 tensor on `device`, cached (identity and _version of self.beta, as the
+        weights); a beta that requires grad is passed on as it is (the autograd guard sees it)."""
+        beta = self.beta
+        if torch.is_tensor(beta) and beta.requires_grad:
+            return beta
+        version = getattr(beta, "_version", None)
+        c = self._beta_cache
+        if c is not None and c[0] is beta and c[1] == version and c[2] == device:
+            return c[3]
+        t = torch.as_tensor(beta, dtype=torch.float64).to(device).reshape(-1).contiguous()
+        self._beta_cache = (beta, version, device, t)
+        return t
 
     def _backend(self, U):
         return self._choice.backend(U.device, self.geometry, U.dtype)
+
+    def _kernel_args(self, U):
+        return self._beta_on(U.device), self.geometry, self._packed_weights(U)
 
     def force(self, U):
         backend = self._backend(U)
@@ -1386,17 +1466,18 @@ class FusedWilsonGaugeAction(WilsonGaugeAction):
             self._choice.last_used = "torch"
             return super().force(U)
         self._choice.last_used = backend.target
-        return gauge_force(U, self.beta, self.geometry, self._packed_weights(U), backend=backend)
+        return gauge_force(U, *self._kernel_args(U), backend=backend)
 
     def force_kick(self, U, P, coefficient):
         """P - coefficient * force(U), with the kick fused into the force kernel when it runs."""
         backend = self._backend(U)
         if backend is None or not (P.dtype == U.dtype and P.shape == U.shape and P.device == U.device):
             self._choice.last_used = "torch"
+            self.last_kick_fused = False
             return P - coefficient * super().force(U)
         self._choice.last_used = backend.target
-        return gauge_force(U, self.beta, self.geometry, self._packed_weights(U), mom=P, coef=coefficient,
-                           backend=backend)
+        self.last_kick_fused = True
+        return gauge_force(U, *self._kernel_args(U), mom=P, coef=coefficient, backend=backend)
 
     def force_kick_move(self, U, P, coefficient, h):
         """(P', exp(i h P') U) with P' = P - coefficient * force(U), in one kernel pass; None when the
@@ -1405,8 +1486,8 @@ class FusedWilsonGaugeAction(WilsonGaugeAction):
         if backend is None or not (P.dtype == U.dtype and P.shape == U.shape and P.device == U.device):
             return None
         self._choice.last_used = backend.target
-        return gauge_force(U, self.beta, self.geometry, self._packed_weights(U), mom=P, coef=coefficient, h=h,
-                           backend=backend)
+        self.last_kick_fused = True
+        return gauge_force(U, *self._kernel_args(U), mom=P, coef=coefficient, h=h, backend=backend)
 
 
 # ---- pseudofermion term -----------------------------------------------------------------------------
@@ -1419,18 +1500,21 @@ class FusedForceTwoFlavourWilson(FusedTwoFlavourWilson):
     (`fermion_force`). `force_kick(U, P, c)` is P - c F(U) with the kick in the same pass.
     Extra args `md_target` ("cuda", "cpu" or None: the parent's torch force) and `md_strict`; the
     rest as the parent (kernel, link_layout, strict, solver settings). The path of the last force
-    is `force_kernel_used` ("cuda", "cpu" or "torch").
+    is `force_kernel_used` ("cuda", "cpu" or "torch"); `last_kick_fused` says whether the last
+    `force_kick` ran the kick in the kernel.
     """
 
     def __init__(self, kappa, geometry, md_target=None, md_strict=False, cg_target=None, **kwargs):
         self._force_choice = _KernelChoice(md_target, md_strict, "fermion force")
         self._cg_choice = _KernelChoice(cg_target, md_strict, "CG linear algebra")
         self._cg_steps = {}
+        self.last_kick_fused = False
         super().__init__(kappa, geometry, **kwargs)
 
     @property
     def cg_kernel_used(self):
-        """"cuda" / "cpu" when the last solve ran its iterations through `FusedCGStep`, else "torch"."""
+        """"cuda" / "cpu" when the last solve ran at least one CG iteration through `FusedCGStep`,
+        else "torch" (also when the step was offered but declined every iteration)."""
         return self._cg_choice.last_used
 
     def __getstate__(self):
@@ -1441,20 +1525,22 @@ class FusedForceTwoFlavourWilson(FusedTwoFlavourWilson):
     def _solve(self, op, tol):
         """The parent's solve with the CG iterations through `FusedCGStep` when "cg" is requested
         (`fast.FastTwoFlavourWilson._solve` reads `_cg_step`)."""
-        self._cg_step = None
-        self._cg_choice.last_used = "torch"
+        step = None
         if self._cg_choice.target is not None:
             backend = self._cg_choice.backend(op.device, self.geometry, torch.complex128)
             if backend is not None:
                 key = str(op.device)
                 if key not in self._cg_steps:
                     self._cg_steps[key] = FusedCGStep(backend, op.device)
-                self._cg_step = self._cg_steps[key]
-            self._cg_choice.last_used = "torch" if backend is None else backend.target
+                step = self._cg_steps[key]
+        calls = step.calls if step is not None else 0
+        self._cg_step = step
         try:
             return super()._solve(op, tol)
         finally:
             self._cg_step = None
+            ran = step is not None and step.calls > calls
+            self._cg_choice.last_used = self._cg_choice.target if ran else "torch"
 
     @property
     def force_kernel_used(self):
@@ -1491,10 +1577,12 @@ class FusedForceTwoFlavourWilson(FusedTwoFlavourWilson):
         op = self.operator(U)
         backend = self._force_backend(op)
         if backend is None or tuple(P.shape) != tuple(U.shape) or P.dtype != op.dtype or P.device != op.device:
+            self.last_kick_fused = False
             return P - coefficient * self.force(U)
         self.stats["force_calls"] += 1
         X = self._solve_as("force", op, self.solver_tol)
         self._force_choice.last_used = backend.target
+        self.last_kick_fused = True
         return fermion_force(op, *self._force_fields(op, X), 2.0 * op.kappa ** 2, mom=P, coef=coefficient,
                              backend=backend)
 
@@ -1527,9 +1615,12 @@ class _FusedMDState(_MDState):
                        "move_torch": 0}
 
     def _single_term(self, level):
-        """The only term of `level` when it fuses its kicks (`fuses_kicks`), else None."""
+        """The only term of `level` when it fuses its kicks (`fuses_kicks`), else None. A fused kick
+        replaces `Hamiltonian.level_force` by the term's own force, so it is used only when the
+        Hamiltonian's level_force is the base one (the sum of the terms' forces)."""
         terms = self.hamiltonian.levels[level][0]
-        if len(terms) == 1 and self.fuse_force_kicks and getattr(terms[0], "fuses_kicks", False):
+        if (len(terms) == 1 and self.fuse_force_kicks and getattr(terms[0], "fuses_kicks", False)
+                and type(self.hamiltonian).level_force is Hamiltonian.level_force):
             return terms[0]
         return None
 
@@ -1537,7 +1628,8 @@ class _FusedMDState(_MDState):
         term = self._single_term(level)
         if term is not None and hasattr(term, "force_kick"):
             self.P = term.force_kick(self.U, self.P, c)
-            self.counts["kick_fused"] += 1
+            # the term may have fallen back to torch (unsupported input, non-strict): count the path taken
+            self.counts["kick_fused" if getattr(term, "last_kick_fused", True) else "kick_torch"] += 1
         else:
             F = self.hamiltonian.level_force(self.U, level)
             if self.backend is not None and F.dtype == self.P.dtype and F.shape == self.P.shape:
@@ -1664,7 +1756,7 @@ class FusedMDHamiltonian(Hamiltonian):
     term (`FusedWilsonGaugeAction`), "fermion_force" for the fermion term
     (`FusedForceTwoFlavourWilson`; with the component off it is `FusedTwoFlavourWilson`'s force),
     "cg" for the CG iterations of the fermion solves (`FusedCGStep`). The "update" component is the integrator's
-    (`FusedHMC(target=...)`, `md_hmc_target(ham)`). Other keyword arguments go to
+    (`FusedHMC(target=...)`, `ham.md_hmc_target()`). Other keyword arguments go to
     `FusedTwoFlavourWilson` (kernel, link_layout, strict, solver settings, ...).
     """
 

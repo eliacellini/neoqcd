@@ -13,9 +13,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 import warnings
 from pathlib import Path
+from unittest import mock
 
 import torch
 
@@ -34,6 +36,7 @@ from neoqcd.fermions.fast import (  # noqa: E402
     mixed_precision_cg,
     to_half,
 )
+from neoqcd.fermions.fused import FusedTwoFlavourWilson  # noqa: E402
 from neoqcd.fermions.hmc import (  # noqa: E402
     HMC,
     Hamiltonian,
@@ -202,6 +205,66 @@ class _GaugeForceEquality(_Target):
         with torch.no_grad():
             self.assertLess(rel(act.force(U), WilsonGaugeAction(5.6, geo).force(U.detach())), 1e-14)
 
+    def test_autograd_guards_cover_beta_weights_and_momenta(self):
+        """A per-sample beta, plaquette weights or momenta that require grad are refused like the
+        links (the result would come back detached), also after a call under no_grad has filled the
+        beta and weights caches; under no_grad the force is the torch one."""
+        geo = G46
+        U = self.dev(links(geo, 2, 12))
+        P = self.dev(momenta(geo, 2, 13))
+        beta = self.dev(torch.tensor([5.6, 5.0], dtype=torch.float64)).requires_grad_()
+        weights = defect_plaquette_weights(self.dev(defect_mask(geo, 14)), 0.3, geo.D)
+        weights = {k: v.clone().requires_grad_() for k, v in weights.items()}
+        cases = {"beta": M.FusedWilsonGaugeAction(beta, geo, target=self.target, strict=True),
+                 "weights": M.FusedWilsonGaugeAction(5.6, geo, weights, target=self.target, strict=True)}
+        for name, act in cases.items():
+            with self.subTest(input=name):
+                with torch.no_grad():
+                    want = WilsonGaugeAction(act.beta, geo, act.plaquette_weights).force(U)
+                    self.assertLess(rel(act.force(U), want), 1e-14)
+                with self.assertRaisesRegex(RuntimeError, f"but {name} require"):
+                    act.force(U)
+                with self.assertRaisesRegex(RuntimeError, f"but {name} require"):
+                    act.force_kick(U, P, 0.1)
+        act = M.FusedWilsonGaugeAction(5.6, geo, target=self.target, strict=True)
+        with self.assertRaisesRegex(RuntimeError, "but mom require"):
+            act.force_kick(U, P.clone().requires_grad_(), 0.1)
+
+    def test_weights_cache_is_not_keyed_on_ids(self):
+        """The packed-weights cache may not trust id(): CPython gives a new object the id of a freed
+        one, so new weights (a new dict, or a field replaced in the dict) can carry the ids of the old
+        ones. Simulated by a constant id() in the module: the cache must still see the new weights."""
+        geo = G46
+        U = self.dev(links(geo, 2, 15))
+        mask = self.dev(defect_mask(geo, 16))
+        w1 = defect_plaquette_weights(mask, 0.3, geo.D)
+        w2 = defect_plaquette_weights(mask, 0.8, geo.D)
+        with mock.patch.object(M, "id", lambda obj: 0, create=True):
+            act = M.FusedWilsonGaugeAction(5.6, geo, w1, target=self.target, strict=True)
+            act.force(U)
+            act.plaquette_weights = w2
+            self.assertLess(rel(act.force(U), WilsonGaugeAction(5.6, geo, w2).force(U)), 1e-14)
+            w2[(0, 1)] = w1[(0, 1)].clone()
+            self.assertLess(rel(act.force(U), WilsonGaugeAction(5.6, geo, w2).force(U)), 1e-14)
+
+    def test_beta_cache_follows_beta(self):
+        """beta is moved to the links' device once (no host-to-device copy, a stream sync, per force)
+        and the cache follows a new beta and an in-place change of a per-sample beta."""
+        geo = G46
+        U = self.dev(links(geo, 2, 17))
+        act = M.FusedWilsonGaugeAction(5.6, geo, target=self.target, strict=True)
+        act.force(U)
+        cached = act._beta_on(U.device)
+        self.assertIs(act._beta_on(U.device), cached)
+        self.assertEqual(cached.device, U.device)
+        act.beta = 6.1
+        self.assertLess(rel(act.force(U), WilsonGaugeAction(6.1, geo).force(U)), 1e-14)
+        beta = self.dev(torch.tensor([5.6, 5.0], dtype=torch.float64))
+        act.beta = beta
+        act.force(U)
+        beta.mul_(1.1)
+        self.assertLess(rel(act.force(U), WilsonGaugeAction(beta.clone(), geo).force(U)), 1e-14)
+
 
 def special_algebra(N, dtype=C):
     """Hermitian traceless matrices that stress the exponential: zero, tiny, a degenerate spectrum of
@@ -258,6 +321,28 @@ class _UpdateEquality(_Target):
                     self.assertLess((got[i] - want[i]).abs().max().item(), 5e-14)
                     self.assertLess((got[i] @ got[i].conj().T - torch.eye(N, dtype=C, device=Q.device)).abs().max().item(), 1e-13)
 
+    def test_degenerate_spectra_that_need_the_clamp(self):
+        """Degenerate spectra s V diag(1, 1, -2) V^dag with a Haar V: |c0| / c0max is 1 in exact
+        arithmetic and exceeds 1 by rounding on a fraction of them (special_algebra's diagonal ones
+        hit exactly 1), where acos would be NaN without the clamp of the closed forms."""
+        n = 400
+        g = torch.Generator().manual_seed(40)
+        V = SUN_haar((n, 3), generator=g)
+        s = (1.05 + 2.95 * torch.rand(n, generator=g, dtype=torch.float64)) * (2.0 * (torch.rand(n, generator=g) < 0.5) - 1.0)
+        d = torch.diag(torch.tensor([1.0, 1.0, -2.0], dtype=torch.float64)).to(C)
+        Q = s.to(C)[:, None, None] * (V @ d @ V.conj().transpose(-1, -2))
+        Q = 0.5 * (Q + Q.conj().transpose(-1, -2))
+        Q2 = Q @ Q
+        c1 = 0.5 * torch.einsum("bii->b", Q2).real
+        c0 = (Q * Q2.transpose(-1, -2)).sum((-2, -1)).real / 3.0
+        ratio = c0.abs() / (2.0 * (c1 / 3.0) ** 1.5)
+        self.assertGreater(int((ratio > 1.0).sum()), 10, "premise: some ratios exceed 1 by rounding")
+        Q = self.dev(Q)
+        eye = torch.eye(3, dtype=C, device=Q.device).expand(n, 3, 3).contiguous()
+        got = M.md_update(Q, U=eye, h=1.0)[1]
+        self.assertTrue(bool(torch.isfinite(torch.view_as_real(got)).all()))
+        self.assertLess((got - expi(Q)).abs().max().item(), 5e-13)
+
     def test_views_and_autograd(self):
         geo = G46
         U = self.dev(links(geo, 2, 30))
@@ -285,13 +370,21 @@ def _gauge_hmc(geo, target, beta=5.6, weights=None, tau=0.5, n_steps=5, integrat
                       target=target, strict=target is not None, **kw)
 
 
-def _fermion_hmc(geo, target, kappa=0.13, n_gauge=3, tau=0.5, n_steps=4, weights=None, md_kernels="all", **kw):
-    """Fused-hop Hamiltonian (host build of the hop, or "loop") with the MD kernels of `md_kernels` on
-    `target` (None: all off, the torch molecular dynamics)."""
+def _hop_kernel(device):
+    """The fused hop for tensors on `device`: the CUDA kernel on a GPU, else its host build (or the
+    torch "loop" without a C++ compiler)."""
+    if torch.device(device).type == "cuda":
+        return "cuda"
+    return "cpu" if md_reason("cpu") is None else "loop"
+
+
+def _fermion_hmc(geo, target, kappa=0.13, n_gauge=3, tau=0.5, n_steps=4, weights=None, md_kernels="all",
+                 device="cpu", **kw):
+    """Fused-hop Hamiltonian (the hop of `device`, `_hop_kernel`) with the MD kernels of `md_kernels`
+    on `target` (None: all off, the torch molecular dynamics)."""
     ham = M.FusedMDHamiltonian(5.6, kappa, geo, n_gauge_substeps=n_gauge, plaquette_weights=weights,
                                md_kernels=md_kernels if target is not None else "none", md_target=target,
-                               md_strict=target is not None,
-                               kernel="cpu" if md_reason("cpu") is None else "loop",
+                               md_strict=target is not None, kernel=_hop_kernel(device),
                                solver_tol=1e-12, action_tol=1e-13, **kw)
     return M.FusedHMC(geo, ham, tau=tau, n_steps=n_steps, target=ham.md_hmc_target(), strict=target is not None)
 
@@ -337,7 +430,8 @@ class _IntegratorTest(_Target):
         signs: dH and accept decisions as the torch integrator."""
         for ts in (-1.0, 1.0):
             with self.subTest(time_sign=ts):
-                hmc = self._compare(lambda t: _fermion_hmc(G46, t, time_sign=ts), G46, B=2, n_traj=1)
+                hmc = self._compare(lambda t: _fermion_hmc(G46, t, time_sign=ts, device=self.device), G46, B=2,
+                                    n_traj=1)
                 counts = hmc.last_counts
                 self.assertGreater(counts["move_fused"], 0)
                 self.assertEqual(counts["kick_torch"] + counts["move_torch"], 0)
@@ -346,7 +440,8 @@ class _IntegratorTest(_Target):
         """Every MD component alone (and none) gives the torch trajectory to rounding."""
         for comp in M.MD_COMPONENTS:
             with self.subTest(component=comp):
-                hmc = self._compare(lambda t: _fermion_hmc(G46, t, md_kernels=comp), G46, B=2, n_traj=1)
+                hmc = self._compare(lambda t: _fermion_hmc(G46, t, md_kernels=comp, device=self.device), G46, B=2,
+                                    n_traj=1)
                 ham = hmc.hamiltonian
                 used = {"gauge_force": ham.gauge.kernel_used, "fermion_force": ham.fermion.force_kernel_used,
                         "update": hmc.kernel_used, "cg": ham.fermion.cg_kernel_used}
@@ -365,7 +460,7 @@ class _IntegratorTest(_Target):
         """Forward then backward (tau -> -tau): U and P return to the start within 1e-12 (pure gauge)
         and 1e-10 (fermions, CG from zero at tolerance 1e-13)."""
         cases = [(_gauge_hmc(G46, self.target), 1e-12, G46),
-                 (_fermion_hmc(G46, self.target, reuse_guess=False), 1e-10, G46)]
+                 (_fermion_hmc(G46, self.target, reuse_guess=False, device=self.device), 1e-10, G46)]
         for hmc, tol, geo in cases:
             with self.subTest(hamiltonian=type(hmc.hamiltonian).__name__):
                 U = self.dev(links(geo, 2, 42))
@@ -391,6 +486,107 @@ class _IntegratorTest(_Target):
         for r in r1 + r2:
             self.assertGreater(r, 0.18)
             self.assertLess(r, 0.32)
+
+    def test_defect_weights_with_fermions(self):
+        """The defect of FusedMDHamiltonian (plaquette weights of the gauge term) with every MD kernel
+        on, against an independently built torch Hamiltonian with the same weights; the weights
+        change dH (non-vacuous)."""
+        geo, B = G46, 2
+        w = defect_plaquette_weights(self.dev(defect_mask(geo, 20)), 0.3, geo.D)
+        hop = _hop_kernel(self.device)
+        term_kw = dict(kernel=hop, strict=hop != "loop", solver_tol=1e-12, action_tol=1e-13)
+
+        def run(hmc):
+            return hmc.trajectory(self.dev(links(geo, B, 22)), torch.Generator(device=self.device).manual_seed(21))
+
+        def reference(weights):
+            fermion = FusedTwoFlavourWilson(0.13, geo, **term_kw)
+            return HMC(geo, Hamiltonian([([fermion], 1), ([WilsonGaugeAction(5.6, geo, weights)], 2)]), tau=0.4,
+                       n_steps=2)
+
+        ham = M.FusedMDHamiltonian(5.6, 0.13, geo, n_gauge_substeps=2, plaquette_weights=w, md_kernels="all",
+                                   md_target=self.target, md_strict=True, **term_kw)
+        U1, acc1, dH1, _ = run(M.FusedHMC(geo, ham, tau=0.4, n_steps=2, target=ham.md_hmc_target(), strict=True))
+        U0, acc0, dH0, _ = run(reference(w))
+        _, _, dH_plain, _ = run(reference(None))
+        self.assertEqual(ham.gauge.kernel_used, self.target)
+        self.assertGreater((dH0 - dH_plain).abs().max().item(), 1e-6)
+        self.assertLess((dH1 - dH0).abs().max().item(), 1e-9)
+        self.assertTrue(torch.equal(acc1, acc0))
+        self.assertLess((U1 - U0).abs().max().item(), 1e-11)
+
+    def test_level_with_two_terms(self):
+        """A level with a kernel term and a second term applies both forces (no fused kick: F from
+        level_force, the kick through the update kernel)."""
+        geo = G46
+        U = self.dev(links(geo, 2, 30))
+        P = self.dev(momenta(geo, 2, 31))
+        fused_term = M.FusedWilsonGaugeAction(3.0, geo, target=self.target, strict=True)
+        hmc = M.FusedHMC(geo, Hamiltonian([([fused_term, WilsonGaugeAction(2.6, geo)], 1)]), tau=0.3, n_steps=3,
+                         target=self.target, strict=True)
+        ref = HMC(geo, Hamiltonian([([WilsonGaugeAction(3.0, geo), WilsonGaugeAction(2.6, geo)], 1)]), tau=0.3,
+                  n_steps=3)
+        U1, P1, _ = hmc.integrate(U, P)
+        U0, P0, _ = ref.integrate(U, P)
+        self.assertLess((U1 - U0).abs().max().item(), 1e-12)
+        self.assertLess((P1 - P0).abs().max().item(), 1e-12)
+        self.assertEqual(hmc.last_counts["kick_fused"], 0)
+        self.assertGreater(hmc.last_counts["kick_kernel"], 0)
+
+    def test_force_evaluation_counts(self):
+        """The per-level force evaluations of FusedHMC (fused kicks and kick + move passes included)
+        equal those of HMC, omelyan and leapfrog, two levels."""
+        geo = G46
+        U = self.dev(links(geo, 2, 32))
+        P = self.dev(momenta(geo, 2, 33))
+        for integ in ("omelyan", "leapfrog"):
+            with self.subTest(integrator=integ):
+                fused = M.FusedHMC(geo, Hamiltonian([([M.FusedWilsonGaugeAction(3.0, geo, target=self.target, strict=True)], 1),
+                                                     ([M.FusedWilsonGaugeAction(2.6, geo, target=self.target, strict=True)], 3)]),
+                                   tau=0.3, n_steps=2, integrator=integ, target=self.target, strict=True)
+                ref = HMC(geo, Hamiltonian([([WilsonGaugeAction(3.0, geo)], 1), ([WilsonGaugeAction(2.6, geo)], 3)]),
+                          tau=0.3, n_steps=2, integrator=integ)
+                evals = fused.integrate(U, P)[2]
+                self.assertEqual(evals, ref.integrate(U, P)[2])
+                self.assertGreater(fused.last_counts["move_fused"], 0)
+
+    def test_overridden_level_force_is_honoured(self):
+        """A Hamiltonian whose level_force is not the sum of the terms' forces gets no fused kick (the
+        term's force_kick would bypass it): the trajectory is the torch one with that level force."""
+
+        class Doubled(Hamiltonian):
+            def level_force(self, U, level):
+                return 2.0 * super().level_force(U, level)
+
+        geo = G46
+        U = self.dev(links(geo, 2, 34))
+        P = self.dev(momenta(geo, 2, 35))
+        act = M.FusedWilsonGaugeAction(5.6, geo, target=self.target, strict=True)
+        hmc = M.FusedHMC(geo, Doubled([([act], 1)]), tau=0.3, n_steps=3, target=self.target, strict=True)
+        ref = HMC(geo, Doubled([([WilsonGaugeAction(5.6, geo)], 1)]), tau=0.3, n_steps=3)
+        U1, P1, _ = hmc.integrate(U, P)
+        U0, P0, _ = ref.integrate(U, P)
+        self.assertLess((U1 - U0).abs().max().item(), 1e-12)
+        self.assertLess((P1 - P0).abs().max().item(), 1e-12)
+        self.assertEqual(hmc.last_counts["kick_fused"] + hmc.last_counts["move_fused"], 0)
+
+    def test_counts_follow_the_path_taken(self):
+        """A term that asks for the kernel but falls back to torch at run time (a target of the other
+        kind, not strict) is counted as a torch kick, not a fused one."""
+        other = "cuda" if self.target == "cpu" else "cpu"
+        geo = G46
+        U = self.dev(links(geo, 2, 36))
+        P = self.dev(momenta(geo, 2, 37))
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            act = M.FusedWilsonGaugeAction(5.6, geo, target=other)
+            hmc = M.FusedHMC(geo, Hamiltonian([([act], 1)]), tau=0.2, n_steps=2, target=self.target, strict=True)
+            U1, P1, _ = hmc.integrate(U, P)
+        U0, P0, _ = HMC(geo, Hamiltonian([([WilsonGaugeAction(5.6, geo)], 1)]), tau=0.2, n_steps=2).integrate(U, P)
+        self.assertEqual(act.kernel_used, "torch")
+        self.assertEqual(hmc.last_counts["kick_fused"] + hmc.last_counts["move_fused"], 0)
+        self.assertGreater(hmc.last_counts["kick_torch"], 0)
+        self.assertLess((U1 - U0).abs().max().item(), 1e-12)
 
 
 def half_fields(geo, B, seed):
@@ -438,6 +634,28 @@ class _FermionForceEquality(_Target):
         with self.assertRaises(ValueError):
             M.fermion_force(op.to(C64), *[f.to(C64) for f in fields], sc)
 
+    def test_autograd_guards_cover_links_scale_and_momenta(self):
+        """Links (the operator's), the scale 2 kappa^2 or the momenta that require grad are refused
+        like the fields; under no_grad the same call gives the torch force."""
+        geo = G46
+        U = self.dev(links(geo, 2, 58))
+        fields = [self.dev(f) for f in half_fields(geo, 2, 59)]
+        P = self.dev(momenta(geo, 2, 60))
+        op_grad = HalfLatticeWilson(U.clone().requires_grad_(), 0.12, geo)
+        op = HalfLatticeWilson(U, 0.12, geo)
+        sc = 2.0 * op.kappa ** 2
+        cases = {"links": lambda: M.fermion_force(op_grad, *fields, sc),
+                 "scale": lambda: M.fermion_force(op, *fields, sc.clone().requires_grad_()),
+                 "mom": lambda: M.fermion_force(op, *fields, sc, mom=P.clone().requires_grad_(), coef=0.1)}
+        for name, call in cases.items():
+            with self.subTest(input=name):
+                with self.assertRaisesRegex(RuntimeError, f"but {name} require"):
+                    call()
+        with torch.no_grad():
+            want = torch_fermion_force(op, fields, sc)
+            self.assertLess(rel(M.fermion_force(op_grad, *fields, sc), want), 1e-14)
+            self.assertLess(rel(M.fermion_force(op, *fields, sc.clone().requires_grad_()), want), 1e-14)
+
     def test_term_force_and_kick_equal_the_fast_term(self):
         """FusedForceTwoFlavourWilson: action and force equal FastTwoFlavourWilson (same draws), the
         force kick equals P - c F, one force solve each, double and mixed precision."""
@@ -458,9 +676,11 @@ class _FermionForceEquality(_Target):
                 self.assertLess(rel(term.force(U), F_ref), 1e-9)
                 self.assertEqual(term.force_kernel_used, self.target)
                 P = self.dev(momenta(geo, 2, 57))
-                solves = term.stats["solves"]
+                solves, calls = term.stats["solves"], term.stats["force_calls"]
                 kicked = term.force_kick(U, P, 0.25)
                 self.assertEqual(term.stats["solves"], solves + 1)
+                self.assertEqual(term.stats["force_calls"], calls + 1)
+                self.assertTrue(term.last_kick_fused)
                 self.assertLess((kicked - (P - 0.25 * F_ref)).abs().max().item(), 1e-9 * F_ref.abs().max().item())
 
 
@@ -550,6 +770,90 @@ class _CGEquality(_Target):
         self.assertIsNotNone(step(op.normal, x, r, p, rr, rr * 1e-24, conv, its))
         self.assertEqual(its.tolist(), [1, 1, 1])
 
+    def _state(self, b):
+        B = b.shape[0]
+        rr = (b.abs() ** 2).reshape(B, -1).sum(1)  # real, of b's precision
+        return (torch.zeros_like(b), b.clone(), b.clone(), rr, torch.zeros(B, dtype=torch.bool, device=b.device),
+                torch.zeros(B, dtype=torch.long, device=b.device))
+
+    def test_autograd_refused(self):
+        """With grad mode on, the fused iteration refuses an operator whose links require grad (seen
+        from A p) and x, r or p that require grad, instead of returning a solution without its graph;
+        under no_grad the same solve runs through it."""
+        geo = G46
+        U = self.dev(links(geo, 2, 63))
+        b = self.dev(to_half(torch.randn(geo.wilson_shape(2), dtype=C, generator=torch.Generator().manual_seed(64)), geo))
+        op_grad = HalfLatticeWilson(U.clone().requires_grad_(), 0.12, geo)  # torch hop: differentiable in U
+        step = self.step()
+        with self.assertRaisesRegex(RuntimeError, "but Ap require"):
+            lean_cg(op_grad.normal, b, tol=1e-8, max_iter=200, step=step)
+        with torch.no_grad():
+            res = lean_cg(op_grad.normal, b, tol=1e-8, max_iter=200, step=step)
+        self.assertGreater(step.calls, 0)
+        self.assertLess(res.residual.max().item(), 1e-7)
+        op = HalfLatticeWilson(U, 0.12, geo)
+        for i, name in enumerate(("x", "r", "p")):
+            with self.subTest(input=name):
+                state = list(self._state(b))
+                state[i] = state[i].requires_grad_()
+                x, r, p, rr, conv, its = state
+                with self.assertRaisesRegex(RuntimeError, f"but {name} require"):
+                    step(op.normal, x, r, p, rr, rr * 1e-24, conv, its)
+
+    def test_converged_flag_is_sticky(self):
+        """A sample flagged converged stays converged, and its count frozen, even with |r|^2 above the
+        target (converged |= rr <= target, as the torch body); the other sample counts on."""
+        op, b = self._system(B=2)
+        x, r, p, rr, _, _ = self._state(b)
+        conv = torch.tensor([True, False], device=b.device)
+        its = torch.tensor([5, 5], dtype=torch.long, device=b.device)
+        out = self.step()(op.normal, x, r, p, rr, torch.zeros_like(rr), conv, its)
+        self.assertIsNotNone(out)
+        self.assertEqual(out[1].tolist(), [True, False])
+        self.assertEqual(its.tolist(), [5, 6])
+
+    def test_lengths_not_a_multiple_of_the_chunk(self):
+        """n = V/2 S N not a multiple of CG_ELEMENTS_PER_THREAD (2D 6 x 2, SU(3): n = 36, a partial
+        last chunk): the same counts and solution as the torch body, double and single precision."""
+        geo = Geometry(2, 6, 2, 3)
+        for dtype, tol, xtol in ((C, 1e-12, 1e-12), (C64, 1e-5, 1e-4)):
+            with self.subTest(dtype=dtype):
+                op, b = self._system(geo=geo, B=2, dtype=dtype)
+                self.assertNotEqual(b[0].numel() % M.CG_ELEMENTS_PER_THREAD, 0)
+                r0 = lean_cg(op.normal, b, tol=tol, max_iter=400, check_every=1)
+                step = self.step()
+                r1 = lean_cg(op.normal, b, tol=tol, max_iter=400, check_every=1, step=step)
+                self.assertGreater(step.calls, 3)
+                slack = 0 if self.device == "cpu" else 1
+                self.assertLessEqual((r0.iterations - r1.iterations).abs().max().item(), slack)
+                self.assertLess(rel(r1.x, r0.x), xtol)
+
+    def test_counters_on_another_device_are_declined(self):
+        """rr or the counters on another device than x: the step returns None (the torch body runs)."""
+        if self.device == "cpu":
+            self.skipTest("needs tensors on a second kind of device")
+        op, b = self._system(B=2)
+        x, r, p, rr, conv, its = self._state(b)
+        step = self.step()
+        self.assertIsNone(step(op.normal, x, r, p, rr.cpu(), rr * 1e-24, conv, its))
+        self.assertIsNone(step(op.normal, x, r, p, rr, rr * 1e-24, conv.cpu(), its.cpu()))
+        self.assertEqual(step.calls, 0)
+
+    def test_cg_kernel_used_reports_declined_steps(self):
+        """cg_kernel_used is the target when the solve ran iterations through the step, "torch" when
+        the step was offered but declined every iteration."""
+        geo = G46
+        k = torch.tensor([0.12, 0.13], dtype=torch.float64)
+        hop = _hop_kernel(self.device)
+        term = M.FusedForceTwoFlavourWilson(k, geo, cg_target=self.target, md_strict=True, kernel=hop,
+                                            strict=hop != "loop", solver_tol=1e-10, action_tol=1e-11)
+        term.refresh(self.dev(links(geo, 2, 65)), torch.Generator(device=self.device).manual_seed(66))
+        term.action(self.dev(links(geo, 2, 67)))
+        self.assertEqual(term.cg_kernel_used, self.target)
+        with mock.patch.object(M.FusedCGStep, "__call__", lambda self, *args: None):
+            term.action(self.dev(links(geo, 2, 68)))
+        self.assertEqual(term.cg_kernel_used, "torch")
+
     def test_term_with_cg_kernels(self):
         """FusedForceTwoFlavourWilson with cg_target: action and force as FastTwoFlavourWilson (same
         draws), double and mixed precision; the solves report the kernel path."""
@@ -602,19 +906,9 @@ class CpuIntegratorTest(_IntegratorTest, unittest.TestCase):
 
 
 class CudaIntegratorTest(_IntegratorTest, unittest.TestCase):
-    """CUDA twin (the fermion trajectories use the host build of the hop: skipped on the GPU, where
-    main_hmc runs them with --kernel cuda)."""
+    """CUDA twin: the fermion trajectories with the CUDA hop (`_hop_kernel`) on both sides."""
 
     target, device = "cuda", "cuda"
-
-    def test_fermion_trajectories(self):
-        self.skipTest("the fermion trajectory test uses the host build of the hop")
-
-    def test_each_component_alone(self):
-        self.skipTest("the fermion trajectory test uses the host build of the hop")
-
-    def test_reversibility(self):
-        self.skipTest("covered on the CPU emulation; the CUDA build is checked by the equality tests")
 
 
 class CpuGaugeForceTest(_GaugeForceEquality, unittest.TestCase):
@@ -623,6 +917,99 @@ class CpuGaugeForceTest(_GaugeForceEquality, unittest.TestCase):
 
 class CudaGaugeForceTest(_GaugeForceEquality, unittest.TestCase):
     target, device = "cuda", "cuda"
+
+
+class CudaMDDeviceAndStreamTest(unittest.TestCase):
+    """CUDA only: the MD library on a second GPU with torch's current device 0 or 1 (the branch of
+    `_launch` that makes the tensors' device current; needs two GPUs), and on a busy non-default
+    stream (the kernels must run on torch's current stream, after the writes queued there), as the
+    hop's CudaDeviceAndStreamTest in test_fermions_fused."""
+
+    @classmethod
+    def setUpClass(cls):
+        reason = md_reason("cuda")
+        if reason is not None:
+            raise unittest.SkipTest(f"cuda MD kernels unavailable: {reason}")
+
+    def _errors(self, dev, seed):
+        """Relative errors against torch on `dev` of the gauge force (with kick + move), the update,
+        the fermion force and a lean_cg solve through the CG step."""
+        geo = G46
+        U = links(geo, 2, seed).to(dev)
+        P = momenta(geo, 2, seed + 1).to(dev)
+        F_ref = WilsonGaugeAction(5.6, geo).force(U)
+        act = M.FusedWilsonGaugeAction(5.6, geo, target="cuda", strict=True)
+        Pk, Uk = act.force_kick_move(U, P, 0.3, 0.1)
+        op = HalfLatticeWilson(U, torch.tensor([0.12, 0.13], dtype=torch.float64), geo)
+        fields = [f.to(dev) for f in half_fields(geo, 2, seed + 2)]
+        sc = 2.0 * op.kappa ** 2
+        b = to_half(torch.randn(geo.wilson_shape(2), dtype=C, generator=torch.Generator().manual_seed(seed + 3)),
+                    geo).to(dev)
+        x0 = lean_cg(op.normal, b, tol=1e-12, max_iter=400).x
+        step = M.FusedCGStep(M.load_md_backend("cuda", dev), dev)
+        x1 = lean_cg(op.normal, b, tol=1e-12, max_iter=400, step=step).x
+        self.assertGreater(step.calls, 0)
+        return {
+            "gauge_force": rel(act.force(U), F_ref),
+            "kick": rel(Pk, P - 0.3 * F_ref),
+            "move": rel(Uk, SUN_mul(expi(0.1 * (P - 0.3 * F_ref)), U)),
+            "update": rel(M.md_update(P, U=U, F=F_ref, coef=0.3, h=0.1)[1], SUN_mul(expi(0.1 * (P - 0.3 * F_ref)), U)),
+            "fermion_force": rel(M.fermion_force(op, *fields, sc), torch_fermion_force(op, fields, sc)),
+            "cg": rel(x1, x0),
+        }
+
+    def test_second_device_with_either_current_device(self):
+        if torch.cuda.device_count() < 2:
+            self.skipTest("needs two CUDA devices")
+        dev = torch.device("cuda", 1)
+        before = torch.cuda.current_device()
+        try:
+            for current in (0, 1, 0):
+                with self.subTest(current=current):
+                    torch.cuda.set_device(current)
+                    a = torch.ones(1000, device="cuda:0").cumsum(0)  # torch work on both devices
+                    errors = self._errors(dev, 70 + current)
+                    self.assertEqual(torch.cuda.current_device(), current)  # torch's device untouched
+                    self.assertEqual(a[-1].item(), 1000.0)
+                    for name, err in errors.items():
+                        self.assertLess(err, 1e-11 if name == "cg" else 1e-13, name)
+        finally:
+            torch.cuda.set_device(before)
+
+    def test_non_default_stream(self):
+        """Inputs written late on a busy stream s (after a sleep), the kernels called on s: they must
+        run after the copies (on the default stream they would read the zeros)."""
+        dev = torch.device("cuda", torch.cuda.current_device())
+        geo = G46
+        U = links(geo, 2, 80).to(dev)
+        P = momenta(geo, 2, 81).to(dev)
+        op = HalfLatticeWilson(U, 0.12, geo)
+        fields = [f.to(dev) for f in half_fields(geo, 2, 82)]
+        sc = 2.0 * op.kappa ** 2
+        F_ref = WilsonGaugeAction(5.6, geo).force(U)
+        want = {"gauge_force": F_ref, "update": P - 0.3 * F_ref,
+                "fermion_force": torch_fermion_force(op, fields, sc)}
+        act = M.FusedWilsonGaugeAction(5.6, geo, target="cuda", strict=True)
+        act.force(U)  # beta moved to the device on the default stream
+        torch.cuda.synchronize(dev)
+        s = torch.cuda.Stream(device=dev)
+        Us, Ps, Fs = torch.zeros_like(U), torch.zeros_like(P), torch.zeros_like(F_ref)
+        fs = [torch.zeros_like(f) for f in fields]
+        s.wait_stream(torch.cuda.current_stream(dev))  # the buffers exist before s writes them
+        with torch.cuda.stream(s):
+            torch.cuda._sleep(50_000_000)  # the stream is busy: the inputs are written late
+            Us.copy_(U)
+            Ps.copy_(P)
+            Fs.copy_(F_ref)
+            for f, g in zip(fs, fields):
+                f.copy_(g)
+            got = {"gauge_force": act.force(Us) * 1.0,
+                   "update": M.md_update(Ps, F=Fs, coef=0.3)[0] * 1.0,
+                   "fermion_force": M.fermion_force(op, *fs, sc) * 1.0}  # consumed on s
+        s.synchronize()
+        for name in want:
+            with self.subTest(kernel=name):
+                self.assertLess(rel(got[name], want[name]), 1e-13)
 
 
 class FallbackTest(unittest.TestCase):
@@ -655,6 +1042,50 @@ class FallbackTest(unittest.TestCase):
                 self.assertEqual(len([w for w in caught if "fused MD kernel" in str(w.message)]), 1)
                 with self.assertRaises(F.BackendUnavailable):
                     M.FusedWilsonGaugeAction(5.6, geo, target=target, strict=True).force(U)
+
+    def test_misaligned_complex_memory(self):
+        """A complex128 tensor over foreign memory at an odd 8-byte offset (data pointer 8 mod 16, below
+        the 16-byte alignment of MdC<double>) is read through an aligned copy, and the CG step declines
+        to write such vectors in place (the torch body runs)."""
+        if md_reason("cpu") is not None:
+            self.skipTest(md_reason("cpu"))
+        n = 64
+        P = random_algebra((n, 3, 3), generator=torch.Generator().manual_seed(21))
+        raw = bytearray(8) + bytearray(P.numpy().tobytes())
+        try:
+            Q = torch.frombuffer(raw, dtype=C, offset=8, count=P.numel()).view(n, 3, 3)
+        except (RuntimeError, ValueError) as exc:
+            self.skipTest(f"torch builds no misaligned complex tensor here: {exc}")
+        if Q.data_ptr() % 16 == 0:
+            self.skipTest("the buffer happened to give an aligned tensor")
+        aligned = M._raw(Q)
+        self.assertEqual(aligned.data_ptr() % 16, 0)
+        self.assertTrue(torch.equal(aligned, P))
+        U = torch.eye(3, dtype=C).expand(n, 3, 3).contiguous()
+        self.assertLess((M.md_update(Q, U=U, h=0.1)[1] - SUN_mul(expi(0.1 * P), U)).abs().max().item(), 1e-13)
+        step = M.FusedCGStep(M.load_md_backend("cpu"), "cpu")
+        b = P.reshape(1, -1).clone()
+        x = Q.reshape(1, -1)  # the misaligned memory as the solution vector
+        rr = (b.abs() ** 2).sum(1)
+        self.assertIsNone(step(lambda v: v, x, b.clone(), b.clone(), rr, rr, torch.zeros(1, dtype=torch.bool),
+                               torch.zeros(1, dtype=torch.long)))
+        self.assertEqual(step.calls, 0)
+
+    def test_library_of_the_other_target_refused(self):
+        """A library of the other target passed as `backend` is refused before the launch (a CUDA
+        kernel would get host pointers, the CPU loop device pointers). A stub stands for the library:
+        it is never called."""
+        geo = G46
+        U = links(geo, 2, 18)
+        P = momenta(geo, 2, 19)
+        stub = types.SimpleNamespace(target="cuda")
+        with self.assertRaisesRegex(ValueError, "cannot run"):
+            M.gauge_force(U, 5.6, geo, backend=stub)
+        with self.assertRaisesRegex(ValueError, "cannot run"):
+            M.md_update(P, U=U, h=0.1, backend=stub)
+        op = HalfLatticeWilson(U, 0.12, geo)
+        with self.assertRaisesRegex(ValueError, "cannot run"):
+            M.fermion_force(op, *half_fields(geo, 2, 20), 2.0 * op.kappa ** 2, backend=stub)
 
     def test_torch_integrator_without_target(self):
         """target None is the parent's integrator exactly (bitwise); with a non-default exp method the
