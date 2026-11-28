@@ -31,12 +31,16 @@ NPROC="${NPROC##*:}"
 MASTER_PORT=$((29500 + SLURM_JOB_ID % 1000))
 OUT="reports/pg_distributed_${SLURM_JOB_ID}"
 
+# The per-rank chain shards of the checkpoints (only to resume; large at 30^4) go to scratch when it exists.
+SHARDS=()
+[ -n "${SCRATCH:-}" ] && SHARDS=(--shard-dir "$SCRATCH/neoqcd_pg_shards")
+
 ARGS=(
   --architecture hyper-residual --residual-n-pt 1 --residual-mask-mod 4
   --domain beta --D 4 --T 8 --L 8 --parameter-min 5.9 --parameter-max 6.0
   --replicas 8 --batch-size 8 --orsteps 4 --mcmc-steps 1 --warmup 5
   --epochs 20 --save-every 5 --device cuda --output-dir "$OUT"
-  "$@"
+  "${SHARDS[@]}" "$@"
 )
 
 mkdir -p "$OUT"
