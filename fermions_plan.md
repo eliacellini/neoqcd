@@ -466,7 +466,7 @@ Proposte in attesa della decisione dell'utente (non costruite):
 3. Blocco di Dirichlet esatto attorno al difetto solo se il flow del NEO-REX resta confinato nel cuore del blocco.
 
 ### Da dove riprendere
-1. Rinnovato il certificato di Leonardo: leggere i job non letti (PG 65398894, SNF 65398987, REX 65398036 stadio 3), far girare i test dei tre branch `wip/pg`, `wip/snf`, `wip/rex` e integrarli.
+1. Leggere i job non letti (PG 65398894 e SNF 65398987 COMPLETED; REX 65398036 FAILED come stato del job per i due sottotest noti, lo stadio sulle scale ottimali è comunque girato), far girare i test dei tre branch `wip/pg`, `wip/snf`, `wip/rex` e integrarli. Note di ripresa degli agenti e script di analisi in `.resume_2026-11-28/` nel worktree (ignorata da git). Sessione chiusa alle 08:30 UK del 28 novembre su richiesta dell'utente, subito dopo il ritorno dell'accesso: nessun agente attivo, nessun job in coda.
 2. Decisioni dell'utente: le tre proposte qui sopra; ore di produzione; se il termine fermionico del PG vale i suoi 2 solve (ripetere il confronto con più statistica e a kappa più vicino al critico prima di toglierlo).
 3. `fused.py` (hopping): stessi due controlli mancanti corretti in `fused_hmc.py` (device della libreria contro quello dei tensori, allineamento a 16 byte).
 4. Solve: a 16^4 sono il 90% della traiettoria; il prossimo guadagno è lì (precisione mista nel CG fuso, deflazione, Hasenbusch ottimizzato).
