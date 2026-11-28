@@ -1,8 +1,10 @@
 # A flow on the pseudofermions: options, formulas, first measurements
 
-Design note for branch `fermions` (theory only, nothing was run). Status labels used throughout:
-**[P]** proven here (derivation given), **[L]** taken from a paper I opened (section 3), **[E]** estimate
-(leading order or hand count, to be checked), **[C]** conjecture.
+Design note for branch `fermions` (theory first; the measurements of section 4 were run afterwards).
+Status labels used throughout: **[P]** proven here (derivation given), **[L]** taken from a paper I
+opened (section 3), **[E]** estimate (leading order or hand count, to be checked), **[C]** conjecture,
+**[M]** measured (section 4.1: `main/measure_pf_noise_fermions.py`, jobs 65390550 and 65390837; it
+replaces the estimate it is attached to).
 
 ## 0. Verdict
 1. A linear map phi' = P(U') P(U)^-1 phi with exact Jacobian is identical to the factorisation
@@ -15,10 +17,13 @@ Design note for branch `fermions` (theory only, nothing was run). Status labels 
    by N (leading order) and the sampler stays exact in all three uses [P, L]. An exact-Jacobian option
    with noise reduction g and extra cost e (in solves) pays off iff g > 1 + e.
 5. Shortlist: (1) sub-stepping; (2) UV-filtered pseudofermion, P = exp(-K - K^2/2)^dag, K = 1 - D_hat:
-   no solve, Jacobian exactly a plaquette term (beta -> beta + 96 kappa^4), removes the short-loop noise [E];
+   no solve, Jacobian exactly a plaquette term (beta -> beta + 96 kappa^4), removes the short-loop noise;
+   measured gain g = 1.6-2.5 for kappa jumps and 2.5-4 for a stout layer at level 2 [M];
    (3) exact Dirichlet block around the defect for NEO-REX flows, only if section 4 asks for it.
-6. From existing numbers [E]: in the 8-step kappa protocol at 4^4 the phi-noise is probably about two
-   thirds of the work variance, r ~ 2 (section 2.1). Measurement M1 settles it in one debug job.
+6. Measured [M] (section 4.1): for a kappa jump at fixed U the phi-noise is about 80% of the work
+   variance, r = 4.3 on 4^4 (exact sigma^2) and 2.4-4.1 (errors +-2-3) on 8^4, independent of the step;
+   for a stout layer r ~ 0.01 only because the untrained layer's own gauge work dominates V_U, its
+   fermionic part alone has r_f = 1.5-9.
 
 ## 1. Formulation
 ### 1.1 Joint map and work
@@ -117,12 +122,18 @@ even site, sigma^2_LO = 12288 kappa^2 dk^2 V (without even-odd: 384 dk^2 V; even
 order). At kappa = 0.153, dk = 0.0015: 0.166 (4^4), 2.7 (8^4), 42 (16^4). The expansion parameter is not
 small (16 kappa^2 = 0.37 per two hops, and 1/|1-k|^2 enhancement of low modes), so the true value is
 larger; the infrared part is (2 dk/kappa)^2 2 tr (D_hat^dag D_hat)^-1 + ..., which grows towards kappa_c.
+Measured [M]: the hand counts hold exactly (Appendix A); sigma^2 = 0.1433(15) on 4^4 (exact spectrum,
+0.86 x LO: there the exact coefficient tr_e[(2 - D_hat^-1 - D_hat^-dag)^2] is 5246 kappa^4 per even site,
+not 6144, the antiperiodic 4^4 box cuts the infrared) and 3.22(29) on 8^4 (1.21 x LO; 1.2-1.6 x LO over
+the four dk). Larger than LO only at 8^4, and the noise per site grows from 4^4 to 8^4 by 1.4-1.9.
 
 Gauge change at fixed kappa, with e = dD S and S = D_hat^-1:
 sigma^2 = tr[(e + e^dag)^2] = 2 Re tr(dD S dD S) + 2 tr(dD S S^dag dD^dag). Only propagators between the
 sites next to the changed links appear, so for a local map the noise is a local quantity, O(patch) and
 independent of V, although the solve is global [P]. One link rotated by theta_a T_a:
 sigma^2 ~ 16 kappa^2 theta^2 (no even-odd), ~ 256 kappa^4 theta^2 (even-odd) at leading order [E].
+Measured [M] (4^4, exact, theta = 0.05-0.2): sigma^2 = 0.329(1) tr X^2, i.e. 0.165 theta^2 for
+X = theta_a lambda_a / 2, 1.17 x the even-odd LO 256 kappa^4 = 0.140; quadratic in theta to 1%.
 
 Scaling summary: sigma^2 ~ c (step)^2 x (V or patch). With n steps and a refresh in between, the total
 is c step^2 V / n, the same law as the quasi-static marginal dissipation. A phi-flow changes a prefactor,
@@ -132,7 +143,10 @@ not an exponent. In the quasi-static limit the ratio is
 
 single-noise-vector variance of a trace over its gauge variance (tau_int in units of steps, 1/2 if the
 blocks decorrelate fully) [E]; both are extensive, r is V-independent. For stochastic traces this ratio
-is usually well above 1 [C for our parameters].
+is usually well above 1 [C for our parameters]. Measured [M] for one jump at fixed U (tau_int = 1/2):
+kappa jump r = 4.3 on 4^4 (exact sigma^2 over V_U from 32 configurations, the same for the four dk) and
+2.4-4.1 on 8^4 (errors +-2-3, 16 configurations); signed stout layer r_f = 1.5-9 for the fermionic part
+of W alone.
 
 Existing numbers [E; lognormal weights, variances extensive and quadratic in the step, different
 ensembles]. 8 steps on 4^4: W_d = 0.017 and ESS 0.966 both give Var(W) = 0.035. The LO noise predicts
@@ -144,6 +158,11 @@ measured 0.48 is lower (tails, or the 256 samples: Var = -ln 0.48 = 0.73 would i
 steps), so no split should be read from it. For a single fixed-phi jump on 8^4 they predict
 Var ~ 1.3 + 16 x 0.17 ~ 4, an ESS of a per cent against 28% with the exact determinant; the 48% of
 their flow (exact determinant too) is not comparable with a fixed-phi ESS.
+Measured [M], dk = 1.5e-3: on 4^4 the marginal variance is 0.032 (exact determinant, not 0.08),
+sigma^2_phi = 0.143, ESS_joint 0.839(14) against ESS_marg 0.973(7) (predicted 1 + C = 1.150 gives 0.846);
+on 8^4 V_U = 1.16(44) (consistent with 1.27), sigma^2_phi = 3.22(29), V_tot = 4.3(6), ESS_joint
+0.090(29) (lognormal would give exp(-4.3) = 1.4%; 256 samples bias a small ESS upward), ESS(16) 0.48(10), fitted ESS_inf 0.57(14). The 8-step
+protocol on 4^4 has 8 x 0.0022 = 0.018 of phi-noise against the pilot's Var(W) = 0.035.
 
 ### 2.2 Families of P with exact determinant
 | P | det | apply P, P^-1 | what stays stochastic | verdict |
@@ -167,14 +186,16 @@ Loop identity det(1 - K) = exp(-sum_j a_j tr K^j) det[(1 - K) exp(sum_j a_j K^j)
 
 tr_e K = 0 because a backtracking hop carries (1 - gamma)(1 + gamma) = 0; the plaquette spin trace is -8
 [P, App. A]; s_mu is the fermion boundary sign and the winding-line term (4^4 test lattices only) is a
-hand count to validate against the dense matrix [E]. With a_2 = 1/2 the exact factor is the known shift
+hand count, confirmed against the dense 4^4 matrix for both time boundary conditions [M]. With a_2 = 1/2 the exact factor is the known shift
 beta -> beta + 96 kappa^4 (0.053 at kappa = 0.153), unweighted by the defect. Properties:
 - level 1 (a_2 = 0): |det P| = 1 exactly, no gauge term at all; level 2 adds the plaquette term;
 - gauge covariant (a function of K), exactly invertible (exp(+...)), Jacobian exact to the Taylor
   truncation (machine precision, well below the CG tolerance);
 - cost: X v = (K + K^2/2) v is 2 applications of K; 18 terms; two exponentials per evaluation
   (P(U)^-1 in the refresh, P(U') in the map): ~72 K-applications against ~300 for a 150-iteration
-  solve: e ~ 0.25 (level 1: 0.12). No extra solve: S_pf(U', P(U') psi) is the usual one;
+  solve: e ~ 0.25 (level 1: 0.12). No extra solve: S_pf(U', P(U') psi) is the usual one. Measured [M]:
+  18 terms per exponential at level 1 and 20.5 at level 2 (series to rounding), e = 0.09 (level 1) and
+  0.16-0.22 (level 2) on 8^4 with ~200 CG iterations per solve, 0.25 and 0.58 on 4^4 (70-80 iterations);
 - remaining noise. For a kappa jump everything is a function of K [P]:
       e - h = -(2 dk/kappa) K [1 - a_1 + (a_1 - 2 a_2) K + 2 a_2 K^2] / (1 - K)
   i.e. amplitude K^3/(1-K) per mode instead of K/(1-K) (level 1: K^2/(1-K)). For a link change the
@@ -182,9 +203,15 @@ beta -> beta + 96 kappa^4 (0.053 at kappa = 0.153), unweighted by the defect. Pr
   Path-counting estimate ||kappa^n H^n||^2 ~ 12 (16 kappa^2)^n per site (exact for n = 1, 2): the
   incoherent part of the variance drops by (16 kappa^2)^2 ~ 0.14 at level 1 and (16 kappa^2)^4 ~ 0.02 at
   level 2 [E]. Modes with |k| -> 1 (infrared) are untouched: after filtering the noise is infrared
-  dominated, and the total gain is 1/(infrared fraction), unknown until measured [C];
+  dominated, and the total gain is 1/(infrared fraction), unknown until measured [C]. Measured [M]
+  (g = sigma^2 / sigma^2_R, same eta): kappa jumps, level 1 1.22 and level 2 1.61 on 4^4 (exact, every dk),
+  1.35-1.74 and 1.62-2.52 on 8^4; signed stout layer rho = 0.005-0.04, level 1 2.6-3.2 and level 2
+  3.1-4.0 on 4^4, 2.0-2.7 and 2.5-3.3 on 8^4. Far below the 7 and 50 of the incoherent count: the
+  remainder is infrared. E[exp(-dS^R - dS_ex)] = det M'/det M checked with the loop S_ex within errors (1-2% kappa, 4-13% layer);
 - (a_1, a_2) can be tuned per step by minimising the measured sigma^2 (de Forcrand tunes them; Taylor
-  values are the heavy-quark limit [L]); a_1 costs nothing in the Jacobian. Level 3 needs tr K^3
+  values are the heavy-quark limit [L]); a_1 costs nothing in the Jacobian. Measured optimum [M] (dense
+  4^4 grid a_1 = 0..1.5, a_2 = 0..1): kappa jump (0.5, 0.5), g = 2.60 (8^4: 2.13(23)); stout layer
+  (0.75, 0.5), g = 4.02 (8^4: 3.35(40)). Level 3 needs tr K^3
   (six-link loops with spin traces): possible, not a first step.
 
 ### 2.4 Dirichlet blocks (domain decomposition)
@@ -221,6 +248,10 @@ beta^3/2) [L: 2201.02216]; in 4D with d = 1-2 the decay is not established [C]. 
 global layer): the block factor captures only loops inside a block (56% of the plaquettes for 4^4,
 25% for 2^4; the UV filter has 100% of them for free), links near the boundary are unsuppressed and their
 fraction is large for small blocks; expected gain a factor ~2 [C]. So blocks are for defect-local flows.
+Measured [M] (8^4, 4^4 blocks, `BlockTwoFlavour` / `SchurTwoFlavour`, gain = sigma^2_plain / sigma^2_Schur,
+what an exact dense block factor would leave): kappa jump 1.08(15) (Schur/block variance 1.85); global
+stout layer 1.70(17) (1.40); stout layer on the links at block distance d = 1 only 2.77(49) (0.74);
+d = 2 (the 2^4 core) 36.5(6.0) (0.031). The d = 1-2 decay is steep: only changes in the block core gain.
 
 ### 2.5 Heavier mass (Hasenbusch) inside the work
 P = D_hat(kappa_h)^dag has Jacobian det M_h'/det M_h, itself stochastic: a second field, total noise
@@ -229,6 +260,9 @@ commute and add. Then the gain is <= 2 for two factors, reached only for a balan
 commuting case, E otherwise]. Two exact statements: (1) kappa jump with kappa_h fixed: the heavy
 term does not change and N_r'^-1 N_r is similar to M'^-1 M: the noise is identical, zero gain [P];
 (2) UV-type link changes sit almost entirely in the heavy factor, which is still stochastic: no gain [E].
+Measured [M]: (1) holds sample by sample (gain 1 to 1e-13); for a stout layer (rho = 0.02) the gain is
+1.34 / 1.51 / 1.70 (4^4 exact) and 1.34 / 1.79 / 1.49 (+-0.2, 8^4) at kappa_h = 0.14 / 0.13 / 0.11:
+below 2, and below the UV filter's 3-4 at no solve.
 A chain of moving intermediate masses is sub-stepping (2.7) under another name. Useful only after the UV
 filter, to halve an infrared remainder at the price of one heavy solve; not a first step.
 
@@ -357,6 +391,39 @@ now, and build the filter if g = sigma^2_phi/sigma^2_R > 2 at level 2 (level 1 i
 most of it). Blocks only if, for the masked layers, Var[Schur] << Var[block] at d <= 2 and the filter
 leaves g < 3 on the defect patch. If min a_i < 1/2 on 4^4 for a step in use: shorten the step first.
 
+### 4.1 Results [M]
+`main/measure_pf_noise_fermions.py` (jobs 65390550 and 65390837; tables in its results.json /
+table.csv). Ensembles: 4^4, 32 chains thermalised from cold (180 trajectories, P = 0.5755(6) from
+trajectory 30 on); 8^4 w8f, the 16 chains of the fused-kernel validation run (trajectory 500,
+P = 0.5664(7) against openQCD 0.5661(5)). K = 16 refreshes per configuration, bootstrap errors over
+configurations; maps (k) and (l) only (the PG map (f) is measured with the PG pilot).
+
+| volume, map | sigma^2_phi | V_U | r | ESS_joint | ESS(16) | ESS_inf (C) | ESS_marg |
+|---|---|---|---|---|---|---|---|
+| 4^4, dk 1.5e-3 | 0.146(12), exact 0.1433 | 0.038(12) | 3.9(2.1); exact 4.3 | 0.839(14) | 0.959(10) | 0.966(10) (0.15) | 0.973(7) |
+| 4^4, dk 1.875e-4 | 0.00223(16) | 0.00056(22) | 4.0; exact 4.5 | 0.997 | 0.999 | 0.999 | 1.000 |
+| 4^4, rho 0.02 | 1.90(11), exact 1.84 | 116(32) | 0.016(5) | 0.009(22) | 0.032(47) | 0.04(6) | 0.032(45) |
+| 8^4, dk 1.5e-3 | 3.22(29) | 1.16(44) | 2.8(3.2) | 0.090(29) | 0.48(10) | 0.57(14) (5.5) | - |
+| 8^4, dk 1.875e-4 | 0.049(5) | 0.020(9) | 2.4(1.9) | 0.935(8) | 0.979(7) | 0.982(7) | - |
+| 8^4, rho 0.02 | 35.6(3.7) | 3600(970) | 0.010(5) | 0.005(6) | 0.06(5) | - | - |
+
+Exact law on 4^4: mean exp(-nu) = 1 within its error (2% for the kappa jumps, 7-24% for the layers), mean
+nu = sigma^2/2 to O(3rd) (0.065(21) against 0.072 at dk = 1.5e-3), min a_i >= 0.97 for every kappa step and
+0.79 at rho = 0.04 (no step needs shortening); ESS_joint/ESS_marg = 0.862 against the predicted
+1/(1 + C) = 0.870 at dk = 1.5e-3 (for the layers ESS_marg ~ 0.03 from 32 configurations is too noisy). Scaling (M4): sigma^2_phi ~ step^p with p = 2.01(5) / 2.04(6) (kappa, 4^4 / 8^4) and
+2.09(5) / 2.16(9) (layer); the volume ratio 8^4/4^4 is 22-30 (kappa) and 18-25 (layer), not 16
+(section 2.1: the 4^4 box suppresses the infrared). Gains of the filter, the heavy split and the blocks
+are in sections 2.3, 2.5 and 2.4.
+
+Verdict by the rules above. Kappa jumps: r > 1 at both volumes, so sub-stepping now; the filter at the
+Taylor point gives g(level 2) = 1.6-1.7 (4^4) and 1.7(2) (8^4, dk = 1.5e-3), below 2; tuned to
+(0.5, 0.5) it reaches 2.6 (4^4) and 2.1(2) (8^4) at e ~ 0.2: marginal, it pays (g > 1 + e) but is not the
+clear factor > 2. Untrained stout layers: r ~ 0.01 < 0.2 by the rule, but only because the layer's own
+gauge work dominates V_U; the fermionic part alone has r_f = 1.5-9, and the filter gives g = 3-4 there, so
+for a trained layer (whose gauge work is optimised away) the filter is the first option to build. Blocks:
+Var[Schur] << Var[block] only at d = 2 (0.03), not at d = 1 (0.74): only for flows confined to a block
+core.
+
 ## 5. Recommendation
 1. **Sub-stepping with free refresh** (N solves, noise/N). Gain: up to (1 + r)/(1 + r/N) in work
    variance per step; exact everywhere. Effort: hours. A loop in `FermionNEMCMC._jump` /
@@ -364,7 +431,8 @@ leaves g < 3 on the defect patch. If min a_i < 1/2 on 4^4 for a step in use: sho
    the future NEO-REX swap. Risk: none for correctness; for layers the intermediate points must be
    maps the layer can evaluate (fractional rho or partial flow time).
 2. **UV-filtered pseudofermion**, level 1 then level 2, (a_1, a_2) tunable per step. Gain: g in the
-   short-loop part ~7 (level 1) to ~50 (level 2) [E], total g = measured in M5; cost e ~ 0.12-0.25, no
+   short-loop part ~7 (level 1) to ~50 (level 2) [E]; measured total g [M] 1.2-1.7 (level 1) and 1.6-2.5
+   (level 2) for kappa jumps, 2-3 and 2.5-4 for a stout layer (section 2.3); cost e ~ 0.09-0.22 at 8^4, no
    solve. Effort: 2-3 days. `exp_poly` on `EvenOddWilsonDirac.apply` / `HalfLatticeWilson` / the fused
    hopping kernel; a wrapper term with psi as state (action = S_pf(U, P(U) psi), refresh
    psi = P^-1 D_hat^dag eta); S_ex as a beta shift of the existing plaquette action; `PseudofermionAction`
@@ -402,3 +470,8 @@ tr[(H + H^dag)^2] = 4 x 8 x 12 V = 384 V.
   tr_e[(K + K^dag)^2] = 2 (3072 + 1152 P) - 2304 P = 6144 kappa^4 per even site: P cancels.
 - L_mu = 4: the straight four-hop path closes, tr[(1 - g_mu)^4] = 32, i.e. +128 kappa^4 s_mu Re tr L per
   winding line in tr_e K^2, plus extra interference in tr_e K K^dag (not included above).
+Measured [M] against the dense matrices (4^4: 4 thermalised and 2 random configurations, both time
+boundary conditions; 6^4: 2 random configurations): every count above holds to rounding, and
+tr_e[(K + K^dag)^2] = 6144 + 256 w/(V/2) per even site on 4^4 (w the winding sum). The extra
+interference in tr_e K K^dag on L = 4 is zero: the two straight paths to x + 2 mu = x - 2 mu carry
+(1 - g_mu)(1 + g_mu) = 0 in their cross term, so 3072 + 1152 P holds on 4^4 as well.
