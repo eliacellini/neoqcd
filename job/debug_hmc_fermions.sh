@@ -48,7 +48,8 @@
 #        copy of checkpoint.* and run_meta.json of the w8f run $W8F_ORIGIN, made by the job when
 #        absent; default origin the fused w8f run of the neoqcd_test worktree, read only),
 #        batch 4, --fast --kernel cuda, luscher translations, no thermalisation, tau and steps from
-#        DD_TAU (2.0), DD_N_STEPS (Schur, 2), DD_N_BLOCK (2), DD_N_GAUGE (4) (aim: 80-90% acceptance),
+#        DD_TAU (2.0), DD_N_STEPS (Schur, 3), DD_N_BLOCK (2), DD_N_GAUGE (4) (the dd8s scan: 2 Schur
+#        steps at tau 2 are unstable, 3 give ~75% acceptance, 4 give ~92%),
 #        DD_N_TRAJ trajectories (400; resubmit with a larger DD_N_TRAJ to extend; suffix
 #        _ddfused_w8f; seed DD_SEED, default 4321, not the source's 1234). Compare the plaquette
 #        with w8f / openQCD 0.5661(5).
@@ -64,7 +65,7 @@
 #        POINTS="w4f w8f" sbatch job/debug_hmc_fermions.sh      (fused kernel validation)
 #        POINTS="dd8r dd8" sbatch job/debug_hmc_fermions.sh      (DD-HMC check and pilot)
 #        POINTS="dd8s" sbatch job/debug_hmc_fermions.sh           (DD integrator scan from w8f)
-#        POINTS="dd8t" DD_N_STEPS=3 sbatch job/debug_hmc_fermions.sh   (DD-HMC from w8f)
+#        POINTS="dd8t" DD_N_TRAJ=1200 sbatch job/debug_hmc_fermions.sh   (DD-HMC from w8f)
 
 set -euo pipefail
 
@@ -143,7 +144,7 @@ for point in $POINTS; do
     dd8t) ensure_w8f_source
           run_point "wilson_8x8_b5.6_k0.153" ddfused_w8f \
           --D 4 --T 8 --L 8 --N 3 --fermions wilson --beta 5.6 --kappa 0.153 --batch 4 \
-          --tau "${DD_TAU:-2.0}" --n-steps "${DD_N_STEPS:-2}" --n-block-substeps "${DD_N_BLOCK:-2}" \
+          --tau "${DD_TAU:-2.0}" --n-steps "${DD_N_STEPS:-3}" --n-block-substeps "${DD_N_BLOCK:-2}" \
           --n-gauge-substeps "${DD_N_GAUGE:-4}" --integrator omelyan \
           --start-config "$W8F_SOURCE" --start-replicas 0,1,2,3 --seed "${DD_SEED:-4321}" \
           --dd-blocks 4,4,4,4 --dd-translation luscher \

@@ -1106,14 +1106,43 @@ the mixed cost columns.
   block offsets; none: zero and no draw), the generator consumed in that order, `stats["shifts"]`
   = s, inactive links and rejected chains equal to the translated input.
 
+**Physics validation on 8^4 from thermalised configurations** (2026-11-28; `job/debug_hmc_fermions.sh`
+points `dd8s`, `dd8t`; A100, `--fast --kernel cuda`). The w8f point (8^4 SU(3), β = 5.6, κ = 0.153),
+4^4 blocks (active fraction 0.094), luscher translations, batch 4 started with `--start-config` from
+replicas 0–3 of the fused w8f checkpoint (500 plain-HMC trajectories, ⟨P⟩ 0.56655(24)), no
+thermalisation, seed 4321.
+- Integrator scan (12 trajectories × 4 replicas each; τ : Schur : block : gauge steps, Omelyan):
+
+  | setting | acceptance | dH rms | s / trajectory |
+  |---|---|---|---|
+  | 2.0 : 2 : 2 : 4 | 0.17 | 4.3 | 1.72 |
+  | 2.0 : 2 : 3 : 4 | 0.17 | 4.3 | 2.10 |
+  | 1.5 : 2 : 2 : 3 | 0.67 | 0.98 | 1.52 |
+  | 2.0 : 3 : 2 : 4 | 0.79 | 0.65 | 2.35 |
+  | 2.0 : 4 : 2 : 4 | 0.92 | 0.21 | 3.01 |
+
+  The Schur level sets the stability: h_Schur = 1 is unstable whatever the inner levels.
+- Production with 2.0 : 3 : 2 : 4 (two debug jobs, the second resumed: 1150 trajectories × 4
+  replicas): ⟨P⟩ = 0.56678(43) (Gamma method, τ_int = 78(31) trajectories, window 296), against
+  openQCD 0.5661(5) (1.0σ), our plain HMC 0.56637(20) (0.9σ) and the source ensemble 0.56655(24)
+  (0.5σ); the quarters 0.5656(8), 0.5670(8), 0.5674(6), 0.5672(9) show no drift beyond the noise.
+  Acceptance 0.708(7), dH rms 0.79, ⟨e^{−ΔH}⟩ = 1.004(13); no unconverged solve. Per trajectory 43
+  solves (17 Schur, 26 block), 80 CG iterations per solve, 2.26 s, i.e. 0.56 s per
+  replica-trajectory, against 0.20 s for plain fused HMC (w8f: τ = 1, batch 16, 3.16 s per
+  trajectory, τ_int(P) = 5.1). Per independent plaquette measurement (2 τ_int × cost) that is
+  ~90 s against ~2 s: with 4^4 blocks only 9% of the links move per trajectory and the plaquette
+  decorrelates over ~80 trajectories. Only ~30 independent samples: τ_int and the error bar carry
+  a ~40% and ~20% uncertainty; a test at the 2e-4 level of plain HMC needs ~5x the statistics
+  (e.g. batch 16 at about the same cost per trajectory on the GPU, or ~5000 trajectories).
+
 **Limits.**
 - The block solves use a global CG on the block operator, not block-local solvers (reference and
   fast path).
 - The Schur solves have no chronological guess.
 - There is no Schwarz preconditioner.
-- The fast path is tested on the CPU only (`cpu` and `loop` fused kernels included); the CUDA
-  kernel on masked links and the driver on a GPU are not yet run (`CudaDDTest`, debug points
-  `dd8r`, `dd8`). No DD-HMC run has been compared with openQCD.
+- With 4^4 blocks the DD chain is far less efficient than plain HMC (above); larger blocks and
+  lattices (where the paper's DD-HMC pays off) are not measured. The DD-HMC is compared with
+  openQCD only through the plaquette at one point (above).
 - Only `main_hmc.py` runs DD-HMC: the SNF/REX drivers and `QCDAction` do not (`PseudofermionAction`
   refuses the DD terms by exact type).
 - There is no defect. A translation is a symmetry only without a boundary-condition defect.
