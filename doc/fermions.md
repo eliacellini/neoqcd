@@ -633,10 +633,18 @@ addresses that.
   `cuda`/`cpu` whose MD library is unavailable is a SystemExit; `auto` without a compiled target
   runs the torch code with one log line (WARNING on a GPU). The components are in the resume key
   (older checkpoints: none) and in run_meta.json (`run.md_kernels`: requested, target, backend
-  status). In Python: `FusedMDHamiltonian(beta, kappa, geometry, md_kernels="all", md_target="cuda",
+  status). What the requests resolved to (hop kernel and MD target: `auto` may resolve otherwise on
+  another node) is stored in the checkpoint (`extra.resolved_kernels`, with `--kernel`) and a
+  resume that resolves otherwise is refused unless `--allow-kernel-change`; `run.segments` in
+  run_meta.json keeps one record per run segment (start, device, first trajectory, kernels). In Python: `FusedMDHamiltonian(beta, kappa, geometry, md_kernels="all", md_target="cuda",
   kernel="cuda", ...)` and `FusedHMC(geometry, ham, tau, n_steps, target=ham.md_hmc_target())`.
-- Safety as for the hop: inputs made plain (`fused._raw`), autograd inputs refused, device made
-  current through torch and torch's current stream, return codes checked, one library
+- Safety as for the hop: inputs made plain (`fused._raw`), autograd inputs refused (every tensor the
+  result depends on: links, momenta, fields, β, plaquette weights, the 2κ² scale, and in the CG step
+  x, r, p and A p, so an operator whose links require grad is refused too), a library of the other
+  target refused, device made current through torch and torch's current stream, return codes checked;
+  the per-device copies of β and of the packed weights are cached by identity and `_version` of the
+  objects they were built from (held by the cache: never an id() key, which a freed object passes
+  on), so a replaced or modified β or weight field is seen; one library
   (`neoqcd_md_<target>_<hash>.so`) built and cached by `fused.load_backend(..., backend_class=
   fused_hmc._MDBackend)` (the hop library keeps its name, hash and calls); fallback to torch per
   reason with one RuntimeWarning, `strict` raises. Every output is a new tensor (P and U are never
@@ -671,7 +679,7 @@ addresses that.
   (≈ 1.3 s of CG algebra instead of ≈ 0.5 s: the coalesced access pattern of the GPU, element
   t + k·nchunk per thread, is cache-hostile in the serial emulation), so `all` gains 1.35× on the
   CPU and `gauge_force,update,fermion_force` would gain ≈ 1.5×. dH agrees with `none` within 1e-12.
-- Expected on the A100 (to be measured): the torch MD parts are launch- and bandwidth-bound there
+- Expected on the A100 before the measurement below: the torch MD parts are launch- and bandwidth-bound there
   (a gauge force is ~190 small kernels, a torch move ~50 kernels and a host sync in
   `exp_coefficients`, a CG iteration ~25 launches besides the 4 hop kernels), while each fused pass
   reads the links/momenta about once: at 8^4 B = 16 a fused gauge force should cost ~0.1-0.2 ms
@@ -686,10 +694,36 @@ addresses that.
   `MODE=validate sbatch job/debug_bench_fermions.sh`, repeated until run_meta.json says finished
   (w8f physics with `--md-kernels all`, 100 + 400 trajectories, resumable): the plaquette must agree
   with w8f / openQCD 0.5661(5) and the acceptance and ⟨e^{−ΔH}⟩ with w8f.
+- Measured on the A100 (Leonardo debug node, torch 2.0, merge 3b58a36, job 65385447, the trajectory
+  rows above; seconds per trajectory of B = 16, exclusive parts of the instrumented pass):
+
+| Part, 8^4 B = 16 | `none` | component alone | `all` |
+|---|---|---|---|
+| solve (hops + CG algebra, 22 solves, 1970 iterations) | 0.901 | 0.730 (`cg`) | 0.730 |
+| gauge force (161 calls) | 1.221 | 0.048 (`gauge_force`) | 0.059 (with the fused kicks + moves) |
+| kicks and moves (321 calls) | 0.443 | 0.078 (`update`) | 0.003 |
+| fermion force after the solve (21) | 0.111 | 0.066 (`fermion_force`) | 0.065 |
+| total (uninstrumented) | 2.676 | 1.499 (`gauge_force`), 2.310 (`update`), 2.629 (`fermion_force`), 2.504 (`cg`) | 0.861 |
+
+  The trajectory is 3.1× faster with `all` at 8^4 (0.167 → 0.054 s per replica) and 3.1× at 16^4
+  B = 16 (39.24 → 12.76 s; there the solves are 11.45 of the 12.76 s); dH agrees with `none` within
+  4e-12 (8^4, every setting) and 4.4e-11 (16^4). With `all` the solves are 85-90% of the
+  trajectory: the next gain is in the hop/CG, not in the molecular dynamics. After the review fixes
+  (β kept on the device, the projector tables copied from a template; job 65396507, same rows):
+  `all` 0.843 s at 8^4 (−2%: gauge force 59 → 56 ms, fermion force 65 → 58 ms per trajectory) and
+  12.74 s at 16^4 (unchanged within the ±1% of one measurement).
+- Physics check (w8f point with `--md-kernels all`: 8^4, β = 5.6, κ = 0.153, B = 16, τ = 1, 10 × 4
+  omelyan, cold start, 500 trajectories; `MODE=validate job/debug_bench_fermions.sh`, job 65396507,
+  head 0a35ee8 + 21f3483): the plaquette is still falling at trajectory 100 (block 100-149: 0.5680),
+  so trajectories 150-499 are used: P = 0.56626(14) (16 replicas, bins of 50 trajectories; cut 200:
+  0.56624(15), cut 250: 0.56635(17)), against openQCD 0.5661(5) (0.3σ), the fast w8f 0.56609(29)
+  (0.5σ) and 0.56637(20) (0.45σ). Acceptance 0.944(3), ⟨e^{−ΔH}⟩ = 0.9986(17), rms ΔH 0.14; 1.243 s
+  per trajectory of 16 replicas (146 CG iterations per solve), i.e. 0.078 s per replica-trajectory
+  against 0.20 s with the hop kernel alone (2.6×).
 - Limits: plain HMC of `main_hmc.py` only (not DD-HMC, Hasenbusch, staggered, the SNF/REX drivers or
-  `QCDAction`); the kernels are not autograd functions (the SNF layers keep the torch code); the
-  CUDA build is checked by the clang CUDA front end and by the CPU emulation of the same source,
-  never yet run on a GPU.
+  `QCDAction`); the kernels are not autograd functions (the SNF layers keep the torch code). The
+  CUDA build runs on the A100 (unit-test twins, the main_hmc twin, the trajectory rows above, the
+  w8f validation below); it is also checked by the clang CUDA front end and by the CPU emulation.
 
 **Validation against openQCD 2.4.3** (Wilson N_f = 2, c_sw = 0, antiperiodic quarks; openQCD
 plaquette = 3 × ours, converted):
@@ -697,7 +731,7 @@ plaquette = 3 × ours, converted):
 | Point | openQCD | neoqcd |
 |---|---|---|
 | 4^4, β = 1.0, κ = 0.1 | 0.060765(28) | 0.06084(19) fast (0.06091(19) reference) |
-| 8^4, β = 5.6, κ = 0.153 | 0.5661(5) | 0.56609(29) fast (16 replicas, trajectories 121-342) |
+| 8^4, β = 5.6, κ = 0.153 | 0.5661(5) | 0.56609(29) fast (16 replicas, trajectories 121-342); 0.56626(14) `--md-kernels all` (16 replicas, trajectories 150-499) |
 
 **Where it is used.** The reference classes stay the default and the ground truth; the fast path
 is opt-in everywhere and tested for equality against them (`test_fermions_fast`,
