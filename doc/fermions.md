@@ -1278,6 +1278,17 @@ starting from the 16 thermalised configurations of the 8⁴ HMC run (trajectory 
   of the φ-averaged part is only ~10⁻⁵. The noise of the gradient is 0.2–4% of |∇|².
 - Floor. The estimate (3 fixed-φ trajectories, 10 samples per rung) is compatible with zero, within
   errors as large as Var(∂_c S)/V itself.
+- Independent check. The same fields at epoch 120 were evaluated on a second ensemble, the 16 w8f
+  configurations (trajectory 500, P = 0.56637(20)), with 5 measurements.
+  - Swap acceptance per edge: plain 0.24, 0.42, 0.47, 0.17, 0.24, 0.14, 0.14 (±0.06–0.16); joint
+    field 0.37, 0.69, 0.50, 0.52, 0.33, 0.37, 0.50.
+  - Paired joint − quenched (no shift): −0.016(10), −0.021(12), 0.004(7), 0.006(21), −0.005(10),
+    0.004(4), 0.002(2).
+  - φ-noise fraction 0.03–0.37 per rung; gradient noise / |∇|² 0.002–0.07.
+  - Floor fractions, from 10 more measurements: all compatible with zero, with errors 0.15–0.8.
+- Not yet resolved, from this ensemble or the first: whether the fermion term helps at longer
+  training. Its share of the residual variance is a few percent, so a difference of order 0.01 in
+  acceptance needs paired errors of ~0.003, about 10× the measurements used here.
 
 **Limits.** Wilson N_f = 2 only (Hasenbusch, clover, staggered refused by type). No flow on φ. The
 quenched model is a leading-order model (one coupling shift). The floor estimate is an upper bound
