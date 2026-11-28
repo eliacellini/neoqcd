@@ -1,12 +1,14 @@
 """Tests of the fermionic PG trainers (neoqcd.fermions.pg): single process on `FermionREX`, distributed
 on `ParallelTempering` + `FermionREXTarget` (Gloo ranks on the CPU).
 
-- single process: an epoch's outputs, a checkpoint round trip through torch.save / weights_only
-  load, and a bitwise resume (losses, residuals, swaps, field parameters);
+- single process (Haar start, lambda rung weights): an epoch's outputs, a checkpoint round trip
+  through torch.save / weights_only load, and a bitwise resume (losses, residuals, swaps, rung
+  weights, field parameters);
 - <S_pf>/n = 1 on every rung after the swaps (the phi of a chain's last trajectory stays with its
   links; statistical, 2D 4 x 4);
-- distributed (3 Gloo ranks, NEOQCD_SKIP_GLOO=1 skips): the field is broadcast, the all-reduced
-  gradient equals the single-process gradient of the gathered chains, phi and labels, and a run
+- distributed (3 Gloo ranks, Haar start, NEOQCD_SKIP_GLOO=1 skips): the field is broadcast, the
+  all-reduced gradient equals the single-process gradient of the gathered chains, phi and labels
+  with the (uneven, set by hand) lambda weight of each chain's rung, and a run
   resumed from the rank shards repeats the uninterrupted one bitwise;
 - the cost split of an epoch (4D 4 x 6^3, Haar links, defect-hyper-smearing field, reference and fast): the
   trajectory costs 2 n_steps + 1 force solves (Omelyan) plus one action solve, the loss exactly two;
@@ -63,16 +65,23 @@ def comparable(metrics):
     return {k: v for k, v in metrics.items() if k not in TIMING}
 
 
-def single_trainer(field, seed=5, batch_size=2, ladder=(0.0, 0.5, 1.0)):
+def haar_links(batch, seed):
+    """Disordered links (at the cold start U = 1 the field, xi_f and the parameter gradient vanish, so
+    an assertion could pass on chains that never moved)."""
+    return SUN_haar(G2.link_shape(batch)[:-1], generator=torch.Generator().manual_seed(seed))
+
+
+def single_trainer(field, seed=5, batch_size=2, ladder=(0.0, 0.5, 1.0), haar=True, **kw):
     optimizer = torch.optim.Adam(field.parameters(), lr=1e-2)
+    U = haar_links(len(ladder) * batch_size, 40) if haar else None
     return FermionCNFREXTrainer(field, optimizer, defect_mask=line_defect(G2), ladder=list(ladder), batch_size=batch_size,
-                                seed=seed, field_defect_mask=line_defect(G2), **PHYSICS)
+                                seed=seed, field_defect_mask=line_defect(G2), U=U, **PHYSICS, **kw)
 
 
 class SingleProcessTrainerTest(unittest.TestCase):
     def test_epoch_outputs_and_bitwise_resume(self):
         field = make_field(1)
-        trainer = single_trainer(field)
+        trainer = single_trainer(field, rung_weight="lambda")  # the resume must restore the rung weights
         trainer.thermalize(2)
         trainer.warmup(1)
         first = trainer.step()
@@ -92,8 +101,10 @@ class SingleProcessTrainerTest(unittest.TestCase):
         rest = [comparable(trainer.step()) for _ in range(2)]
         final = copy.deepcopy(field.state_dict())
 
+        self.assertIsNotNone(trainer.rung_weights.var)
+        self.assertGreater(min(first["pinn_fermion_by_rung"]), 0.0)
         other = make_field(99)
-        resumed = single_trainer(other)
+        resumed = single_trainer(other, rung_weight="lambda")
         other.load_state_dict(snapshot["field"])
         resumed.load_state_dict(snapshot["state"], snapshot["shard"])
         again = [comparable(resumed.step()) for _ in range(2)]
@@ -109,7 +120,7 @@ class SingleProcessTrainerTest(unittest.TestCase):
 
     def test_pseudofermion_action_per_component_is_one_after_the_swaps(self):
         # the field does not touch the sampling: sweep, then the loss's X solve gives S_pf(U, phi)
-        trainer = single_trainer(make_field(2), seed=8, batch_size=4)
+        trainer = single_trainer(make_field(2), seed=8, batch_size=4, haar=False)  # tuned on the cold start
         trainer.thermalize(10)
         trainer.warmup(5)
         values = [[] for _ in range(3)]
@@ -177,8 +188,12 @@ def _free_port():
 
 
 def _environment(rank, world_size, port):
+    # CPU workers on a GPU node: hide the GPUs before the first backward pass, or the autograd engine
+    # starts its CUDA device threads then and a worker can abort at exit while they initialise
+    # ("CUDA error: driver shutting down", seen on Leonardo under load)
     os.environ.update(MASTER_ADDR="127.0.0.1", MASTER_PORT=str(port), RANK=str(rank), LOCAL_RANK=str(rank),
-                      WORLD_SIZE=str(world_size), OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
+                      WORLD_SIZE=str(world_size), OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1",
+                      CUDA_VISIBLE_DEVICES="")
     os.environ.setdefault("GLOO_SOCKET_IFNAME", "lo0" if os.uname().sysname == "Darwin" else "lo")
     torch.set_num_threads(1)
 
@@ -188,7 +203,7 @@ def _distributed_trainer(field, rank, world_size):
     return DistributedFermionCNFREXTrainer(
         field, optimizer, rank=rank, world_size=world_size, defect_mask=line_defect(G2),
         ladder=torch.linspace(0.0, 1.0, world_size, dtype=torch.float64), batch_size=2, seed=11,
-        field_defect_mask=line_defect(G2), **PHYSICS)
+        field_defect_mask=line_defect(G2), U=haar_links(2, 60 + rank), rung_weight="lambda", **PHYSICS)
 
 
 def _worker(rank, world_size, port):
@@ -205,18 +220,23 @@ def _worker(rank, world_size, port):
         labels = trainer._gather(trainer._labels())
         assert bool((labels != torch.arange(world_size).repeat_interleave(2)).any()), "no swap was accepted"
 
-        # all-reduced gradient = single-process gradient of the gathered chains, phi and labels
+        # all-reduced gradient = single-process gradient of the gathered chains, phi and labels, each chain
+        # weighted as its rung (lambda weights, set by hand: uneven)
+        trainer.rung_weights.update([4.0, 1.0, 16.0])
+        weights = trainer.rung_weights.weights()
         trainer.optimizer.zero_grad(set_to_none=True)
         trainer._backward()
         distributed = [p.grad.clone() for p in field.parameters()]
         configs = trainer._gather(trainer.x)
         times = trainer._gather(trainer.pt.local_parameters)
+        labels = trainer._gather(trainer._labels())
         phi = trainer._gather(trainer.fermion.phi)
         term = TwoFlavourWilson(PHYSICS["kappa"], G2, solver_tol=PHYSICS["solver_tol"])
         term.phi = phi
         reference = copy.deepcopy(field)
         reference.zero_grad(set_to_none=True)
-        fermion_path_gradient_loss(reference, trainer.action, term, configs, times)["loss"].mean().backward()
+        loss = fermion_path_gradient_loss(reference, trainer.action, term, configs, times)["loss"]
+        (weights.to(loss.dtype)[labels] * loss).mean().backward()
         for grad, expected in zip(distributed, (p.grad for p in reference.parameters())):
             torch.testing.assert_close(grad, expected, rtol=1e-10, atol=1e-13)
         assert any(float(g.abs().max()) > 0 for g in distributed)

@@ -10,9 +10,11 @@ from neoqcd.cnf import (  # noqa: F401
     CloverChairLinkDrift,
     apply_velocity,
     coeff_to_matrix,
+    integrate_flow,
     lie_tangent,
     path_gradient_loss,
     path_gradient_residual,
+    path_gradient_xi,
 )
 from neoqcd.cnf_io import (  # noqa: F401
     DEFECT_PATCH_ARCHITECTURES,
@@ -21,5 +23,8 @@ from neoqcd.cnf_io import (  # noqa: F401
     load_cnf_checkpoint,
     save_cnf_checkpoint,
 )
-from neoqcd.cnf_training import ladder_action  # noqa: F401
+from neoqcd.cnf_training import DefectLocalAction, RungWeights, ladder_action  # noqa: F401
 from neoqcd.distributedPT import ParallelTempering, PTConfig  # noqa: F401
+# T_a = lambda_a / 2 (Tr T_a T_b = delta_ab / 2): the basis of the field coefficients, used by the
+# contracted loss as in `cnf.path_gradient_loss` (a private name of smearing.py, re-exported here only).
+from neoqcd.smearing import _su3_generators as su3_generators  # noqa: F401

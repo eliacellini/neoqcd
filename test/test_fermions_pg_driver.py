@@ -134,9 +134,12 @@ def _free_port():
 
 
 def _worker(rank, world_size, port, argv):
+    # CPU workers on a GPU node: hide the GPUs before the first backward pass, or the autograd engine
+    # starts its CUDA device threads then and a worker can abort at exit while they initialise
+    # ("CUDA error: driver shutting down", seen on Leonardo under load)
     os.environ.update(MASTER_ADDR="127.0.0.1", MASTER_PORT=str(port), RANK=str(rank), LOCAL_RANK=str(rank),
                       WORLD_SIZE=str(world_size), LOCAL_WORLD_SIZE=str(world_size), OMP_NUM_THREADS="1",
-                      OPENBLAS_NUM_THREADS="1")
+                      OPENBLAS_NUM_THREADS="1", CUDA_VISIBLE_DEVICES="")
     os.environ.setdefault("GLOO_SOCKET_IFNAME", "lo0" if os.uname().sysname == "Darwin" else "lo")
     torch.set_num_threads(1)
     _load("main_pg_fermions").main(argv)
