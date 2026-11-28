@@ -461,7 +461,7 @@ Piloti della notte (coda di debug; alle 03:37 UK è scaduto il certificato ssh d
 - **REX** (8^4, beta 5.6, kappa 0.153, difetto cubico; driver a processo singolo con kernel fusi e MD: 0.052-0.058 s per configurazione-traiettoria): scala uniforme L_d = 2 con 10 rung: accettanze 0.58 -> 0.28 per gradino, 16-17 round trip in ~575 passi (T_rt ~ 170-200 passi, sottostimato); L_d = 3 con 14 rung: collo di bottiglia 0.11-0.16 vicino a bc 0.8-0.9, 0-1 round trip. Lunghezza termodinamica Lambda = 10.87(6) (L_d = 2), 19.00(9) (L_d = 3), rapporto 1.748(13). `optimal_ladder.py` legge la storia fermionica e predice le accettanze misurate. Placchetta al rung periodico 0.56636(10). Corse sulle scale ottimali lanciate ma non lette. Codice su `wip/rex` 65032f3 (`main_rex_fermions.py --fast --kernel cuda --md-kernels all`, `--start-repeat`, `--max-run-minutes`, `job/debug_rex_fermions_ladder.sh`), non integrato: un test da correggere già corretto ma non girato.
 
 Proposte in attesa della decisione dell'utente (non costruite):
-1. Sotto-passi con refresh di phi nei salti in kappa di NE-MCMC/SNF (esatto, poche ore): le misure dicono r > 1.
+1. Sotto-passi con refresh di phi nei salti in kappa di NE-MCMC/SNF (esatto, poche ore): le misure dicono r > 1. **Approvato dall'utente il 28 novembre come cosa da fare, non come prima cosa**: poi rifare il pilota SNF in kappa (nel primo il gradiente era sommerso dal rumore di phi) e solo dopo decidere sul filtro. Motivo: un protocollo verso il continuo a fisica costante deve muovere kappa insieme a beta.
 2. Termine pseudofermionico filtrato (livello 2) per gli strati di gauge allenati.
 3. Blocco di Dirichlet esatto attorno al difetto solo se il flow del NEO-REX resta confinato nel cuore del blocco.
 
