@@ -359,9 +359,14 @@ class DriverOptionsTest(unittest.TestCase):
             self.assertEqual(payload["epoch"], 0)
             final = load_cnf_checkpoint(a / "cnf_checkpoint.pt")[0]
             self.assertTrue(any(not torch.equal(x, y) for x, y in zip(initial.parameters(), final.parameters())))
-            # --pg-action is run control; the loss and its beta are not
-            self.driver.main([*BASE, "--epochs", "3", "--output-dir", str(a), "--resume", "--quenched-loss",
+            # --pg-action is run control and --therm / --warmup act on a fresh start only; the loss and its
+            # beta are compared
+            fresh = [v if v != "1" or BASE[i - 1] not in ("--warmup", "--therm") else "4" for i, v in enumerate(BASE)]
+            self.assertNotEqual(fresh, BASE)
+            self.driver.main([*fresh, "--epochs", "3", "--output-dir", str(a), "--resume", "--quenched-loss",
                               "--loss-beta", "5.2", "--pg-rung-weight", "lambda", "--pg-action", "full"])
+            config = json.loads((a / "config.json").read_text())
+            self.assertEqual((config["warmup"], config["fermions"]["hmc"]["therm"]), (1, 1))  # the saved ones
             self.assertEqual([m["epoch"] for m in metrics(a)], [1, 2, 3])
             for extra, message in ((["--quenched-loss", "--loss-beta", "5.3", "--pg-rung-weight", "lambda"], "loss_beta"),
                                    (["--loss-beta", "5.2", "--pg-rung-weight", "lambda"], "loss-beta"),

@@ -31,6 +31,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import torch
 import torch.multiprocessing as mp
@@ -359,6 +360,7 @@ def evaluation_flags(run, out, measurements=2):
 class EvaluateDriverTest(unittest.TestCase):
     def check_outputs(self, out, replicas):
         summary = json.loads((out / "evaluation.json").read_text())
+        self.assertEqual(summary["measurements"], 2)  # rewritten after every measurement: the last count
         names = [f["name"] for f in summary["fields"]]
         self.assertEqual(names, ["init", "trained"])
         init, trained = summary["fields"]
@@ -401,6 +403,21 @@ class EvaluateDriverTest(unittest.TestCase):
             self.assertEqual(len(read_csv(out / "phi_noise_gradient.csv")), 2 * 2 * 3)
             with self.assertRaisesRegex(SystemExit, "evaluation"):
                 driver.main([*BASE, "--replicas", "3", *evaluation_flags(run, out)])
+            # a run killed during its second measurement keeps the tables of the first
+            original, calls = driver.measure_fields, []
+
+            def dies_second(*a, **k):
+                calls.append(1)
+                if len(calls) == 2:
+                    raise RuntimeError("killed")
+                return original(*a, **k)
+
+            killed = Path(tmp) / "killed"
+            with mock.patch.object(driver, "measure_fields", dies_second):
+                with self.assertRaisesRegex(RuntimeError, "killed"):
+                    driver.main([*BASE, "--replicas", "3", *evaluation_flags(run, killed, measurements=3)])
+            self.assertEqual(json.loads((killed / "evaluation.json").read_text())["measurements"], 1)
+            self.assertTrue((killed / "pinn.csv").exists())
             with self.assertRaisesRegex(SystemExit, "phase evaluate"):
                 driver.main([*BASE, *TRAIN, "--replicas", "3", "--epochs", "1", "--output-dir", str(Path(tmp) / "x"),
                              "--phi-noise-draws", "2"])

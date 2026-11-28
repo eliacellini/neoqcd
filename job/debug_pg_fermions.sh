@@ -197,7 +197,8 @@ case "$MODE" in
       plaquette)
         (CUDA_VISIBLE_DEVICES=3 PLAQ_THERM="${PLAQ_THERM:-60}" PLAQ_TRAJ="${PLAQ_TRAJ:-100}" plaquette > "$P/plaquette.log" 2>&1) & p3=$! ;;
       floor)
-        single 3 "eval_floor_${SLURM_JOB_ID}" "$TRAIN_S" --phase evaluate --fields "$init" --measurements "$EVAL_MEASUREMENTS" \
+        single 3 "eval_floor_${SLURM_JOB_ID}" "$TRAIN_S" --phase evaluate --fields "$init" \
+          --measurements "${FLOOR_MEASUREMENTS:-$EVAL_MEASUREMENTS}" \
           --flow-steps 0 --phi-noise-draws 0 --phi-floor-trajectories "$EVAL_FLOOR" --overwrite \
           --output-dir "$P/eval_floor_${SLURM_JOB_ID}" & p3=$! ;;
       *) p3=$p2 ;;

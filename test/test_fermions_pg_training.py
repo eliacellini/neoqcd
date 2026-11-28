@@ -245,12 +245,16 @@ def _worker(rank, world_size, port):
         trainer.step()
         snapshot = roundtrip({"field": field.state_dict(), "state": trainer.state_dict(),
                               "shard": trainer.shard_state_dict()})
+        pt_step = int(trainer.pt._pt_step)
         rest = [comparable(trainer.step()) for _ in range(2)]
         final = copy.deepcopy(field.state_dict())
         other = make_field(50 + rank)
         resumed = _distributed_trainer(other, rank, world_size)
         other.load_state_dict(snapshot["field"])
         resumed.load_state_dict(snapshot["state"], snapshot["shard"])
+        # the swap-parity counter is restored (with three rungs a lost counter can go unseen in the
+        # metrics of two steps: review mutation M16)
+        assert int(resumed.pt._pt_step) == pt_step and pt_step > 0, (resumed.pt._pt_step, pt_step)
         again = [comparable(resumed.step()) for _ in range(2)]
         assert rest == again, (rest, again)
         for name, value in other.state_dict().items():

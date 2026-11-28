@@ -66,7 +66,8 @@ Outputs in --output-dir:
                     leaves a consistent pair).
 Resume: --resume (or --checkpoint PATH) continues from cnf_checkpoint.pt; the saved config must equal
 the one of the command line except the run-control flags (--epochs, --save-every, --pg-chunk-size,
---pg-direction-batch, --pg-action, --device, --quiet); metrics.jsonl lines past the checkpoint (and
+--pg-direction-batch, --pg-action, --device, --quiet) and the fresh-start ones (--start-config,
+--therm, --warmup: the saved values are kept); metrics.jsonl lines past the checkpoint (and
 a last line cut by a kill) are dropped. --resume without a checkpoint starts afresh. A previous run
 in --output-dir is refused without --resume or --overwrite. The continuation repeats an
 uninterrupted run bitwise (same device and thread count). The cosine schedule is a function of
@@ -79,12 +80,14 @@ a measurement of every field on the same links and phi (`pg.measure_fields`): th
 rung (pinn.csv; main_cnf_rex.py --phase measure on another ladder), flowed swaps at fixed phi with
 --flow-steps CF4 steps (flowed_swaps*.csv), the phi noise with --phi-noise-draws fresh pseudofermions
 (phi_noise*.csv, --phi-noise-gradient for the parameter gradient), the floor with
---phi-floor-trajectories (phi_floor.csv); evaluation.json holds the pooled tables.
+--phi-floor-trajectories (phi_floor.csv); evaluation.json holds the pooled tables. All outputs are
+rewritten after every measurement, so a run stopped by its time limit keeps what it measured.
 """
 
 from __future__ import annotations
 
 import argparse
+import copy
 import csv
 import json
 import math
@@ -358,6 +361,20 @@ def config_differences(saved, current):
             for k in keys if saved.get(k, "<absent>") != current.get(k, "<absent>")]
 
 
+def fresh_start_settings(saved, current):
+    """`current` with the settings that act only on a fresh start (--start-config, --therm,
+    --warmup) taken from `saved`: a continuation does not use them, so they do not block it."""
+    current = copy.deepcopy(current)
+    if "warmup" in saved:
+        current["warmup"] = saved["warmup"]
+    hmc, saved_hmc = current.get("fermions", {}).get("hmc"), (saved.get("fermions") or {}).get("hmc") or {}
+    if isinstance(hmc, dict):
+        for key in ("start_config", "therm"):
+            if key in saved_hmc:
+                hmc[key] = saved_hmc[key]
+    return current
+
+
 def shard_path(checkpoint, rank, slot):
     checkpoint = Path(checkpoint)
     return checkpoint.with_name(f"{checkpoint.stem}.rank{rank}.slot{slot}{checkpoint.suffix}")
@@ -457,7 +474,7 @@ def run(args, argv, device, world):
         saved = payload["config"]
         if not isinstance(saved.get("fermions"), dict) or saved["fermions"].get("fermion_term") != FERMION_TERM:
             raise SystemExit(f"{resume_from} is not a checkpoint of this driver (no fermions block)")
-        differences = config_differences(saved, config)
+        differences = config_differences(saved, fresh_start_settings(saved, config))
         if differences:
             raise SystemExit(f"--resume: the checkpoint's settings differ from this run's: {'; '.join(differences)}")
         config = dict(saved, **{k: config[k] for k in RUN_CONTROL})
@@ -739,6 +756,98 @@ def evaluate(args, argv, device, world):
     per_field = [{"edges": [], "works": [], "phi": [], "gradient": [], "pinn": []} for _ in fields]
     floors = []
     labels_all, ids, cost = [], [], {"solves": 0, "cg_iterations": 0, "seconds": 0.0, "max_residual": None}
+    def write_outputs(done):
+        """The pooled tables of the measurements so far, written at once (rank 0): a kill keeps them."""
+        labels = torch.cat(labels_all)
+        measurement = torch.cat(ids)
+        R = len(ladder)
+        summary = {"fields": [], "cost": cost, "measurements": done,
+                   "flowed_swap": "accept min(1, exp(-(W_up[a] + W_down[b]))) averaged over all pairs (a at rung k, "
+                                  "b at k + 1); plain: the identity map (REX swap) on the same pairs",
+                   "phi_noise": "pg.phi_noise_summary: V-scaled variances per rung, jackknife over measurements"}
+        swap_rows, swap_summary_rows, work_rows, phi_rows, phi_chain_rows, grad_rows = [], [], [], [], [], []
+        pinn_rows = []
+        for store, field in zip(per_field, fields):
+            entry = {k: field[k] for k in ("name", "path", "epoch", "architecture", "beta", "pg_loss", "loss_beta")}
+            xi = {k: torch.cat([p[k] for p in store["pinn"]]) for k in PINN_KEYS}
+            entry["pinn"] = pinn_summary(measurement, labels, xi["xi_gauge"], xi["xi_fermion"], geometry.volume, R)
+            pinn_rows += [dict(r, field=field["name"], c=ladder[r["rung"]]) for r in entry["pinn"]]
+            if store["edges"]:
+                works = {k: torch.cat([w[k] for w in store["works"]]) for k in WORK_KEYS}
+                entry["edges"] = edge_summary(store["edges"], works, labels, measurement, ladder)
+                for m, edges in enumerate(store["edges"]):
+                    swap_rows += [dict(e, field=field["name"], measurement=m + 1, c_lo=ladder[e["edge"]],
+                                       c_hi=ladder[e["edge"] + 1]) for e in edges]
+                swap_summary_rows += [dict(e, field=field["name"]) for e in entry["edges"]]
+                for i in range(labels.numel()):
+                    work_rows.append(dict({k: float(works[k][i]) for k in WORK_KEYS}, field=field["name"],
+                                          measurement=int(measurement[i]) + 1, rung=int(labels[i]),
+                                          c=ladder[int(labels[i])]))
+            if store["phi"]:
+                phi = {k: torch.cat([p[k] for p in store["phi"]]) for k in PHI_KEYS}
+                draws = store["phi"][0]["draws"]
+                rows = phi_noise_summary(measurement, labels, phi["xi_gauge"], phi["xi_fermion_mean"],
+                                         phi["xi_fermion_var"], draws, geometry.volume, R)
+                entry["phi_noise"] = rows
+                phi_rows += [dict(r, field=field["name"], c=ladder[r["rung"]], draws=draws) for r in rows]
+                for i in range(labels.numel()):
+                    phi_chain_rows.append(dict({k: float(phi[k][i]) for k in PHI_KEYS}, field=field["name"],
+                                               measurement=int(measurement[i]) + 1, rung=int(labels[i]),
+                                               c=ladder[int(labels[i])], draws=draws))
+                if store["gradient"]:
+                    table = []
+                    for r in range(R):
+                        row = {"rung": r, "c": ladder[r]}
+                        for key in ("noise", "mean_sq", "gauge_sq", "total_sq"):
+                            row[key], row[key + "_err"] = _mean_err([g[key][r] for g in store["gradient"]])
+                        row["noise_over_total"] = row["noise"] / row["total_sq"] if row["total_sq"] else float("nan")
+                        table.append(row)
+                        grad_rows += [dict({k: g[k][r] for k in ("noise", "mean_sq", "gauge_sq", "total_sq", "chains")},
+                                           field=field["name"], measurement=m + 1, rung=r, c=ladder[r], draws=draws)
+                                      for m, g in enumerate(store["gradient"])]
+                    entry["phi_noise_gradient"] = table
+            summary["fields"].append(entry)
+        if floors:
+            floor = torch.cat(floors)
+            summary["phi_floor"] = phi_floor_summary(labels, *(floor[:, FLOOR_KEYS.index(k)] for k in ("dcS", "dcS_1", "dcS_2")),
+                                                     geometry.volume, R, measurement=measurement)
+            summary["phi_floor_trajectories"] = args.phi_floor_trajectories
+            summary["phi_floor_acceptance"] = float(floor[:, 3:5].mean())
+        out.mkdir(parents=True, exist_ok=True)
+        keys = ("pinn", "pinn_gauge", "pinn_fermion", "pinn_cov")
+        _write_csv(out / "pinn.csv", ["field", "rung", "c", "chains", "measurements",
+                                      *[k + suffix for k in keys for suffix in ("", "_err")]], pinn_rows)
+        if floors:
+            _write_csv(out / "phi_floor.csv", ["rung", "c", "chains", "floor", "floor_err", "var_dcS", "var_dcS_err",
+                                               "floor_fraction", "floor_fraction_err"],
+                       [dict(r, c=ladder[r["rung"]]) for r in summary["phi_floor"]])
+        if swap_rows:
+            _write_csv(out / "flowed_swaps.csv", ["field", "measurement", "edge", "c_lo", "c_hi", "n_pairs",
+                                                  "acceptance_flow", "acceptance_plain", "W_up_mean", "W_up_var",
+                                                  "W_down_mean", "W_down_var", "dS_up_mean", "dS_down_mean"], swap_rows)
+            _write_csv(out / "flowed_swaps_summary.csv",
+                       ["field", "edge", "c_lo", "c_hi", "measurements", "acceptance_flow", "acceptance_flow_err",
+                        "acceptance_plain", "acceptance_plain_err", "gain", "gain_err", "W_up_mean", "W_up_var",
+                        "W_down_mean", "W_down_var", "ess_up", "ess_down"], swap_summary_rows)
+            _write_csv(out / "flowed_work_chains.csv", ["field", "measurement", "rung", "c", *WORK_KEYS], work_rows)
+        if phi_rows:
+            keys = ("var_gauge", "var_fermion", "noise", "var_marginal", "var_joint", "cov", "noise_fraction",
+                    "mean_xi_fermion")
+            _write_csv(out / "phi_noise.csv", ["field", "rung", "c", "chains", "measurements", "draws",
+                                               *[k + suffix for k in keys for suffix in ("", "_err")]], phi_rows)
+            _write_csv(out / "phi_noise_chains.csv", ["field", "measurement", "rung", "c", "draws", *PHI_KEYS],
+                       phi_chain_rows)
+        if grad_rows:
+            _write_csv(out / "phi_noise_gradient.csv", ["field", "measurement", "rung", "c", "chains", "draws", "noise",
+                                                        "mean_sq", "gauge_sq", "total_sq"], grad_rows)
+        config = {"phase": "evaluate", "physics": {k: v for k, v in vars(args).items() if not isinstance(v, Path)},
+                  "ladder": ladder, "start": source}
+        payload = {"config": config, **summary}
+        _atomic_write(out / "evaluation.json", lambda tmp: Path(tmp).write_text(json.dumps(clean_json(payload), indent=2)
+                                                                                 + "\n"))
+        (out / "run_info.json").write_text(json.dumps(run_info(argv, world, device), indent=2) + "\n")
+        return summary
+
     start = time.perf_counter()
     # o---o---o
     # |   |   |   every field on the same links and phi
@@ -772,97 +881,10 @@ def evaluate(args, argv, device, world):
                 if result["phi_gradient"] is not None:
                     store["gradient"].append(result["phi_gradient"])
         log(json.dumps(clean_json(dict(line, elapsed_s=round(time.perf_counter() - start, 2)))))
+        if rank == 0:
+            summary = write_outputs(m + 1)
     if rank != 0:
         return {"out": str(out), "rank": rank}
-
-    labels = torch.cat(labels_all)
-    measurement = torch.cat(ids)
-    R = len(ladder)
-    summary = {"fields": [], "cost": cost, "measurements": args.measurements,
-               "flowed_swap": "accept min(1, exp(-(W_up[a] + W_down[b]))) averaged over all pairs (a at rung k, "
-                              "b at k + 1); plain: the identity map (REX swap) on the same pairs",
-               "phi_noise": "pg.phi_noise_summary: V-scaled variances per rung, jackknife over measurements"}
-    swap_rows, swap_summary_rows, work_rows, phi_rows, phi_chain_rows, grad_rows = [], [], [], [], [], []
-    pinn_rows = []
-    for store, field in zip(per_field, fields):
-        entry = {k: field[k] for k in ("name", "path", "epoch", "architecture", "beta", "pg_loss", "loss_beta")}
-        xi = {k: torch.cat([p[k] for p in store["pinn"]]) for k in PINN_KEYS}
-        entry["pinn"] = pinn_summary(measurement, labels, xi["xi_gauge"], xi["xi_fermion"], geometry.volume, R)
-        pinn_rows += [dict(r, field=field["name"], c=ladder[r["rung"]]) for r in entry["pinn"]]
-        if store["edges"]:
-            works = {k: torch.cat([w[k] for w in store["works"]]) for k in WORK_KEYS}
-            entry["edges"] = edge_summary(store["edges"], works, labels, measurement, ladder)
-            for m, edges in enumerate(store["edges"]):
-                swap_rows += [dict(e, field=field["name"], measurement=m + 1, c_lo=ladder[e["edge"]],
-                                   c_hi=ladder[e["edge"] + 1]) for e in edges]
-            swap_summary_rows += [dict(e, field=field["name"]) for e in entry["edges"]]
-            for i in range(labels.numel()):
-                work_rows.append(dict({k: float(works[k][i]) for k in WORK_KEYS}, field=field["name"],
-                                      measurement=int(measurement[i]) + 1, rung=int(labels[i]),
-                                      c=ladder[int(labels[i])]))
-        if store["phi"]:
-            phi = {k: torch.cat([p[k] for p in store["phi"]]) for k in PHI_KEYS}
-            draws = store["phi"][0]["draws"]
-            rows = phi_noise_summary(measurement, labels, phi["xi_gauge"], phi["xi_fermion_mean"],
-                                     phi["xi_fermion_var"], draws, geometry.volume, R)
-            entry["phi_noise"] = rows
-            phi_rows += [dict(r, field=field["name"], c=ladder[r["rung"]], draws=draws) for r in rows]
-            for i in range(labels.numel()):
-                phi_chain_rows.append(dict({k: float(phi[k][i]) for k in PHI_KEYS}, field=field["name"],
-                                           measurement=int(measurement[i]) + 1, rung=int(labels[i]),
-                                           c=ladder[int(labels[i])], draws=draws))
-            if store["gradient"]:
-                table = []
-                for r in range(R):
-                    row = {"rung": r, "c": ladder[r]}
-                    for key in ("noise", "mean_sq", "gauge_sq", "total_sq"):
-                        row[key], row[key + "_err"] = _mean_err([g[key][r] for g in store["gradient"]])
-                    row["noise_over_total"] = row["noise"] / row["total_sq"] if row["total_sq"] else float("nan")
-                    table.append(row)
-                    grad_rows += [dict({k: g[k][r] for k in ("noise", "mean_sq", "gauge_sq", "total_sq", "chains")},
-                                       field=field["name"], measurement=m + 1, rung=r, c=ladder[r], draws=draws)
-                                  for m, g in enumerate(store["gradient"])]
-                entry["phi_noise_gradient"] = table
-        summary["fields"].append(entry)
-    if floors:
-        floor = torch.cat(floors)
-        summary["phi_floor"] = phi_floor_summary(labels, *(floor[:, FLOOR_KEYS.index(k)] for k in ("dcS", "dcS_1", "dcS_2")),
-                                                 geometry.volume, R, measurement=measurement)
-        summary["phi_floor_trajectories"] = args.phi_floor_trajectories
-        summary["phi_floor_acceptance"] = float(floor[:, 3:5].mean())
-    out.mkdir(parents=True, exist_ok=True)
-    keys = ("pinn", "pinn_gauge", "pinn_fermion", "pinn_cov")
-    _write_csv(out / "pinn.csv", ["field", "rung", "c", "chains", "measurements",
-                                  *[k + suffix for k in keys for suffix in ("", "_err")]], pinn_rows)
-    if floors:
-        _write_csv(out / "phi_floor.csv", ["rung", "c", "chains", "floor", "floor_err", "var_dcS", "var_dcS_err",
-                                           "floor_fraction", "floor_fraction_err"],
-                   [dict(r, c=ladder[r["rung"]]) for r in summary["phi_floor"]])
-    if swap_rows:
-        _write_csv(out / "flowed_swaps.csv", ["field", "measurement", "edge", "c_lo", "c_hi", "n_pairs",
-                                              "acceptance_flow", "acceptance_plain", "W_up_mean", "W_up_var",
-                                              "W_down_mean", "W_down_var", "dS_up_mean", "dS_down_mean"], swap_rows)
-        _write_csv(out / "flowed_swaps_summary.csv",
-                   ["field", "edge", "c_lo", "c_hi", "measurements", "acceptance_flow", "acceptance_flow_err",
-                    "acceptance_plain", "acceptance_plain_err", "gain", "gain_err", "W_up_mean", "W_up_var",
-                    "W_down_mean", "W_down_var", "ess_up", "ess_down"], swap_summary_rows)
-        _write_csv(out / "flowed_work_chains.csv", ["field", "measurement", "rung", "c", *WORK_KEYS], work_rows)
-    if phi_rows:
-        keys = ("var_gauge", "var_fermion", "noise", "var_marginal", "var_joint", "cov", "noise_fraction",
-                "mean_xi_fermion")
-        _write_csv(out / "phi_noise.csv", ["field", "rung", "c", "chains", "measurements", "draws",
-                                           *[k + suffix for k in keys for suffix in ("", "_err")]], phi_rows)
-        _write_csv(out / "phi_noise_chains.csv", ["field", "measurement", "rung", "c", "draws", *PHI_KEYS],
-                   phi_chain_rows)
-    if grad_rows:
-        _write_csv(out / "phi_noise_gradient.csv", ["field", "measurement", "rung", "c", "chains", "draws", "noise",
-                                                    "mean_sq", "gauge_sq", "total_sq"], grad_rows)
-    config = {"phase": "evaluate", "physics": {k: v for k, v in vars(args).items() if not isinstance(v, Path)},
-              "ladder": ladder, "start": source}
-    payload = {"config": config, **summary}
-    _atomic_write(out / "evaluation.json", lambda tmp: Path(tmp).write_text(json.dumps(clean_json(payload), indent=2)
-                                                                             + "\n"))
-    (out / "run_info.json").write_text(json.dumps(run_info(argv, world, device), indent=2) + "\n")
     return {"out": str(out), "rank": rank, "summary": summary}
 
 
