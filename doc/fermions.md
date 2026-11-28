@@ -39,6 +39,9 @@ This page describes the code as it is. The plan holds the motivation and the lit
 - REX on the gauge-only defect: fermionic HMC replicas and solve-free swaps. There is a
   single-process, device-safe `FermionREX` and a `distributedPT.ParallelTempering` target (tested
   on Gloo). Wilson and staggered.
+- PG training of flow fields on the fermionic REX ladder (`pg.py`, `main/main_pg_fermions.py`, §5d):
+  option (a), φ held fixed, two solves per chain; quenched-loss baseline; evaluation phase (flowed
+  swaps, φ noise, floor).
 - Drivers `main/main_hmc.py`, `main/main_snf_fermions.py` and `main/main_rex_fermions.py`, all
   with checkpoint/resume, plus three Leonardo debug jobs.
 
@@ -226,6 +229,7 @@ periodic top rung (guarded). The swap uniforms come from a separate CPU generato
 | `snf.py` | `FieldState`, `HMCBlock`, `FermionNEMCMC`, `jarzynski_free_energy`, `effective_sample_size`, `OBSERVABLES` |
 | `snf_layers.py` | `PseudofermionAction`, `pseudofermion_action`, `joint_action`, `FermionLayerBlock`, `FermionSNF` (`layer_diagnostics`), `make_gauge_layers` (library default kind smearing, ρ = 1e-3; the driver's default is smearing_signed, ρ = 0), `SignedCouplingLayer`, `layer_conditioning`, `residual_options`, `stout_rho_bound`, `layer_diagnostics` |
 | `rex.py` | `swap_action_difference`, `FermionREXTarget`, `distributed_rex_step`, `FermionREX` (`swap_generator`, `swap_seed`) |
+| `pg.py`, `_gauge_cnf.py` | PG training of a flow field with fermions (§5d): `pseudofermion_pg_term`, `fermion_path_gradient_loss`, `quenched_path_gradient_loss`, `loss_actions`, `FermionCNFREXTrainer`, `DistributedFermionCNFREXTrainer`; measurements `measure_fields`, `flowed_works`, `phi_noise_sample`, `phi_floor_sample` |
 | `io.py` | `save_state`/`load_state` (`.pt` + `.json` sidecar), `restore_generator`, `ObservableWriter`, `read_observables`, `write_npz`, `atomic_json_save`, `n_flavours` |
 
 ## 4. How to test
@@ -1081,6 +1085,142 @@ the mixed cost columns.
 - There is no defect. A translation is a symmetry only without a boundary-condition defect.
   `DDHMCHamiltonian` takes no `plaquette_weights`, and `DDHMC.cycle` raises if the gauge term
   carries some. `translation=None` is allowed, but the fixed grid alone is not ergodic.
+
+## 5d. PG training with fermions (`pg.py`; `main_pg_fermions.py`)
+
+The Path Gradient (PG) training of the pure-gauge flows (doc/cnf.md) trains a velocity field
+F(U, c) on the replica ladder of the bc defect, dU/dc = i F_a T_a U. Here the replicas carry
+N_f = 2 Wilson fermions (even-odd, reference or `--fast`); the defect is in the gauge action only.
+
+**Joint formulation, option (a).** A replica samples the joint density
+p_c(U, φ) ∝ exp(−S_g(U; β, c) − φ†M⁻¹(U)φ), M = D̂†D̂. The general flow is a joint map
+(U, φ) → (T(U), G(U, φ)); its residual gains F_φ·∇_φ S_pf − div_φ F_φ for a velocity F_φ on φ.
+Option (a), confirmed on 26 November, is G = identity: the pure-gauge PG method applied unchanged to
+the joint action, with each chain's φ (that of its last trajectory) held fixed. Per chain
+
+    ξ = [∂_c S_g + F·∇S_g − div F]/V + ξ_f,   ξ_f = F·∇S_pf / V = −X†(d_F M)X / V,   X = M⁻¹φ,
+
+where d_F is the derivative along the tangent i F U (the hopping term is linear in the links, so
+(d_F D̂)x is D̂'s hopping with the links replaced by i F U). The loss is unchanged,
+L = Re⟨∇_U ξ_frozen, i F_θ U⟩: ξ at frozen field parameters, the live field only in the tangent.
+∂_c S comes from the gauge ladder action (`defect_ladder_action`, or its patch-local version), never
+from `QCDAction` (its parameters are constants: a jvp through it is silently zero).
+
+**The fermionic term.** Its link gradient is a Hessian-vector product of S_pf along the flow:
+
+    d_W ξ_f·V = [−X†(d_W d_F M)X]_(X fixed) + 2 Re[X†(d_W M) Y],   Y = M⁻¹(d_F M)X.
+
+Both terms are autograd at fixed fields (no backpropagation through CG): the first through the
+sparse operator and through V = i F(U) U (the frozen field), the second through
+2 Re[(D̂X)†(D̂Y)] with X, Y constants. Two solves per chain (X, Y), at `--loss-tol` (default the
+term's solver tolerance), with the convergence policy of every solve. Not differentiated: the
+solvers, φ, the parameters inside ξ. Validated against dense autograd of φ†(D̂†D̂)⁻¹φ (2D 4×4 and
+4D 2³×4, both time signs, reference and fast). At κ = 0 the fermion term vanishes and the loss is
+bitwise the pure-gauge one with the same gauge action: a plumbing check, blind to the fermion
+formulas.
+
+**Swaps** exchange labels; each configuration keeps its links and its φ. The swap ratio contains
+S_pf(U_a, φ_a) and S_pf(U_b, φ_b) on both sides and they cancel configuration by configuration: the
+swap is the gauge-only bc jump, no solve.
+
+**Cost per epoch and chain**: one HMC trajectory per `--mcmc-steps` (Omelyan: 2 n_steps + 1 force
+solves and 1 action solve) plus 2 loss solves. At 8⁴ with n_steps = 8, 18 + 2 solves; the gauge part
+of the loss costs no solve.
+
+**Remarks (plan, 26 November; review, 27 November).**
+- The marginal objective (option (c)) is the exact transport of the conditional:
+  φ_t = D̂†(U_t)η with η fixed keeps S_pf constant, div_φ F_φ = F·∇ log det M, and the joint residual
+  becomes the marginal one, independent of φ. A Hutchinson trace estimates that Jacobian.
+- The loss is linear in ξ, so an unbiased stochastic trace is enough for training. A sampler (SNF
+  work, swap acceptance) needs the exact Jacobian per sample, because exp(−W) is not linear; the
+  exact transport's Jacobian is det M(U')/det M(U), the ratio one wants to avoid. A φ flow usable in a
+  sampler needs an exact and cheap Jacobian (blocks, a heavier mass).
+- The φ average of (a) gives the right value of the marginal term, E_φ[ξ_f | U] = −F·∇ log det M / V,
+  but not its gradient (a scalar example has an extra f (m'/m)² term). The joint optimum balances
+  transporting the marginal against moving U away from where φ was drawn; it is what an acceptance
+  at fixed φ sees.
+- The floor of (a): at fixed φ every F-term of ξ has zero conditional mean (integration by parts in
+  U), so E[ξ | φ] = E[∂_c S_g | φ]/V for every F and
+  V Var(ξ) = V E_φ Var(ξ | φ) + Var_φ(E[∂_c S_g | φ])/V. The second term is a floor of
+  `pinn_by_rung` that no field removes; it enters the PINN ladder metric and the `lambda` weights.
+  The marginal objective has no such floor.
+
+**Options** (as the pure-gauge trainer, 9c5d708 / 8eae43f / 54e3330):
+- `--pg-action local|full` (default local): the gauge part of ξ from `DefectLocalAction`, the
+  plaquettes holding a defect link or a link of the field's patch. It differs from the whole-lattice
+  action by a term independent of c and of the patch links, so ∂_c S, F·∇S and the link gradient on
+  the patch are the same. S_pf and its solves stay on the whole lattice. Run control at resume.
+- The fermionic loss is contracted on the generator coordinates chunk by chunk,
+  Σ_a F_a g_a with g_a = −Im tr(T_a U G†): every drift evaluation has the chunk's size.
+- `--pg-rung-weight lambda`: rung weights τ_r/√Var_r on the variance the loss trains.
+- `--residual-eta-mode hyper` for the hyper-residual fields.
+
+**Quenched-loss baseline** (`--quenched-loss [--loss-beta β_q]`): same field, same dynamical
+sampling, loss = the pure-gauge PG loss only (no Y solve, no Hessian-vector product), on the quenched
+model of the joint action, S_g(U; β, c) + S_g(U; β_q − β, 1). The leading effect of det M is a shift
+of the bulk coupling (hopping expansion), and that shift does not see the defect: the bulk sits at
+β_q (the quenched coupling of the dynamical plaquette), and the defect switches off only the bare
+β. Rescaling the whole ladder action to β_q would also scale the defect, which the dynamical
+ensemble does not do. The metrics keep the dynamical residual (one X solve per chain), so both
+losses are compared on the same quantity. A field trained by main_cnf_rex.py at β_q (HB/OR, no
+solves at all) is the cheapest alternative; it can be evaluated with `--phase evaluate`.
+
+**Measurements** (`--phase evaluate`, alias measure; `measure_fields`). Several fields
+(`--fields name=path,...`, e.g. `cnf_initial.pt` saved before the first epoch, a trained
+`cnf_checkpoint.pt`, a pure-gauge field) are measured on the same dynamical ensemble, same links and
+φ, so their differences are paired:
+- PINN variance by rung (pinn.csv): V Var(ξ), its gauge and fermion parts, the covariance.
+- Flowed swaps at fixed φ (flowed_swaps*.csv): for each chain, CF4 flow to the neighbouring rungs,
+  W = S_g(U'; c') − S_g(U; c) + S_pf(U', φ) − S_pf(U, φ) − log J (the joint map (T(U), φ)). The
+  acceptance of the swap (k, k+1) is min(1, exp(−W_up[a] − W_down[b])), averaged over all pairs
+  of chains, against the plain swap (identity map) on the same pairs. Also the works' moments and
+  ESS. One solve per chain and direction.
+- φ noise (phi_noise*.csv): at fixed U, n fresh draws φ = D̂†η per chain give the mean m and the
+  variance s² of ξ_f. Per rung: V Var(ξ_g), V Var(m) (bias s²/n removed), the noise V E[s²], the
+  marginal V Var(ξ_g + m), and V Var(ξ) of (a) = marginal + noise. A small noise means (a) and (c)
+  differ little at fixed U. `--phi-noise-gradient` adds the noise of the per-rung parameter
+  gradient against its mean and the gauge gradient (2 solves per chain and draw).
+- Floor (phi_floor.csv, `--phi-floor-trajectories n`): two replicas of n fixed-φ HMC trajectories
+  from each chain. Cov(∂_c S(U₁), ∂_c S(U₂))/V = Var_φ(E[∂_c S | φ])/V + the autocovariance at lag 2n,
+  an upper bound that tends to the floor. Also reported: Var(∂_c S)/V (the PINN variance of the zero
+  field).
+
+**Validation** (CPU; `test_fermions_pg*.py`): the term against dense autograd and finite
+differences, the fast path, chunks and per-chain κ, losses, trainers (bitwise resume, distributed
+gradient = single-process gradient with rung weights, Gloo), driver. Also: the local action
+against the whole lattice, the quenched model and loss, a flowed work against the residual
+((W_up − W_down)/2h = V ξ + O(h²)), the φ-noise and floor bookkeeping against replays, and the
+evaluation phase. The review's surviving mutations are killed by `test_fermions_pg_review.py`.
+
+**Pilot** (27–28 November; `job/debug_pg_fermions.sh` MODE=smoke/pilot). Setup: 8⁴, β = 5.6,
+κ = 0.153, L_d = 2, a defect-hyper-smearing class field (hidden 16, depth 2), Adam with lr = 1e-3,
+starting from the 16 thermalised configurations of the 8⁴ HMC run (trajectory 325, plaquette 0.5660).
+- Cost on A100s. With 4 ranks × 4 chains an epoch takes 3.8 s: 2.4 s for the trajectory, 1.4 s for
+  the loss, of which the fermion term is 0.27 s. With one GPU running 8 rungs × 2 chains it takes
+  10.8 s: 8.7 s for the trajectory, 2.1 s for the loss, of which the fermion term is 1.0 s. That is
+  18 trajectory solves plus 2 loss solves per chain.
+- Ladder. With 4 evenly spaced rungs the plain swaps are accepted 3% and 3·10⁻⁵ of the time; with 8
+  rungs, 0.10–0.63.
+- Three runs. They used the joint loss, the quenched loss at β_q = 5.79, and the quenched loss with no
+  shift. The matched coupling is 5.785(3), from 8⁴ quenched plaquettes 0.55950(16), 0.56866(16) and
+  0.57575(15) at β = 5.75, 5.80 and 5.85. The three runs trained for ~120 epochs on identical chains.
+- Flowed swaps. On a common evaluation ensemble (5 measurements × 10 chains per rung, every field on
+  the same links and φ), the per-edge acceptance rises from the plain 0.40, 0.63, 0.21, 0.17, 0.15,
+  0.37, 0.10 (±0.06–0.13) to 0.67, 0.80, 0.57, 0.21, 0.28, 0.63, 0.27 for the joint field. The
+  untrained field has gain 1.00–1.01. The paired joint − quenched differences are −0.018(3), then
+  ≤ 0.012(8) on the other edges. At this training length the fermion term buys nothing measurable.
+- PINN variance. It drops from 0.010–0.048 to 0.0017–0.018 per rung. Its fermion part is
+  2·10⁻⁴–1.5·10⁻³.
+- φ noise of the trained field. It is 3–25% of the option-(a) variance per rung, while the variance
+  of the φ-averaged part is only ~10⁻⁵. The noise of the gradient is 0.2–4% of |∇|².
+- Floor. The estimate (3 fixed-φ trajectories, 10 samples per rung) is compatible with zero, within
+  errors as large as Var(∂_c S)/V itself.
+
+**Limits.** Wilson N_f = 2 only (Hasenbusch, clover, staggered refused by type). No flow on φ. The
+quenched model is a leading-order model (one coupling shift). The floor estimate is an upper bound
+(lag 2n). `hmc_acceptance` covers only the last trajectory of an epoch. A fermion-trained field is
+still read by main/convert_cnf_to_smearing_flow.py as a pure-gauge field: the NEO-REX layer it
+builds samples the pure-gauge target.
 
 ## 6. Known limitations and TODO
 
