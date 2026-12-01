@@ -143,7 +143,10 @@ How to run, follow and continue the job, with every setting: `plan/phaseC_30x4_R
       REX n12 to O-REX n4); 8 of 8 ended with exit 0 and an export. Acceptances as predicted: O-REX K50
       .406 (.41), K18 .187 (.20), residual K8 .407 (.39), n6 .635 (.60), class K15 .409 (.41), K6 .207
       (.21), REX n12 .165 (.17, every link .16-.18), TREX n8 .345 (.39; its c = 0 link .16).
-- [ ] Roberto: pull main, a short check of his environment (kernels compile in his ~/.cache), submit.
+- [x] Continuation 65822359 (2 nodes, same campaign, code 4c71814): the finished run skipped, three new
+      runs started from the earlier exports (pool) and from each other, their resume checkpoints removed
+      at the end. The scratch data of both tests (724 GB) deleted.
+- [ ] Roberto: pull main, the check run of the README (kernels compile in his ~/.cache), submit.
 - [ ] orex30-h0..h4 (65318799-65318803): cancel when the bprod job is submitted.
 
 ## Decisions (user, 1/12)
