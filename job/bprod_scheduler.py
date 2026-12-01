@@ -13,7 +13,9 @@ equilibration is written to <run>/bprod_run.json for the analysis.
 
 Nodes are paid for the whole job: once every run of the list has started, nodes that free up continue runs
 that have completed (`<run>_ext<k>`: from the configurations the run ended with, no equilibration, new random
-numbers, until the deadline; the measurements follow those of <run>), earliest completed first.
+numbers, until the deadline; the measurements follow those of <run>). Priority where the error on tau_int
+stays largest: REX first (the reference of every gain), then the lowest predicted acceptance (slowest transport,
+longest tau).
 
 Each run stops by itself before the end of the job (--max-run-minutes) and keeps a resume checkpoint
 (--save-resume). Run again with the same --campaign: finished runs are skipped, stopped ones continue with
@@ -90,7 +92,7 @@ class Scheduler:
         self.export_of: dict = {}          # node -> equilibrated export left by the last run on it
         self.pool: list = []               # every equilibrated export, oldest first (earlier jobs included)
         self.running: dict = {}            # name -> record
-        self.extendable: list = []         # completed runs of the list (earliest first), for extensions
+        self.extendable: list = []         # completed runs of the list (run, export), for extensions
         self.extensions: dict = {}         # run name -> extensions started in this job
         self.too_late: list = []           # runs of the list that had no time left to start
         self.records: dict = {}
@@ -268,11 +270,13 @@ class Scheduler:
         return True
 
     def launch_extension(self) -> bool:
-        """Continue the earliest completed run that fits in the free nodes, until the deadline."""
+        """Continue a completed run that fits in the free nodes, until the deadline: REX first, then the lowest
+        predicted acceptance."""
         left_h = (self.deadline - self.now()) / 3600
         if left_h < self.args.min_extension_hours:
             return False
         usable = [n for n in reversed(self.free) if n not in self.bad]
+        self.extendable.sort(key=lambda item: (0 if item[0]["method"] == "rex" else 1, item[0]["A_pred"]))
         for i, (base, export) in enumerate(self.extendable):
             if base["nodes"] > len(usable):
                 continue

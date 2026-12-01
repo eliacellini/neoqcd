@@ -75,6 +75,7 @@ class DryRunTest(unittest.TestCase):
                 self.assertIn(m.group(1), ended, line)   # only runs that have completed
                 self.assertEqual(m.group(1), m.group(2))
         self.assertGreater(extensions, 30)
+        self.assertRegex(log, r"extend rex_n12 as rex_n12_ext1")  # REX first
         self.assertRegex(log, r"all done: 112 runs and \d+ extensions ended \(0 with errors")
 
     def test_too_few_nodes_leave_runs_for_the_next_job(self):

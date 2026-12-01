@@ -90,8 +90,9 @@ acceptances were measured on the pilots' n4 ladder; on the PINN ladders they sho
   min before the deadline (19k left 31 runs at 82-100% of their steps; fixing the slow class flow at small K
   would not change this: 16.25k either way). Without more, the nodes would empty from 17.4 h on (78 busy at
   18 h, 25 at 22 h: 13% of the paid node-hours idle). So once every run of the list has started, free nodes
-  continue completed runs (`<run>_ext<k>`, from their exports, until the deadline): 65 runs get +1.3k to +20k
-  steps (median +6.5k) and the job uses 97% of its node-hours. List scheduling: the pending run with the most node-hours that fits starts as soon as
+  continue completed runs (`<run>_ext<k>`, from their exports, until the deadline), REX first, then by
+  lowest predicted acceptance (where the error on tau stays largest): REX n12 and n16 +21k (71k in all), n20
+  +7k, the low-acceptance runs +2k to +8k; 63 runs extended, 97% of the node-hours used. List scheduling: the pending run with the most node-hours that fits starts as soon as
   enough nodes are free. n3 and n6 use 3 GPUs per node.
 - Every run stops by itself 40 min before the end of the job (`--max-run-minutes`) with a resume
   checkpoint and an export; a run that cannot finish starts only with at least 1 h left. `--no-kill`

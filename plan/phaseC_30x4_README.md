@@ -116,10 +116,12 @@ step, start time and length). Run names: `<method>_n<n_rep>_K<K>_h<h>`, `rex_n<n
   up to it, then writes all outputs, its resume checkpoint and its export. A run that cannot finish starts
   only with at least 1 h left.
 - **No idle nodes.** The nodes are paid for the whole job: once every run of the list has started, a node set
-  that frees up continues a run that has completed (earliest completed first) as `<run>_ext<k>`: same settings,
-  from the configurations the run ended with (`--init-cfgs-from` its export, no sweeps, no equilibration),
-  new random numbers, until the deadline. In the plan 65 runs get +1.3k to +20k steps (median +6.5k) and the
-  job uses 97% of its node-hours (87% without).
+  that frees up continues a run that has completed as `<run>_ext<k>`: same settings, from the configurations
+  the run ended with (`--init-cfgs-from` its export, no sweeps, no equilibration), new random numbers, until
+  the deadline. Priority where the error on tau_int stays largest: REX first (the reference of every gain, its
+  tau unknown), then the lowest predicted acceptance (slowest transport, longest tau); the centres already run
+  to the end. In the plan: REX n12 and n16 +21k steps (71k in all), n20 +7k, the low-acceptance runs +2k to
+  +8k, 63 runs extended; the job uses 97% of its node-hours (87% without).
 - **Failures.** `--no-kill` keeps the job alive when a node dies; a node with two failed runs is not used
   again. A failed run is reported at the end of the log and starts again in the next job.
 
