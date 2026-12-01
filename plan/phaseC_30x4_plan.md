@@ -1,5 +1,8 @@
 # Phase C: frozen-regime study at 30^4, beta 6.4
 
+**1/12: stages, runs and budget are replaced by `plan/phaseC_30x4_bprod.md` (one bprod job, every
+patch for every run).**
+
 Plan of 2026-11-18. Phase C of `neorex_paper_plan.md`, postponed on 2/11 and revived on 17/11 after the
 fused kernels. One volume only: one large volume is enough for an SU(3) paper; the continuum limit is
 decided later.
