@@ -295,7 +295,7 @@ def _export_cfgs(
     if rank == 0:
         directory.mkdir(parents=True, exist_ok=True)
         for stale in [directory / "DONE", *directory.glob("rung_*_chain_*.pt")]:
-            stale.unlink()
+            stale.unlink(missing_ok=True)
     dist.barrier()
     rungs = _parameter_indices(local_parameters, parameter_ladder).cpu().tolist()
     host = cfgs.detach().cpu()
