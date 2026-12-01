@@ -18,7 +18,7 @@
    "steps_target": 19000,
    "s_per_step": 0.993,
    "A_pred": 0.066,
-   "start": 16.47,
+   "start": 17.32,
    "equil_steps": 1000,
    "hours": 5.67,
    "steps_expected": 19012
@@ -35,7 +35,7 @@
    "steps_target": 19000,
    "s_per_step": 1.1,
    "A_pred": 0.144,
-   "start": 16.47,
+   "start": 17.32,
    "equil_steps": 1000,
    "hours": 6.26,
    "steps_expected": 18996
@@ -69,7 +69,7 @@
    "steps_target": 19000,
    "s_per_step": 1.523,
    "A_pred": 0.339,
-   "start": 12.7,
+   "start": 15.59,
    "equil_steps": 1000,
    "hours": 8.61,
    "steps_expected": 18997
@@ -86,7 +86,7 @@
    "steps_target": 19000,
    "s_per_step": 1.28,
    "A_pred": 0.081,
-   "start": 14.5,
+   "start": 16.61,
    "equil_steps": 1000,
    "hours": 7.26,
    "steps_expected": 18996
@@ -137,7 +137,7 @@
    "steps_target": 19000,
    "s_per_step": 1.031,
    "A_pred": 0.195,
-   "start": 16.47,
+   "start": 17.32,
    "equil_steps": 1000,
    "hours": 5.88,
    "steps_expected": 19007
@@ -154,7 +154,7 @@
    "steps_target": 19000,
    "s_per_step": 1.151,
    "A_pred": 0.303,
-   "start": 16.35,
+   "start": 17.32,
    "equil_steps": 1000,
    "hours": 6.54,
    "steps_expected": 18986
@@ -188,7 +188,7 @@
    "steps_target": 19000,
    "s_per_step": 1.619,
    "A_pred": 0.5,
-   "start": 12.44,
+   "start": 14.95,
    "equil_steps": 1000,
    "hours": 9.14,
    "steps_expected": 18990
@@ -205,7 +205,7 @@
    "steps_target": 19000,
    "s_per_step": 1.35,
    "A_pred": 0.22,
-   "start": 14.5,
+   "start": 16.51,
    "equil_steps": 1000,
    "hours": 7.65,
    "steps_expected": 19000
@@ -256,7 +256,7 @@
    "steps_target": 19000,
    "s_per_step": 1.206,
    "A_pred": 0.209,
-   "start": 15.59,
+   "start": 16.66,
    "equil_steps": 1000,
    "hours": 6.85,
    "steps_expected": 18999
@@ -273,7 +273,7 @@
    "steps_target": 19000,
    "s_per_step": 1.417,
    "A_pred": 0.318,
-   "start": 14.5,
+   "start": 16.47,
    "equil_steps": 1000,
    "hours": 8.02,
    "steps_expected": 18994
@@ -307,7 +307,7 @@
    "steps_target": 19000,
    "s_per_step": 2.246,
    "A_pred": 0.513,
-   "start": 9.84,
+   "start": 10.09,
    "equil_steps": 1000,
    "hours": 12.63,
    "steps_expected": 19003
@@ -324,7 +324,7 @@
    "steps_target": 19000,
    "s_per_step": 1.77,
    "A_pred": 0.234,
-   "start": 12.34,
+   "start": 12.44,
    "equil_steps": 1000,
    "hours": 9.98,
    "steps_expected": 18993
@@ -375,7 +375,7 @@
    "steps_target": 19000,
    "s_per_step": 1.46,
    "A_pred": 0.207,
-   "start": 14.5,
+   "start": 16.35,
    "equil_steps": 1000,
    "hours": 8.26,
    "steps_expected": 18997
@@ -392,7 +392,7 @@
    "steps_target": 19000,
    "s_per_step": 1.794,
    "A_pred": 0.316,
-   "start": 11.14,
+   "start": 12.44,
    "equil_steps": 1000,
    "hours": 10.12,
    "steps_expected": 19006
@@ -494,7 +494,7 @@
    "steps_target": 19000,
    "s_per_step": 1.939,
    "A_pred": 0.205,
-   "start": 10.43,
+   "start": 11.14,
    "equil_steps": 1000,
    "hours": 10.92,
    "steps_expected": 18995
@@ -613,7 +613,7 @@
    "steps_target": 19000,
    "s_per_step": 1.126,
    "A_pred": 0.185,
-   "start": 16.35,
+   "start": 17.32,
    "equil_steps": 1000,
    "hours": 6.41,
    "steps_expected": 19014
@@ -630,7 +630,7 @@
    "steps_target": 19000,
    "s_per_step": 1.156,
    "A_pred": 0.292,
-   "start": 16.35,
+   "start": 17.32,
    "equil_steps": 1000,
    "hours": 6.57,
    "steps_expected": 18993
@@ -664,7 +664,7 @@
    "steps_target": 19000,
    "s_per_step": 1.276,
    "A_pred": 0.492,
-   "start": 14.5,
+   "start": 16.61,
    "equil_steps": 1000,
    "hours": 7.24,
    "steps_expected": 19003
@@ -681,7 +681,7 @@
    "steps_target": 19000,
    "s_per_step": 1.201,
    "A_pred": 0.2,
-   "start": 16.27,
+   "start": 17.32,
    "equil_steps": 1000,
    "hours": 6.82,
    "steps_expected": 18993
@@ -732,7 +732,7 @@
    "steps_target": 19000,
    "s_per_step": 1.149,
    "A_pred": 0.185,
-   "start": 16.35,
+   "start": 17.32,
    "equil_steps": 1000,
    "hours": 6.53,
    "steps_expected": 18989
@@ -749,7 +749,7 @@
    "steps_target": 19000,
    "s_per_step": 1.181,
    "A_pred": 0.292,
-   "start": 16.27,
+   "start": 17.32,
    "equil_steps": 1000,
    "hours": 6.71,
    "steps_expected": 18996
@@ -783,7 +783,7 @@
    "steps_target": 19000,
    "s_per_step": 1.309,
    "A_pred": 0.492,
-   "start": 14.5,
+   "start": 16.61,
    "equil_steps": 1000,
    "hours": 7.42,
    "steps_expected": 18993
@@ -800,7 +800,7 @@
    "steps_target": 19000,
    "s_per_step": 1.229,
    "A_pred": 0.2,
-   "start": 15.59,
+   "start": 16.63,
    "equil_steps": 1000,
    "hours": 6.98,
    "steps_expected": 19006
@@ -851,7 +851,7 @@
    "steps_target": 19000,
    "s_per_step": 1.21,
    "A_pred": 0.199,
-   "start": 15.59,
+   "start": 16.66,
    "equil_steps": 1000,
    "hours": 6.87,
    "steps_expected": 18993
@@ -868,7 +868,7 @@
    "steps_target": 19000,
    "s_per_step": 1.257,
    "A_pred": 0.307,
-   "start": 14.95,
+   "start": 16.63,
    "equil_steps": 1000,
    "hours": 7.13,
    "steps_expected": 18990
@@ -902,7 +902,7 @@
    "steps_target": 19000,
    "s_per_step": 1.446,
    "A_pred": 0.505,
-   "start": 14.5,
+   "start": 16.35,
    "equil_steps": 1000,
    "hours": 8.18,
    "steps_expected": 18991
@@ -919,7 +919,7 @@
    "steps_target": 19000,
    "s_per_step": 1.328,
    "A_pred": 0.214,
-   "start": 14.5,
+   "start": 16.51,
    "equil_steps": 1000,
    "hours": 7.53,
    "steps_expected": 19006
@@ -970,7 +970,7 @@
    "steps_target": 19000,
    "s_per_step": 1.311,
    "A_pred": 0.197,
-   "start": 14.5,
+   "start": 16.61,
    "equil_steps": 1000,
    "hours": 7.43,
    "steps_expected": 18990
@@ -987,7 +987,7 @@
    "steps_target": 19000,
    "s_per_step": 1.379,
    "A_pred": 0.304,
-   "start": 14.5,
+   "start": 16.47,
    "equil_steps": 1000,
    "hours": 7.81,
    "steps_expected": 18997
@@ -1021,7 +1021,7 @@
    "steps_target": 19000,
    "s_per_step": 1.649,
    "A_pred": 0.503,
-   "start": 12.34,
+   "start": 12.7,
    "equil_steps": 1000,
    "hours": 9.31,
    "steps_expected": 18997
@@ -1038,7 +1038,7 @@
    "steps_target": 19000,
    "s_per_step": 1.48,
    "A_pred": 0.212,
-   "start": 14.5,
+   "start": 16.35,
    "equil_steps": 1000,
    "hours": 8.37,
    "steps_expected": 18994
@@ -1089,7 +1089,7 @@
    "steps_target": 19000,
    "s_per_step": 1.484,
    "A_pred": 0.202,
-   "start": 12.7,
+   "start": 16.35,
    "equil_steps": 1000,
    "hours": 8.39,
    "steps_expected": 18989
@@ -1106,7 +1106,7 @@
    "steps_target": 19000,
    "s_per_step": 1.593,
    "A_pred": 0.31,
-   "start": 12.44,
+   "start": 15.59,
    "equil_steps": 1000,
    "hours": 9.0,
    "steps_expected": 19000
@@ -1140,7 +1140,7 @@
    "steps_target": 19000,
    "s_per_step": 2.026,
    "A_pred": 0.508,
-   "start": 10.43,
+   "start": 11.14,
    "equil_steps": 1000,
    "hours": 11.41,
    "steps_expected": 19007
@@ -1157,7 +1157,7 @@
    "steps_target": 19000,
    "s_per_step": 1.755,
    "A_pred": 0.217,
-   "start": 12.34,
+   "start": 12.7,
    "equil_steps": 1000,
    "hours": 9.9,
    "steps_expected": 19000
@@ -1206,12 +1206,12 @@
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_class.json",
    "steps_target": 19000,
-   "s_per_step": 1.207,
+   "s_per_step": 1.792,
    "A_pred": 0.207,
-   "start": 15.59,
+   "start": 12.44,
    "equil_steps": 1000,
-   "hours": 6.86,
-   "steps_expected": 19013
+   "hours": 10.11,
+   "steps_expected": 19008
   },
   {
    "name": "class_n4_K9_h0",
@@ -1223,12 +1223,12 @@
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_class.json",
    "steps_target": 19000,
-   "s_per_step": 1.27,
+   "s_per_step": 1.66,
    "A_pred": 0.294,
-   "start": 14.5,
+   "start": 12.7,
    "equil_steps": 1000,
-   "hours": 7.21,
-   "steps_expected": 19012
+   "hours": 9.37,
+   "steps_expected": 18995
   },
   {
    "name": "class_n4_K15_h0",
@@ -1259,7 +1259,7 @@
    "steps_target": 19000,
    "s_per_step": 1.584,
    "A_pred": 0.501,
-   "start": 12.44,
+   "start": 15.59,
    "equil_steps": 1000,
    "hours": 8.95,
    "steps_expected": 18999
@@ -1276,7 +1276,7 @@
    "steps_target": 19000,
    "s_per_step": 1.396,
    "A_pred": 0.211,
-   "start": 14.5,
+   "start": 16.47,
    "equil_steps": 1000,
    "hours": 7.91,
    "steps_expected": 19011
@@ -1325,11 +1325,11 @@
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_class.json",
    "steps_target": 19000,
-   "s_per_step": 1.233,
+   "s_per_step": 1.818,
    "A_pred": 0.207,
-   "start": 14.95,
+   "start": 12.34,
    "equil_steps": 1000,
-   "hours": 7.0,
+   "hours": 10.25,
    "steps_expected": 19000
   },
   {
@@ -1342,12 +1342,12 @@
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_class.json",
    "steps_target": 19000,
-   "s_per_step": 1.299,
+   "s_per_step": 1.689,
    "A_pred": 0.294,
-   "start": 14.5,
+   "start": 12.7,
    "equil_steps": 1000,
-   "hours": 7.37,
-   "steps_expected": 19009
+   "hours": 9.53,
+   "steps_expected": 18992
   },
   {
    "name": "class_n4_K15_h1",
@@ -1378,7 +1378,7 @@
    "steps_target": 19000,
    "s_per_step": 1.629,
    "A_pred": 0.501,
-   "start": 12.44,
+   "start": 14.95,
    "equil_steps": 1000,
    "hours": 9.2,
    "steps_expected": 18999
@@ -1395,7 +1395,7 @@
    "steps_target": 19000,
    "s_per_step": 1.431,
    "A_pred": 0.211,
-   "start": 14.5,
+   "start": 16.47,
    "equil_steps": 1000,
    "hours": 8.1,
    "steps_expected": 18999
@@ -1444,12 +1444,12 @@
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_class.json",
    "steps_target": 19000,
-   "s_per_step": 1.316,
+   "s_per_step": 1.901,
    "A_pred": 0.221,
-   "start": 14.5,
+   "start": 12.34,
    "equil_steps": 1000,
-   "hours": 7.46,
-   "steps_expected": 18996
+   "hours": 10.71,
+   "steps_expected": 18997
   },
   {
    "name": "class_n4_K9_h2",
@@ -1461,12 +1461,12 @@
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_class.json",
    "steps_target": 19000,
-   "s_per_step": 1.405,
+   "s_per_step": 1.795,
    "A_pred": 0.309,
-   "start": 14.5,
+   "start": 12.44,
    "equil_steps": 1000,
-   "hours": 7.96,
-   "steps_expected": 19011
+   "hours": 10.12,
+   "steps_expected": 18995
   },
   {
    "name": "class_n4_K15_h2",
@@ -1497,7 +1497,7 @@
    "steps_target": 19000,
    "s_per_step": 1.85,
    "A_pred": 0.514,
-   "start": 11.14,
+   "start": 12.34,
    "equil_steps": 1000,
    "hours": 10.43,
    "steps_expected": 19004
@@ -1514,7 +1514,7 @@
    "steps_target": 19000,
    "s_per_step": 1.583,
    "A_pred": 0.226,
-   "start": 12.7,
+   "start": 15.59,
    "equil_steps": 1000,
    "hours": 8.94,
    "steps_expected": 18989
@@ -1563,12 +1563,12 @@
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_class.json",
    "steps_target": 19000,
-   "s_per_step": 1.448,
+   "s_per_step": 2.033,
    "A_pred": 0.219,
-   "start": 14.5,
+   "start": 11.14,
    "equil_steps": 1000,
-   "hours": 8.19,
-   "steps_expected": 18988
+   "hours": 11.44,
+   "steps_expected": 18992
   },
   {
    "name": "class_n4_K9_h3",
@@ -1580,12 +1580,12 @@
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_class.json",
    "steps_target": 19000,
-   "s_per_step": 1.568,
+   "s_per_step": 1.958,
    "A_pred": 0.306,
-   "start": 12.7,
+   "start": 11.14,
    "equil_steps": 1000,
-   "hours": 8.86,
-   "steps_expected": 18997
+   "hours": 11.03,
+   "steps_expected": 19004
   },
   {
    "name": "class_n4_K15_h3",
@@ -1633,7 +1633,7 @@
    "steps_target": 19000,
    "s_per_step": 1.807,
    "A_pred": 0.223,
-   "start": 11.14,
+   "start": 12.34,
    "equil_steps": 1000,
    "hours": 10.19,
    "steps_expected": 19002
@@ -1682,11 +1682,11 @@
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_class.json",
    "steps_target": 19000,
-   "s_per_step": 1.683,
+   "s_per_step": 2.268,
    "A_pred": 0.224,
-   "start": 12.34,
+   "start": 9.84,
    "equil_steps": 1000,
-   "hours": 9.5,
+   "hours": 12.75,
    "steps_expected": 19000
   },
   {
@@ -1699,12 +1699,12 @@
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_class.json",
    "steps_target": 19000,
-   "s_per_step": 1.863,
+   "s_per_step": 2.253,
    "A_pred": 0.311,
-   "start": 11.14,
+   "start": 10.09,
    "equil_steps": 1000,
-   "hours": 10.5,
-   "steps_expected": 19000
+   "hours": 12.67,
+   "steps_expected": 19005
   },
   {
    "name": "class_n4_K15_h4",
@@ -1801,12 +1801,12 @@
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n12.json",
    "steps_target": 50000,
-   "s_per_step": 0.861,
+   "s_per_step": 1.03,
    "A_pred": 0.167,
    "start": 0.0,
    "equil_steps": 10000,
-   "hours": 14.5,
-   "steps_expected": 50000
+   "hours": 17.32,
+   "steps_expected": 50011
   },
   {
    "name": "rex_n16",
@@ -1818,12 +1818,12 @@
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n16.json",
    "steps_target": 50000,
-   "s_per_step": 0.861,
+   "s_per_step": 1.03,
    "A_pred": 0.311,
    "start": 0.0,
    "equil_steps": 10000,
-   "hours": 14.5,
-   "steps_expected": 50000
+   "hours": 17.32,
+   "steps_expected": 50011
   },
   {
    "name": "rex_n20",
@@ -1835,12 +1835,12 @@
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n20.json",
    "steps_target": 50000,
-   "s_per_step": 0.861,
+   "s_per_step": 1.03,
    "A_pred": 0.424,
    "start": 0.0,
    "equil_steps": 10000,
-   "hours": 14.5,
-   "steps_expected": 50000
+   "hours": 17.32,
+   "steps_expected": 50011
   },
   {
    "name": "rex_n24",
@@ -1852,12 +1852,12 @@
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n24.json",
    "steps_target": 50000,
-   "s_per_step": 0.861,
+   "s_per_step": 1.03,
    "A_pred": 0.509,
    "start": 0.0,
    "equil_steps": 10000,
-   "hours": 14.5,
-   "steps_expected": 50000
+   "hours": 17.32,
+   "steps_expected": 50011
   },
   {
    "name": "trex-res_n6",
@@ -1871,7 +1871,7 @@
    "steps_target": 19000,
    "s_per_step": 1.086,
    "A_pred": 0.228,
-   "start": 10.09,
+   "start": 10.43,
    "equil_steps": 1000,
    "hours": 6.18,
    "steps_expected": 18988

@@ -29,6 +29,10 @@ BOX = {h: (T_K50[h] - BASE - FIXED_BOX[h]) / 49 for h in range(5)}
 # K10 h4 1.68; class K16 h1 1.34, K10 h4 1.81 (class K4 h1 1.94: unexplained, to check). Upper envelope of
 # the points but class K4: never more than ~10% below a measurement.
 NEO = {"res": (0.25, 0.006), "class": (0.25, 0.012)}
+# Class at K < 15 is slower than this (rehearsal 65820159: K6 1.80, K15 1.36; timing: K4 1.94, K16 1.34; suspected
+# eager fallback of the graphed inverse at large steps): + 0.065 s per K below 15.
+CLASS_SMALL_K = 0.065
+T_REX = 1.03                                      # rehearsal 65820159: REX n12 as O-REX K = 1
 
 # ---- work model <W> = W0 (K0/K)^alpha (3/(n-1))^2 f_h, A = erfc(sqrt(W)/2); n4 on the pilots' n4 ladder
 WORK = {                                          # (K0, W0 at n4 h1, alpha)
@@ -71,11 +75,13 @@ def seconds_per_step(method: str, K: int, h: int) -> float:
     if method == "rex":
         # REX runs as O-REX with K = 1 (no interior point: the exact REX swap, with the box-local action);
         # --algorithm pt computes n_rep whole-lattice actions per step (4.3 s/step at n12, probe of 1/12)
-        return BASE + FIXED_BOX[1]
+        return T_REX
     t = BASE + FIXED_BOX[h] + (K - 1) * BOX[h]
     if method in NEO:
         fixed, per_step = NEO[method]
         t += fixed + per_step * K
+    if method == "class":
+        t += CLASS_SMALL_K * max(0, 15 - K)
     return t
 
 
@@ -161,9 +167,16 @@ def min_nodes(runs: list[dict]) -> int:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--json", help="write the run list here (input of the launcher)")
+    parser.add_argument("--nodes", type=int, default=None, help="schedule on this many nodes (default: the fewest "
+                        "that finish every run in one job)")
     args = parser.parse_args()
     runs = run_list()
-    nodes = min_nodes(runs)
+    nodes = args.nodes or min_nodes(runs)
+    end = schedule(runs, nodes)
+    if end > JOB_HOURS - MARGIN_HOURS:
+        late = [r for r in runs if r["start"] + r["hours"] > JOB_HOURS - MARGIN_HOURS + 1e-9]
+        left = sum((r["start"] + r["hours"] - (JOB_HOURS - MARGIN_HOURS)) * r["nodes"] for r in late)
+        print(f"{nodes} nodes: {len(late)} runs end after the deadline, {left:.0f} node-h left for a second job")
     used = sum(r["hours"] * r["nodes"] for r in runs)
     print(f"runs {len(runs)}  nodes {nodes} x {JOB_HOURS:.0f} h  node-h used {used:.0f} "
           f"of {nodes * JOB_HOURS:.0f} ({used / (nodes * JOB_HOURS):.0%})")

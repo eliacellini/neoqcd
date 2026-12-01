@@ -6,13 +6,15 @@ that fits (list scheduling, the order of plan/phaseC_30x4_bprod.py).
 
 Topology: the first run on a set of nodes starts from cold links and equilibrates for `equil_first` steps
 (`equil_first_rex` for REX); a later run starts from the configurations exported by the run that ended on
-its nodes (--init-cfgs-from) and equilibrates for `equil_inherited` steps. Only exports of runs that went past
-their own equilibration are used. The steps of a run are its equilibration plus its measured steps; the
+its nodes (--init-cfgs-from; any other export if those nodes have none, e.g. in a later job of the campaign)
+and equilibrates for `equil_inherited` steps. Only exports of runs that went past their own equilibration
+are used. The steps of a run are its equilibration plus its measured steps; the
 equilibration is written to <run>/bprod_run.json for the analysis.
 
 Each run stops by itself before the end of the job (--max-run-minutes) and keeps a resume checkpoint
 (--save-resume). Run again with the same --campaign: finished runs are skipped, stopped ones continue with
---resume, the others start as above.
+--resume, the others start as above. The resume checkpoint of a run that completed all its steps is removed
+(its final configurations stay in its export).
 
 Usage (inside the allocation):
   python job/bprod_scheduler.py [--runs plan/phaseC_30x4_bprod_runs.json] [--campaign phaseC_30x4]
@@ -26,6 +28,7 @@ import datetime as dt
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -81,6 +84,7 @@ class Scheduler:
         self.bad: set = set()
         self.failures: dict = {}           # node -> failed runs on it
         self.export_of: dict = {}          # node -> equilibrated export left by the last run on it
+        self.pool: list = []               # every equilibrated export, oldest first (earlier jobs included)
         self.running: dict = {}            # name -> record
         self.records: dict = {}
         self.sim_now = 0.0
@@ -92,6 +96,22 @@ class Scheduler:
             if args.steps:
                 r["steps_target"] = int(args.steps)
         self.pending.sort(key=lambda r: -self.hours(r, self.equil(r, None)) * r["nodes"])
+        if not args.dry_run:
+            self.pool = self.earlier_exports()
+
+    def earlier_exports(self) -> list:
+        """Exports left by earlier jobs of the campaign by runs past their equilibration, oldest first."""
+        found = []
+        for done in self.scratch_dir.glob("exports/*/DONE"):
+            out = self.campaign_dir / done.parent.name
+            try:
+                equil = json.loads((out / "bprod_run.json").read_text())["equil_steps"]
+                steps = json.loads((out / "run_meta.json").read_text()).get("steps_completed", 0)
+            except (OSError, ValueError, KeyError):
+                continue
+            if steps >= equil:
+                found.append((done.stat().st_mtime, str(done.parent)))
+        return [path for _, path in sorted(found)]
 
     # ------------------------------------------------------------------ helpers
     def now(self) -> float:
@@ -143,6 +163,8 @@ class Scheduler:
             if n in self.export_of:
                 init = self.export_of[n]
                 break
+        if init is None and self.pool:
+            init = self.pool[-1]   # nodes without an export of their own (in a later job: every node at first)
         return nodes, init
 
     def command(self, run: dict, nodes: list, init, equil: int, resume: bool, minutes: float) -> list:
@@ -256,6 +278,11 @@ class Scheduler:
         if code == 0 and exported and steps >= rec["equil"]:
             for n in rec["nodes"]:
                 self.export_of[n] = str(p["export"])
+            self.pool.append(str(p["export"]))
+        complete = code == 0 and exported and steps >= rec["equil"] + run["steps_target"]
+        if complete and not self.args.dry_run and p["resume"].is_dir():
+            # the final configurations are in the export too: the resume checkpoint (~7.5 GB per rung) goes
+            shutil.rmtree(p["resume"], ignore_errors=True)
         if code != 0:
             for n in rec["nodes"]:
                 self.failures[n] = self.failures.get(n, 0) + 1

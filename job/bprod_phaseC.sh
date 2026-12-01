@@ -11,7 +11,7 @@
 #SBATCH --time=24:00:00
 #SBATCH --no-kill
 
-# Phase C at 30^4 (plan/phaseC_30x4_bprod.md): the runs of plan/phaseC_30x4_bprod_runs.json in turns over
+# Phase C at 30^4 (plan/phaseC_30x4_README.md, plan/phaseC_30x4_bprod.md): the runs of plan/phaseC_30x4_bprod_runs.json in turns over
 # the nodes of one job, by job/bprod_scheduler.py. Submit from the root of the checkout, with your account:
 #   sbatch -A <account> job/bprod_phaseC.sh
 # A second job with the same command continues the campaign: finished runs are skipped, runs stopped by the
