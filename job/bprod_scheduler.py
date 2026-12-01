@@ -11,6 +11,10 @@ and equilibrates for `equil_inherited` steps. Only exports of runs that went pas
 are used. The steps of a run are its equilibration plus its measured steps; the
 equilibration is written to <run>/bprod_run.json for the analysis.
 
+Nodes are paid for the whole job: once every run of the list has started, nodes that free up continue runs
+that have completed (`<run>_ext<k>`: from the configurations the run ended with, no equilibration, new random
+numbers, until the deadline; the measurements follow those of <run>), earliest completed first.
+
 Each run stops by itself before the end of the job (--max-run-minutes) and keeps a resume checkpoint
 (--save-resume). Run again with the same --campaign: finished runs are skipped, stopped ones continue with
 --resume, the others start as above. The resume checkpoint of a run that completed all its steps is removed
@@ -86,6 +90,9 @@ class Scheduler:
         self.export_of: dict = {}          # node -> equilibrated export left by the last run on it
         self.pool: list = []               # every equilibrated export, oldest first (earlier jobs included)
         self.running: dict = {}            # name -> record
+        self.extendable: list = []         # completed runs of the list (earliest first), for extensions
+        self.extensions: dict = {}         # run name -> extensions started in this job
+        self.too_late: list = []           # runs of the list that had no time left to start
         self.records: dict = {}
         self.sim_now = 0.0
         self.port = 21000
@@ -167,15 +174,20 @@ class Scheduler:
             init = self.pool[-1]   # nodes without an export of their own (in a later job: every node at first)
         return nodes, init
 
-    def command(self, run: dict, nodes: list, init, equil: int, resume: bool, minutes: float) -> list:
+    def command(self, run: dict, nodes: list, init, equil: int, resume: bool, minutes: float,
+                extension: bool = False) -> list:
         p = self.paths(run)
         algo, flow = algorithm_flags(run)
         h = 1 if run["h"] is None else run["h"]
         thermal = int(self.args.thermal_steps if self.args.thermal_steps is not None else self.plan["thermal_steps"])
-        argv = [*GEOMETRY, "--thermal-steps", str(thermal), *algo, *RUN_FLAGS,
+        if extension:  # the chains continue: no sweeps without swaps, no resume checkpoint, until the deadline
+            thermal, flags, keep = 0, [f for f in RUN_FLAGS if f != "--save-resume"], []
+        else:
+            flags, keep = RUN_FLAGS, ["--resume-dir", str(p["resume"])]
+        argv = [*GEOMETRY, "--thermal-steps", str(thermal), *algo, *flags,
                 "--parameter-ladder", run["ladder"], "--protocol-patch-halfsize", str(h),
                 "--steps", str(equil + run["steps_target"]), "--max-run-minutes", f"{minutes:.1f}",
-                "--resume-dir", str(p["resume"]), "--export-cfgs", str(p["export"]),
+                *keep, "--export-cfgs", str(p["export"]),
                 "--main-dir", str(ROOT), "--output-dir", str(p["out"])]
         if flow is not None:
             argv += ["--neorex-load-flow", str(flow_path(self.campaign_dir, run)), "--neorex-eval-flow"]
@@ -228,6 +240,7 @@ class Scheduler:
         left_h = (self.deadline - self.now()) / 3600
         need_h = self.hours(run, equil)
         if left_h < min(need_h, MIN_START_HOURS):
+            self.too_late.append(run["name"])
             return False
         minutes = left_h * 60
         p = self.paths(run)
@@ -253,6 +266,42 @@ class Scheduler:
         self.log(f"start {run['name']} on {','.join(nodes)} ({how}, equil {equil}, {minutes:.0f} min left, "
                  f"predicted {need_h:.1f} h)")
         return True
+
+    def launch_extension(self) -> bool:
+        """Continue the earliest completed run that fits in the free nodes, until the deadline."""
+        left_h = (self.deadline - self.now()) / 3600
+        if left_h < self.args.min_extension_hours:
+            return False
+        usable = [n for n in reversed(self.free) if n not in self.bad]
+        for i, (base, export) in enumerate(self.extendable):
+            if base["nodes"] > len(usable):
+                continue
+            k = self.extensions.get(base["name"], 0) + 1
+            while (self.campaign_dir / f"{base['name']}_ext{k}").exists() and not self.args.dry_run:
+                k += 1  # extensions of earlier jobs keep their directories
+            run = dict(base, name=f"{base['name']}_ext{k}", steps_target=10_000_000)
+            nodes = usable[: run["nodes"]]
+            p = self.paths(run)
+            if not self.args.dry_run:
+                p["out"].mkdir(parents=True, exist_ok=True)
+                p["meta"].write_text(json.dumps({"equil_steps": 0, "steps_target": None, "extends": base["name"],
+                                                  "init_cfgs_from": export, "run": run}, indent=1) + "\n")
+            cmd = self.command(run, nodes, export, 0, False, left_h * 60, extension=True)
+            record = {"run": run, "nodes": nodes, "start": self.now(), "init": export, "equil": 0, "resume": False,
+                      "cmd": cmd, "proc": None, "end_sim": self.deadline, "extension": True}
+            if not self.args.dry_run:
+                with open(p["log"], "a") as handle:
+                    handle.write(f"# {dt.datetime.now().isoformat(timespec='seconds')} job {self.job} nodes {nodes}\n")
+                    handle.flush()
+                    record["proc"] = subprocess.Popen(cmd, cwd=ROOT, stdout=handle, stderr=subprocess.STDOUT)
+            for n in nodes:
+                self.free.remove(n)
+            self.running[run["name"]] = record
+            self.extensions[base["name"]] = k
+            del self.extendable[i]
+            self.log(f"extend {base['name']} as {run['name']} on {','.join(nodes)} ({left_h * 60:.0f} min left)")
+            return True
+        return False
 
     # ------------------------------------------------------------------ main loop
     def finished(self) -> list:
@@ -280,6 +329,8 @@ class Scheduler:
                 self.export_of[n] = str(p["export"])
             self.pool.append(str(p["export"]))
         complete = code == 0 and exported and steps >= rec["equil"] + run["steps_target"]
+        if complete and not rec.get("extension"):
+            self.extendable.append((run, str(p["export"])))
         if complete and not self.args.dry_run and p["resume"].is_dir():
             # the final configurations are in the export too: the resume checkpoint (~7.5 GB per rung) goes
             shutil.rmtree(p["resume"], ignore_errors=True)
@@ -293,7 +344,8 @@ class Scheduler:
         elapsed = (self.now() - rec["start"]) / 3600
         self.log(f"end {name}: exit {code}, {steps} steps, {elapsed:.2f} h, export {'yes' if exported else 'no'}")
         self.records[name] = {"exit": code, "steps": steps, "hours": round(elapsed, 3), "nodes": rec["nodes"],
-                              "init": rec["init"], "equil": rec["equil"], "resume": rec["resume"]}
+                              "init": rec["init"], "equil": rec["equil"], "resume": rec["resume"],
+                              "extension": bool(rec.get("extension"))}
 
     def save_state(self) -> None:
         if self.args.dry_run:
@@ -326,6 +378,13 @@ class Scheduler:
                         self.pending.remove(run)
                         started = True
                         break
+            if self.too_late:
+                self.log(f"no time left to start: {self.too_late}")
+                self.skipped = getattr(self, "skipped", []) + self.too_late
+                self.pending = [r for r in self.pending if r["name"] not in self.too_late]
+                self.too_late = []
+            while not self.pending and self.launch_extension():
+                pass
             self.save_state()
             if not self.running:
                 break
@@ -334,8 +393,10 @@ class Scheduler:
             else:
                 time.sleep(20)
         failed = [k for k, v in self.records.items() if v["exit"] != 0]
-        self.log(f"all done: {len(self.records)} ended ({len(failed)} with errors: {failed}), "
-                 f"{len(self.pending)} not started: {[r['name'] for r in self.pending]}")
+        skipped = [r["name"] for r in self.pending] + getattr(self, "skipped", [])
+        n_ext = sum(1 for v in self.records.values() if v.get("extension"))
+        self.log(f"all done: {len(self.records) - n_ext} runs and {n_ext} extensions ended ({len(failed)} with "
+                 f"errors: {failed}), {len(skipped)} not started: {skipped}")
         return 1 if failed else 0
 
 
@@ -371,6 +432,8 @@ def main(argv=None) -> int:
     parser.add_argument("--equil-first", type=int, default=None)
     parser.add_argument("--equil-inherited", type=int, default=None)
     parser.add_argument("--thermal-steps", type=int, default=None)
+    parser.add_argument("--min-extension-hours", type=float, default=0.5,
+                        help="once every run has started, free nodes continue completed runs if this much time is left")
     parser.add_argument("--dry-run", action="store_true", help="simulate the runs with their predicted times")
     parser.add_argument("--dry-run-nodes", type=int, default=None, help="nodes of a dry run (default: the plan's)")
     parser.add_argument("--dry-run-hours", type=float, default=24.0)

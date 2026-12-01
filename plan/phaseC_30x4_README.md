@@ -115,6 +115,11 @@ step, start time and length). Run names: `<method>_n<n_rep>_K<K>_h<h>`, `rex_n<n
 - **Time.** The deadline is the job end minus 40 min (`--margin-minutes`); each run gets `--max-run-minutes`
   up to it, then writes all outputs, its resume checkpoint and its export. A run that cannot finish starts
   only with at least 1 h left.
+- **No idle nodes.** The nodes are paid for the whole job: once every run of the list has started, a node set
+  that frees up continues a run that has completed (earliest completed first) as `<run>_ext<k>`: same settings,
+  from the configurations the run ended with (`--init-cfgs-from` its export, no sweeps, no equilibration),
+  new random numbers, until the deadline. In the plan 65 runs get +1.3k to +20k steps (median +6.5k) and the
+  job uses 97% of its node-hours (87% without).
 - **Failures.** `--no-kill` keeps the job alive when a node dies; a node with two failed runs is not used
   again. A failed run is reported at the end of the log and starts again in the next job.
 
@@ -122,6 +127,8 @@ step, start time and length). Run names: `<method>_n<n_rep>_K<K>_h<h>`, `rex_n<n
 - `reports/phaseC_30x4/<run>/`: `run_meta.json` (settings, acceptances, works, steps completed),
   `pt_metrics.csv` (log every 10 steps), `replica_history.npz` (labels, plaquette, defect action and Q per
   measurement), `link_work_values.npz`, `bprod_run.json` (equilibration, start), small.
+  `reports/phaseC_30x4/<run>_ext<k>/`: the same for the continuation of <run> (its `bprod_run.json` names the
+  run it extends).
 - `$SCRATCH/neoqcd_bprod/phaseC_30x4/` (Leonardo scratch: no backup, files unused for ~40 days are purged):
   - `resume/<run>/`: resume checkpoint, ~7.5 GB per rung; removed when the run has completed all its steps;
   - `exports/<run>/`: final configurations, one file per rung and chain, ~7.5 GB per rung; ~4.4 TB for the
@@ -131,6 +138,9 @@ step, start time and length). Run names: `<method>_n<n_rep>_K<K>_h<h>`, `rex_n<n
 ## Analysis (per run)
 - Drop the equilibration steps of `bprod_run.json`; check that <Q^2> of the first and second half of the
   rest agree.
+- A `<run>_ext<k>` continues the 16 chains of <run>: chain b of the periodic replica starts from the
+  configuration chain b had at the end of <run>. Append its measurements after those of <run> (no
+  equilibration to drop).
 - tau_int(Q^2) of the periodic replica by the Gamma method (window plateau), in steps (Q every 10 steps).
 - Cost per effective sample: in updates, C x 2 tau_int(Q^2) / 16 with C = n + 2 (n-1) [(K-1) v + K v_NF],
   v = V_patch / V (h0..h4: 3.09e-4, 1.69e-3, 5.40e-3, 1.315e-2, 2.71e-2); in GPU time,

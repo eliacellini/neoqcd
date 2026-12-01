@@ -48,7 +48,7 @@ class DryRunTest(unittest.TestCase):
         _, log = _dry_run()
         busy = {}
         for line in log.splitlines():
-            m = re.search(r"start (\S+) on (\S+) ", line)
+            m = re.search(r"start (\S+) on (\S+) ", line) or re.search(r"extend \S+ as (\S+) on (\S+) ", line)
             if m:
                 for node in m.group(2).split(","):
                     self.assertNotIn(node, busy, line)
@@ -57,6 +57,25 @@ class DryRunTest(unittest.TestCase):
             if m:
                 for node in [n for n, r in busy.items() if r == m.group(1)]:
                     del busy[node]
+
+    def test_free_nodes_continue_completed_runs_after_the_list(self):
+        _, log = _dry_run()
+        lines = log.splitlines()
+        last_start = max(i for i, line in enumerate(lines) if re.search(r"\bstart \S+ on ", line))
+        ended = set()
+        extensions = 0
+        for i, line in enumerate(lines):
+            m = re.search(r"end (\S+): exit 0", line)
+            if m:
+                ended.add(m.group(1))
+            m = re.search(r"extend (\S+) as (\S+)_ext(\d+) on", line)
+            if m:
+                extensions += 1
+                self.assertGreater(i, last_start, line)  # only once every run of the list has started
+                self.assertIn(m.group(1), ended, line)   # only runs that have completed
+                self.assertEqual(m.group(1), m.group(2))
+        self.assertGreater(extensions, 30)
+        self.assertRegex(log, r"all done: 112 runs and \d+ extensions ended \(0 with errors")
 
     def test_too_few_nodes_leave_runs_for_the_next_job(self):
         code, log = _dry_run("--dry-run-nodes", "40")
