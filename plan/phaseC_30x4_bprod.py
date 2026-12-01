@@ -54,7 +54,8 @@ K_GRID = {"orex": [18, 30, 50, 77], "res": [3, 5, 8, 13], "class": [6, 9, 15, 24
 K_CENTRE = {"orex": 50, "res": 8, "class": 15}
 N_SCAN = [3, 6, 8]
 NODES = {3: 1, 4: 1, 6: 2, 8: 2, 12: 3, 16: 4, 20: 5, 24: 6}
-STEPS, STEPS_CENTRE, STEPS_REX = 19_000, 60_000, 50_000   # measured steps, after the equilibration (user 1/12: 19k)
+STEPS, STEPS_CENTRE, STEPS_REX = 16_000, 60_000, 50_000   # measured steps, after the equilibration
+# 16k (1/12): with the rehearsal costs every run finishes inside one 88-node job (19k left 31 runs unfinished)
 # Topology equilibration (cold links + 220 sweeps leave the periodic replica at Q ~ 0; pilots: <Q^2> reaches its
 # plateau after ~450 steps at A = 0.41). The first run on a set of nodes equilibrates from cold links; every later
 # run on those nodes starts from the configurations the previous one exported (--init-cfgs-from) and needs only

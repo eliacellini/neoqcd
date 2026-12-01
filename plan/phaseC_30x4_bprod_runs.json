@@ -15,13 +15,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 0.993,
    "A_pred": 0.066,
    "start": 17.32,
    "equil_steps": 1000,
-   "hours": 5.67,
-   "steps_expected": 19012
+   "hours": 4.84,
+   "steps_expected": 16003
   },
   {
    "name": "orex_n4_K30_h0",
@@ -32,13 +32,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.1,
    "A_pred": 0.144,
    "start": 17.32,
    "equil_steps": 1000,
-   "hours": 6.26,
-   "steps_expected": 18996
+   "hours": 5.34,
+   "steps_expected": 15985
   },
   {
    "name": "orex_n4_K50_h0",
@@ -66,13 +66,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.523,
    "A_pred": 0.339,
-   "start": 15.59,
+   "start": 13.74,
    "equil_steps": 1000,
-   "hours": 8.61,
-   "steps_expected": 18997
+   "hours": 7.34,
+   "steps_expected": 15995
   },
   {
    "name": "orex_n3_K50_h0",
@@ -83,13 +83,13 @@
    "nodes": 1,
    "gpus_per_node": 3,
    "ladder": "ladders/30x4_Ld3_n3.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.28,
    "A_pred": 0.081,
-   "start": 16.61,
+   "start": 14.5,
    "equil_steps": 1000,
-   "hours": 7.26,
-   "steps_expected": 18996
+   "hours": 6.19,
+   "steps_expected": 15987
   },
   {
    "name": "orex_n6_K50_h0",
@@ -100,13 +100,13 @@
    "nodes": 2,
    "gpus_per_node": 3,
    "ladder": "ladders/30x4_Ld3_n6.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.28,
    "A_pred": 0.486,
-   "start": 7.69,
+   "start": 6.79,
    "equil_steps": 1000,
-   "hours": 7.26,
-   "steps_expected": 18996
+   "hours": 6.19,
+   "steps_expected": 15987
   },
   {
    "name": "orex_n8_K50_h0",
@@ -117,13 +117,13 @@
    "nodes": 2,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n8.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.28,
    "A_pred": 0.619,
-   "start": 9.37,
+   "start": 8.27,
    "equil_steps": 1000,
-   "hours": 7.26,
-   "steps_expected": 18996
+   "hours": 6.19,
+   "steps_expected": 15987
   },
   {
    "name": "orex_n4_K18_h1",
@@ -134,13 +134,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.031,
    "A_pred": 0.195,
    "start": 17.32,
    "equil_steps": 1000,
-   "hours": 5.88,
-   "steps_expected": 19007
+   "hours": 5.02,
+   "steps_expected": 16004
   },
   {
    "name": "orex_n4_K30_h1",
@@ -151,13 +151,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.151,
    "A_pred": 0.303,
    "start": 17.32,
    "equil_steps": 1000,
-   "hours": 6.54,
-   "steps_expected": 18986
+   "hours": 5.59,
+   "steps_expected": 16014
   },
   {
    "name": "orex_n4_K50_h1",
@@ -185,13 +185,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.619,
    "A_pred": 0.5,
-   "start": 14.95,
+   "start": 12.98,
    "equil_steps": 1000,
-   "hours": 9.14,
-   "steps_expected": 18990
+   "hours": 7.8,
+   "steps_expected": 16010
   },
   {
    "name": "orex_n3_K50_h1",
@@ -202,13 +202,13 @@
    "nodes": 1,
    "gpus_per_node": 3,
    "ladder": "ladders/30x4_Ld3_n3.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.35,
    "A_pred": 0.22,
-   "start": 16.51,
+   "start": 14.47,
    "equil_steps": 1000,
-   "hours": 7.65,
-   "steps_expected": 19000
+   "hours": 6.53,
+   "steps_expected": 16013
   },
   {
    "name": "orex_n6_K50_h1",
@@ -219,13 +219,13 @@
    "nodes": 2,
    "gpus_per_node": 3,
    "ladder": "ladders/30x4_Ld3_n6.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.35,
    "A_pred": 0.623,
    "start": 0.0,
    "equil_steps": 6000,
-   "hours": 9.53,
-   "steps_expected": 19013
+   "hours": 8.4,
+   "steps_expected": 16000
   },
   {
    "name": "orex_n8_K50_h1",
@@ -236,13 +236,13 @@
    "nodes": 2,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n8.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.35,
    "A_pred": 0.726,
    "start": 0.0,
    "equil_steps": 6000,
-   "hours": 9.53,
-   "steps_expected": 19013
+   "hours": 8.4,
+   "steps_expected": 16000
   },
   {
    "name": "orex_n4_K18_h2",
@@ -253,13 +253,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.206,
    "A_pred": 0.209,
-   "start": 16.66,
+   "start": 14.51,
    "equil_steps": 1000,
-   "hours": 6.85,
-   "steps_expected": 18999
+   "hours": 5.85,
+   "steps_expected": 16014
   },
   {
    "name": "orex_n4_K30_h2",
@@ -270,13 +270,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.417,
    "A_pred": 0.318,
-   "start": 16.47,
+   "start": 14.35,
    "equil_steps": 1000,
-   "hours": 8.02,
-   "steps_expected": 18994
+   "hours": 6.84,
+   "steps_expected": 15996
   },
   {
    "name": "orex_n4_K50_h2",
@@ -304,13 +304,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 2.246,
    "A_pred": 0.513,
-   "start": 10.09,
+   "start": 8.89,
    "equil_steps": 1000,
-   "hours": 12.63,
-   "steps_expected": 19003
+   "hours": 10.76,
+   "steps_expected": 16006
   },
   {
    "name": "orex_n3_K50_h2",
@@ -321,13 +321,13 @@
    "nodes": 1,
    "gpus_per_node": 3,
    "ladder": "ladders/30x4_Ld3_n3.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.77,
    "A_pred": 0.234,
-   "start": 12.44,
+   "start": 10.97,
    "equil_steps": 1000,
-   "hours": 9.98,
-   "steps_expected": 18993
+   "hours": 8.51,
+   "steps_expected": 16003
   },
   {
    "name": "orex_n6_K50_h2",
@@ -338,13 +338,13 @@
    "nodes": 2,
    "gpus_per_node": 3,
    "ladder": "ladders/30x4_Ld3_n6.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.77,
    "A_pred": 0.634,
    "start": 0.0,
    "equil_steps": 6000,
-   "hours": 12.44,
-   "steps_expected": 18996
+   "hours": 10.97,
+   "steps_expected": 16006
   },
   {
    "name": "orex_n8_K50_h2",
@@ -355,13 +355,13 @@
    "nodes": 2,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n8.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.77,
    "A_pred": 0.734,
    "start": 0.0,
    "equil_steps": 6000,
-   "hours": 12.44,
-   "steps_expected": 18996
+   "hours": 10.97,
+   "steps_expected": 16006
   },
   {
    "name": "orex_n4_K18_h3",
@@ -372,13 +372,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.46,
    "A_pred": 0.207,
-   "start": 16.35,
+   "start": 14.22,
    "equil_steps": 1000,
-   "hours": 8.26,
-   "steps_expected": 18997
+   "hours": 7.04,
+   "steps_expected": 15989
   },
   {
    "name": "orex_n4_K30_h3",
@@ -389,13 +389,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.794,
    "A_pred": 0.316,
-   "start": 12.44,
+   "start": 10.97,
    "equil_steps": 1000,
-   "hours": 10.12,
-   "steps_expected": 19006
+   "hours": 8.62,
+   "steps_expected": 15996
   },
   {
    "name": "orex_n4_K50_h3",
@@ -423,13 +423,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 3.101,
    "A_pred": 0.512,
    "start": 0.0,
    "equil_steps": 6000,
-   "hours": 21.68,
-   "steps_expected": 18994
+   "hours": 19.1,
+   "steps_expected": 15999
   },
   {
    "name": "orex_n3_K50_h3",
@@ -440,13 +440,13 @@
    "nodes": 1,
    "gpus_per_node": 3,
    "ladder": "ladders/30x4_Ld3_n3.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 2.35,
    "A_pred": 0.232,
-   "start": 9.84,
+   "start": 8.68,
    "equil_steps": 1000,
-   "hours": 13.21,
-   "steps_expected": 19006
+   "hours": 11.25,
+   "steps_expected": 16004
   },
   {
    "name": "orex_n6_K50_h3",
@@ -457,13 +457,13 @@
    "nodes": 2,
    "gpus_per_node": 3,
    "ladder": "ladders/30x4_Ld3_n6.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 2.35,
    "A_pred": 0.633,
    "start": 0.0,
    "equil_steps": 6000,
-   "hours": 16.47,
-   "steps_expected": 19000
+   "hours": 14.51,
+   "steps_expected": 15998
   },
   {
    "name": "orex_n8_K50_h3",
@@ -474,13 +474,13 @@
    "nodes": 2,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n8.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 2.35,
    "A_pred": 0.733,
    "start": 0.0,
    "equil_steps": 6000,
-   "hours": 16.47,
-   "steps_expected": 19000
+   "hours": 14.51,
+   "steps_expected": 15998
   },
   {
    "name": "orex_n4_K18_h4",
@@ -491,13 +491,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.939,
    "A_pred": 0.205,
-   "start": 11.14,
+   "start": 9.82,
    "equil_steps": 1000,
-   "hours": 10.92,
-   "steps_expected": 18995
+   "hours": 9.31,
+   "steps_expected": 16006
   },
   {
    "name": "orex_n4_K30_h4",
@@ -508,13 +508,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 2.517,
    "A_pred": 0.314,
-   "start": 7.69,
+   "start": 6.79,
    "equil_steps": 1000,
-   "hours": 14.13,
-   "steps_expected": 18995
+   "hours": 12.04,
+   "steps_expected": 16005
   },
   {
    "name": "orex_n4_K50_h4",
@@ -542,7 +542,7 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 4.78,
    "A_pred": 0.51,
    "start": 0.0,
@@ -559,13 +559,13 @@
    "nodes": 1,
    "gpus_per_node": 3,
    "ladder": "ladders/30x4_Ld3_n3.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 3.48,
    "A_pred": 0.23,
    "start": 0.0,
    "equil_steps": 6000,
-   "hours": 23.3,
-   "steps_expected": 17948
+   "hours": 21.42,
+   "steps_expected": 16003
   },
   {
    "name": "orex_n6_K50_h4",
@@ -576,13 +576,13 @@
    "nodes": 2,
    "gpus_per_node": 3,
    "ladder": "ladders/30x4_Ld3_n6.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 3.48,
    "A_pred": 0.631,
    "start": 0.0,
    "equil_steps": 6000,
-   "hours": 23.3,
-   "steps_expected": 17948
+   "hours": 21.42,
+   "steps_expected": 16003
   },
   {
    "name": "orex_n8_K50_h4",
@@ -593,13 +593,13 @@
    "nodes": 2,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n8.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 3.48,
    "A_pred": 0.732,
    "start": 0.0,
    "equil_steps": 6000,
-   "hours": 23.3,
-   "steps_expected": 17948
+   "hours": 21.42,
+   "steps_expected": 16003
   },
   {
    "name": "res_n4_K3_h0",
@@ -610,13 +610,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_reseta.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.126,
    "A_pred": 0.185,
    "start": 17.32,
    "equil_steps": 1000,
-   "hours": 6.41,
-   "steps_expected": 19014
+   "hours": 5.47,
+   "steps_expected": 16008
   },
   {
    "name": "res_n4_K5_h0",
@@ -627,13 +627,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_reseta.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.156,
    "A_pred": 0.292,
    "start": 17.32,
    "equil_steps": 1000,
-   "hours": 6.57,
-   "steps_expected": 18993
+   "hours": 5.61,
+   "steps_expected": 16003
   },
   {
    "name": "res_n4_K8_h0",
@@ -661,13 +661,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_reseta.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.276,
    "A_pred": 0.492,
-   "start": 16.61,
+   "start": 14.5,
    "equil_steps": 1000,
-   "hours": 7.24,
-   "steps_expected": 19003
+   "hours": 6.18,
+   "steps_expected": 16012
   },
   {
    "name": "res_n3_K8_h0",
@@ -678,13 +678,13 @@
    "nodes": 1,
    "gpus_per_node": 3,
    "ladder": "ladders/30x4_Ld3_n3_pinn_reseta.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.201,
    "A_pred": 0.2,
-   "start": 17.32,
+   "start": 17.05,
    "equil_steps": 1000,
-   "hours": 6.82,
-   "steps_expected": 18993
+   "hours": 5.82,
+   "steps_expected": 15995
   },
   {
    "name": "res_n6_K8_h0",
@@ -695,13 +695,13 @@
    "nodes": 2,
    "gpus_per_node": 3,
    "ladder": "ladders/30x4_Ld3_n6_pinn_reseta.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.201,
    "A_pred": 0.608,
-   "start": 9.53,
+   "start": 8.4,
    "equil_steps": 1000,
-   "hours": 6.82,
-   "steps_expected": 18993
+   "hours": 5.82,
+   "steps_expected": 15995
   },
   {
    "name": "res_n8_K8_h0",
@@ -712,13 +712,13 @@
    "nodes": 2,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n8_pinn_reseta.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.201,
    "A_pred": 0.714,
-   "start": 9.84,
+   "start": 8.68,
    "equil_steps": 1000,
-   "hours": 6.82,
-   "steps_expected": 18993
+   "hours": 5.82,
+   "steps_expected": 15995
   },
   {
    "name": "res_n4_K3_h1",
@@ -729,13 +729,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_reseta.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.149,
    "A_pred": 0.185,
    "start": 17.32,
    "equil_steps": 1000,
-   "hours": 6.53,
-   "steps_expected": 18989
+   "hours": 5.58,
+   "steps_expected": 16013
   },
   {
    "name": "res_n4_K5_h1",
@@ -746,13 +746,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_reseta.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.181,
    "A_pred": 0.292,
    "start": 17.32,
    "equil_steps": 1000,
-   "hours": 6.71,
-   "steps_expected": 18996
+   "hours": 5.73,
+   "steps_expected": 16009
   },
   {
    "name": "res_n4_K8_h1",
@@ -780,13 +780,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_reseta.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.309,
    "A_pred": 0.492,
-   "start": 16.61,
+   "start": 14.47,
    "equil_steps": 1000,
-   "hours": 7.42,
-   "steps_expected": 18993
+   "hours": 6.33,
+   "steps_expected": 15996
   },
   {
    "name": "res_n3_K8_h1",
@@ -797,13 +797,13 @@
    "nodes": 1,
    "gpus_per_node": 3,
    "ladder": "ladders/30x4_Ld3_n3_pinn_reseta.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.229,
    "A_pred": 0.2,
-   "start": 16.63,
+   "start": 14.51,
    "equil_steps": 1000,
-   "hours": 6.98,
-   "steps_expected": 19006
+   "hours": 5.95,
+   "steps_expected": 15989
   },
   {
    "name": "res_n6_K8_h1",
@@ -814,13 +814,13 @@
    "nodes": 2,
    "gpus_per_node": 3,
    "ladder": "ladders/30x4_Ld3_n6_pinn_reseta.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.229,
    "A_pred": 0.608,
-   "start": 9.37,
+   "start": 8.27,
    "equil_steps": 1000,
-   "hours": 6.98,
-   "steps_expected": 19006
+   "hours": 5.95,
+   "steps_expected": 15989
   },
   {
    "name": "res_n8_K8_h1",
@@ -831,13 +831,13 @@
    "nodes": 2,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n8_pinn_reseta.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.229,
    "A_pred": 0.714,
-   "start": 9.53,
+   "start": 8.4,
    "equil_steps": 1000,
-   "hours": 6.98,
-   "steps_expected": 19006
+   "hours": 5.95,
+   "steps_expected": 15989
   },
   {
    "name": "res_n4_K3_h2",
@@ -848,13 +848,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_reseta.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.21,
    "A_pred": 0.199,
-   "start": 16.66,
+   "start": 14.51,
    "equil_steps": 1000,
-   "hours": 6.87,
-   "steps_expected": 18993
+   "hours": 5.86,
+   "steps_expected": 15988
   },
   {
    "name": "res_n4_K5_h2",
@@ -865,13 +865,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_reseta.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.257,
    "A_pred": 0.307,
-   "start": 16.63,
+   "start": 14.51,
    "equil_steps": 1000,
-   "hours": 7.13,
-   "steps_expected": 18990
+   "hours": 6.09,
+   "steps_expected": 16011
   },
   {
    "name": "res_n4_K8_h2",
@@ -899,13 +899,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_reseta.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.446,
    "A_pred": 0.505,
-   "start": 16.35,
+   "start": 14.22,
    "equil_steps": 1000,
-   "hours": 8.18,
-   "steps_expected": 18991
+   "hours": 6.98,
+   "steps_expected": 16004
   },
   {
    "name": "res_n3_K8_h2",
@@ -916,13 +916,13 @@
    "nodes": 1,
    "gpus_per_node": 3,
    "ladder": "ladders/30x4_Ld3_n3_pinn_reseta.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.328,
    "A_pred": 0.214,
-   "start": 16.51,
+   "start": 14.47,
    "equil_steps": 1000,
-   "hours": 7.53,
-   "steps_expected": 19006
+   "hours": 6.42,
+   "steps_expected": 15996
   },
   {
    "name": "res_n6_K8_h2",
@@ -933,13 +933,13 @@
    "nodes": 2,
    "gpus_per_node": 3,
    "ladder": "ladders/30x4_Ld3_n6_pinn_reseta.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.328,
    "A_pred": 0.619,
    "start": 0.0,
    "equil_steps": 6000,
-   "hours": 9.37,
-   "steps_expected": 18993
+   "hours": 8.27,
+   "steps_expected": 16012
   },
   {
    "name": "res_n8_K8_h2",
@@ -950,13 +950,13 @@
    "nodes": 2,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n8_pinn_reseta.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.328,
    "A_pred": 0.723,
    "start": 0.0,
    "equil_steps": 6000,
-   "hours": 9.37,
-   "steps_expected": 18993
+   "hours": 8.27,
+   "steps_expected": 16012
   },
   {
    "name": "res_n4_K3_h3",
@@ -967,13 +967,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_reseta.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.311,
    "A_pred": 0.197,
-   "start": 16.61,
+   "start": 14.47,
    "equil_steps": 1000,
-   "hours": 7.43,
-   "steps_expected": 18990
+   "hours": 6.34,
+   "steps_expected": 15997
   },
   {
    "name": "res_n4_K5_h3",
@@ -984,13 +984,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_reseta.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.379,
    "A_pred": 0.304,
-   "start": 16.47,
+   "start": 14.46,
    "equil_steps": 1000,
-   "hours": 7.81,
-   "steps_expected": 18997
+   "hours": 6.66,
+   "steps_expected": 15994
   },
   {
    "name": "res_n4_K8_h3",
@@ -1018,13 +1018,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_reseta.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.649,
    "A_pred": 0.503,
-   "start": 12.7,
+   "start": 11.19,
    "equil_steps": 1000,
-   "hours": 9.31,
-   "steps_expected": 18997
+   "hours": 7.94,
+   "steps_expected": 16006
   },
   {
    "name": "res_n3_K8_h3",
@@ -1035,13 +1035,13 @@
    "nodes": 1,
    "gpus_per_node": 3,
    "ladder": "ladders/30x4_Ld3_n3_pinn_reseta.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.48,
    "A_pred": 0.212,
-   "start": 16.35,
+   "start": 14.22,
    "equil_steps": 1000,
-   "hours": 8.37,
-   "steps_expected": 18994
+   "hours": 7.14,
+   "steps_expected": 16002
   },
   {
    "name": "res_n6_K8_h3",
@@ -1052,13 +1052,13 @@
    "nodes": 2,
    "gpus_per_node": 3,
    "ladder": "ladders/30x4_Ld3_n6_pinn_reseta.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.48,
    "A_pred": 0.618,
    "start": 0.0,
    "equil_steps": 6000,
-   "hours": 10.43,
-   "steps_expected": 19005
+   "hours": 9.19,
+   "steps_expected": 15989
   },
   {
    "name": "res_n8_K8_h3",
@@ -1069,13 +1069,13 @@
    "nodes": 2,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n8_pinn_reseta.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.48,
    "A_pred": 0.721,
    "start": 0.0,
    "equil_steps": 6000,
-   "hours": 10.43,
-   "steps_expected": 19005
+   "hours": 9.19,
+   "steps_expected": 15989
   },
   {
    "name": "res_n4_K3_h4",
@@ -1086,13 +1086,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_reseta.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.484,
    "A_pred": 0.202,
-   "start": 16.35,
+   "start": 14.22,
    "equil_steps": 1000,
-   "hours": 8.39,
-   "steps_expected": 18989
+   "hours": 7.16,
+   "steps_expected": 16005
   },
   {
    "name": "res_n4_K5_h4",
@@ -1103,13 +1103,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_reseta.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.593,
    "A_pred": 0.31,
-   "start": 15.59,
+   "start": 13.74,
    "equil_steps": 1000,
-   "hours": 9.0,
-   "steps_expected": 19000
+   "hours": 7.67,
+   "steps_expected": 15994
   },
   {
    "name": "res_n4_K8_h4",
@@ -1137,13 +1137,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_reseta.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 2.026,
    "A_pred": 0.508,
-   "start": 11.14,
+   "start": 9.82,
    "equil_steps": 1000,
-   "hours": 11.41,
-   "steps_expected": 19007
+   "hours": 9.72,
+   "steps_expected": 16004
   },
   {
    "name": "res_n3_K8_h4",
@@ -1154,13 +1154,13 @@
    "nodes": 1,
    "gpus_per_node": 3,
    "ladder": "ladders/30x4_Ld3_n3_pinn_reseta.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.755,
    "A_pred": 0.217,
-   "start": 12.7,
+   "start": 11.19,
    "equil_steps": 1000,
-   "hours": 9.9,
-   "steps_expected": 19000
+   "hours": 8.44,
+   "steps_expected": 16005
   },
   {
    "name": "res_n6_K8_h4",
@@ -1171,13 +1171,13 @@
    "nodes": 2,
    "gpus_per_node": 3,
    "ladder": "ladders/30x4_Ld3_n6_pinn_reseta.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.755,
    "A_pred": 0.621,
    "start": 0.0,
    "equil_steps": 6000,
-   "hours": 12.34,
-   "steps_expected": 19005
+   "hours": 10.88,
+   "steps_expected": 16010
   },
   {
    "name": "res_n8_K8_h4",
@@ -1188,13 +1188,13 @@
    "nodes": 2,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n8_pinn_reseta.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.755,
    "A_pred": 0.724,
    "start": 0.0,
    "equil_steps": 6000,
-   "hours": 12.34,
-   "steps_expected": 19005
+   "hours": 10.88,
+   "steps_expected": 16010
   },
   {
    "name": "class_n4_K6_h0",
@@ -1205,13 +1205,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_class.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.792,
    "A_pred": 0.207,
-   "start": 12.44,
+   "start": 10.97,
    "equil_steps": 1000,
-   "hours": 10.11,
-   "steps_expected": 19008
+   "hours": 8.61,
+   "steps_expected": 15995
   },
   {
    "name": "class_n4_K9_h0",
@@ -1222,13 +1222,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_class.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.66,
    "A_pred": 0.294,
-   "start": 12.7,
+   "start": 11.19,
    "equil_steps": 1000,
-   "hours": 9.37,
-   "steps_expected": 18995
+   "hours": 7.99,
+   "steps_expected": 16002
   },
   {
    "name": "class_n4_K15_h0",
@@ -1256,13 +1256,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_class.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.584,
    "A_pred": 0.501,
-   "start": 15.59,
+   "start": 13.74,
    "equil_steps": 1000,
-   "hours": 8.95,
-   "steps_expected": 18999
+   "hours": 7.63,
+   "steps_expected": 16000
   },
   {
    "name": "class_n3_K15_h0",
@@ -1273,13 +1273,13 @@
    "nodes": 1,
    "gpus_per_node": 3,
    "ladder": "ladders/30x4_Ld3_n3_pinn_class.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.396,
    "A_pred": 0.211,
-   "start": 16.47,
+   "start": 14.46,
    "equil_steps": 1000,
-   "hours": 7.91,
-   "steps_expected": 19011
+   "hours": 6.74,
+   "steps_expected": 15994
   },
   {
    "name": "class_n6_K15_h0",
@@ -1290,13 +1290,13 @@
    "nodes": 2,
    "gpus_per_node": 3,
    "ladder": "ladders/30x4_Ld3_n6_pinn_class.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.396,
    "A_pred": 0.617,
    "start": 0.0,
    "equil_steps": 6000,
-   "hours": 9.84,
-   "steps_expected": 18988
+   "hours": 8.68,
+   "steps_expected": 15997
   },
   {
    "name": "class_n8_K15_h0",
@@ -1307,13 +1307,13 @@
    "nodes": 2,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n8_pinn_class.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.396,
    "A_pred": 0.721,
    "start": 0.0,
    "equil_steps": 6000,
-   "hours": 9.84,
-   "steps_expected": 18988
+   "hours": 8.68,
+   "steps_expected": 15997
   },
   {
    "name": "class_n4_K6_h1",
@@ -1324,13 +1324,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_class.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.818,
    "A_pred": 0.207,
-   "start": 12.34,
+   "start": 10.88,
    "equil_steps": 1000,
-   "hours": 10.25,
-   "steps_expected": 19000
+   "hours": 8.74,
+   "steps_expected": 16009
   },
   {
    "name": "class_n4_K9_h1",
@@ -1341,13 +1341,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_class.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.689,
    "A_pred": 0.294,
-   "start": 12.7,
+   "start": 11.19,
    "equil_steps": 1000,
-   "hours": 9.53,
-   "steps_expected": 18992
+   "hours": 8.13,
+   "steps_expected": 16008
   },
   {
    "name": "class_n4_K15_h1",
@@ -1375,13 +1375,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_class.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.629,
    "A_pred": 0.501,
-   "start": 14.95,
+   "start": 12.98,
    "equil_steps": 1000,
-   "hours": 9.2,
-   "steps_expected": 18999
+   "hours": 7.84,
+   "steps_expected": 15994
   },
   {
    "name": "class_n3_K15_h1",
@@ -1392,13 +1392,13 @@
    "nodes": 1,
    "gpus_per_node": 3,
    "ladder": "ladders/30x4_Ld3_n3_pinn_class.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.431,
    "A_pred": 0.211,
-   "start": 16.47,
+   "start": 14.35,
    "equil_steps": 1000,
-   "hours": 8.1,
-   "steps_expected": 18999
+   "hours": 6.91,
+   "steps_expected": 16006
   },
   {
    "name": "class_n6_K15_h1",
@@ -1409,13 +1409,13 @@
    "nodes": 2,
    "gpus_per_node": 3,
    "ladder": "ladders/30x4_Ld3_n6_pinn_class.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.431,
    "A_pred": 0.617,
    "start": 0.0,
    "equil_steps": 6000,
-   "hours": 10.09,
-   "steps_expected": 19006
+   "hours": 8.89,
+   "steps_expected": 15987
   },
   {
    "name": "class_n8_K15_h1",
@@ -1426,13 +1426,13 @@
    "nodes": 2,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n8_pinn_class.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.431,
    "A_pred": 0.721,
    "start": 0.0,
    "equil_steps": 6000,
-   "hours": 10.09,
-   "steps_expected": 19006
+   "hours": 8.89,
+   "steps_expected": 15987
   },
   {
    "name": "class_n4_K6_h2",
@@ -1443,13 +1443,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_class.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.901,
    "A_pred": 0.221,
-   "start": 12.34,
+   "start": 10.88,
    "equil_steps": 1000,
-   "hours": 10.71,
-   "steps_expected": 18997
+   "hours": 9.13,
+   "steps_expected": 16005
   },
   {
    "name": "class_n4_K9_h2",
@@ -1460,13 +1460,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_class.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.795,
    "A_pred": 0.309,
-   "start": 12.44,
+   "start": 10.97,
    "equil_steps": 1000,
-   "hours": 10.12,
-   "steps_expected": 18995
+   "hours": 8.63,
+   "steps_expected": 16007
   },
   {
    "name": "class_n4_K15_h2",
@@ -1494,13 +1494,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_class.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.85,
    "A_pred": 0.514,
-   "start": 12.34,
+   "start": 10.88,
    "equil_steps": 1000,
-   "hours": 10.43,
-   "steps_expected": 19004
+   "hours": 8.89,
+   "steps_expected": 16007
   },
   {
    "name": "class_n3_K15_h2",
@@ -1511,13 +1511,13 @@
    "nodes": 1,
    "gpus_per_node": 3,
    "ladder": "ladders/30x4_Ld3_n3_pinn_class.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.583,
    "A_pred": 0.226,
-   "start": 15.59,
+   "start": 13.74,
    "equil_steps": 1000,
-   "hours": 8.94,
-   "steps_expected": 18989
+   "hours": 7.63,
+   "steps_expected": 16010
   },
   {
    "name": "class_n6_K15_h2",
@@ -1528,13 +1528,13 @@
    "nodes": 2,
    "gpus_per_node": 3,
    "ladder": "ladders/30x4_Ld3_n6_pinn_class.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.583,
    "A_pred": 0.628,
    "start": 0.0,
    "equil_steps": 6000,
-   "hours": 11.14,
-   "steps_expected": 18993
+   "hours": 9.82,
+   "steps_expected": 15991
   },
   {
    "name": "class_n8_K15_h2",
@@ -1545,13 +1545,13 @@
    "nodes": 2,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n8_pinn_class.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.583,
    "A_pred": 0.729,
    "start": 0.0,
    "equil_steps": 6000,
-   "hours": 11.14,
-   "steps_expected": 18993
+   "hours": 9.82,
+   "steps_expected": 15991
   },
   {
    "name": "class_n4_K6_h3",
@@ -1562,13 +1562,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_class.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 2.033,
    "A_pred": 0.219,
-   "start": 11.14,
+   "start": 9.82,
    "equil_steps": 1000,
-   "hours": 11.44,
-   "steps_expected": 18992
+   "hours": 9.75,
+   "steps_expected": 15999
   },
   {
    "name": "class_n4_K9_h3",
@@ -1579,13 +1579,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_class.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.958,
    "A_pred": 0.306,
-   "start": 11.14,
+   "start": 9.82,
    "equil_steps": 1000,
-   "hours": 11.03,
-   "steps_expected": 19004
+   "hours": 9.4,
+   "steps_expected": 16007
   },
   {
    "name": "class_n4_K15_h3",
@@ -1613,13 +1613,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_class.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 2.165,
    "A_pred": 0.512,
-   "start": 10.09,
+   "start": 8.89,
    "equil_steps": 1000,
-   "hours": 12.18,
-   "steps_expected": 19003
+   "hours": 10.37,
+   "steps_expected": 15993
   },
   {
    "name": "class_n3_K15_h3",
@@ -1630,13 +1630,13 @@
    "nodes": 1,
    "gpus_per_node": 3,
    "ladder": "ladders/30x4_Ld3_n3_pinn_class.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.807,
    "A_pred": 0.223,
-   "start": 12.34,
+   "start": 10.88,
    "equil_steps": 1000,
-   "hours": 10.19,
-   "steps_expected": 19002
+   "hours": 8.68,
+   "steps_expected": 15993
   },
   {
    "name": "class_n6_K15_h3",
@@ -1647,13 +1647,13 @@
    "nodes": 2,
    "gpus_per_node": 3,
    "ladder": "ladders/30x4_Ld3_n6_pinn_class.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.807,
    "A_pred": 0.626,
    "start": 0.0,
    "equil_steps": 6000,
-   "hours": 12.7,
-   "steps_expected": 19002
+   "hours": 11.19,
+   "steps_expected": 15994
   },
   {
    "name": "class_n8_K15_h3",
@@ -1664,13 +1664,13 @@
    "nodes": 2,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n8_pinn_class.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.807,
    "A_pred": 0.728,
    "start": 0.0,
    "equil_steps": 6000,
-   "hours": 12.7,
-   "steps_expected": 19002
+   "hours": 11.19,
+   "steps_expected": 15994
   },
   {
    "name": "class_n4_K6_h4",
@@ -1681,13 +1681,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_class.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 2.268,
    "A_pred": 0.224,
-   "start": 9.84,
+   "start": 8.68,
    "equil_steps": 1000,
-   "hours": 12.75,
-   "steps_expected": 19000
+   "hours": 10.86,
+   "steps_expected": 16000
   },
   {
    "name": "class_n4_K9_h4",
@@ -1698,13 +1698,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_class.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 2.253,
    "A_pred": 0.311,
-   "start": 10.09,
+   "start": 8.89,
    "equil_steps": 1000,
-   "hours": 12.67,
-   "steps_expected": 19005
+   "hours": 10.79,
+   "steps_expected": 16001
   },
   {
    "name": "class_n4_K15_h4",
@@ -1732,13 +1732,13 @@
    "nodes": 1,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n4_pinn_class.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 2.766,
    "A_pred": 0.516,
    "start": 0.0,
    "equil_steps": 6000,
-   "hours": 19.36,
-   "steps_expected": 19002
+   "hours": 17.05,
+   "steps_expected": 15995
   },
   {
    "name": "class_n3_K15_h4",
@@ -1749,13 +1749,13 @@
    "nodes": 1,
    "gpus_per_node": 3,
    "ladder": "ladders/30x4_Ld3_n3_pinn_class.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 2.224,
    "A_pred": 0.228,
-   "start": 10.09,
+   "start": 8.89,
    "equil_steps": 1000,
-   "hours": 12.51,
-   "steps_expected": 19007
+   "hours": 10.65,
+   "steps_expected": 15996
   },
   {
    "name": "class_n6_K15_h4",
@@ -1766,13 +1766,13 @@
    "nodes": 2,
    "gpus_per_node": 3,
    "ladder": "ladders/30x4_Ld3_n6_pinn_class.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 2.224,
    "A_pred": 0.63,
    "start": 0.0,
    "equil_steps": 6000,
-   "hours": 15.59,
-   "steps_expected": 18992
+   "hours": 13.74,
+   "steps_expected": 15998
   },
   {
    "name": "class_n8_K15_h4",
@@ -1783,13 +1783,13 @@
    "nodes": 2,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n8_pinn_class.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 2.224,
    "A_pred": 0.731,
    "start": 0.0,
    "equil_steps": 6000,
-   "hours": 15.59,
-   "steps_expected": 18992
+   "hours": 13.74,
+   "steps_expected": 15998
   },
   {
    "name": "rex_n12",
@@ -1868,13 +1868,13 @@
    "nodes": 2,
    "gpus_per_node": 3,
    "ladder": "ladders/30x4_Ld3_n6_pinn_reseta.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.086,
    "A_pred": 0.228,
-   "start": 10.43,
+   "start": 9.19,
    "equil_steps": 1000,
-   "hours": 6.18,
-   "steps_expected": 18988
+   "hours": 5.28,
+   "steps_expected": 16005
   },
   {
    "name": "trex-res_n8",
@@ -1885,13 +1885,13 @@
    "nodes": 2,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n8_pinn_reseta.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.086,
    "A_pred": 0.389,
-   "start": 10.43,
+   "start": 9.19,
    "equil_steps": 1000,
-   "hours": 6.18,
-   "steps_expected": 18988
+   "hours": 5.28,
+   "steps_expected": 16005
   },
   {
    "name": "trex-res_n12",
@@ -1902,13 +1902,13 @@
    "nodes": 3,
    "gpus_per_node": 4,
    "ladder": "ladders/30x4_Ld3_n12_pinn_reseta.json",
-   "steps_target": 19000,
+   "steps_target": 16000,
    "s_per_step": 1.086,
    "A_pred": 0.584,
    "start": 0.0,
    "equil_steps": 6000,
-   "hours": 7.69,
-   "steps_expected": 18994
+   "hours": 6.79,
+   "steps_expected": 16011
   }
  ]
 }

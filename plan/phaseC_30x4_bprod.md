@@ -58,15 +58,15 @@ acceptances were measured on the pilots' n4 ladder; on the PINN ladders they sho
   steps, as seen for TREX class at 8^4): + 0.065 s per K below 15 in the model. REX: 1.03 s/step.
 
 ## Lengths and expected error on tau_int(Q^2)
-- O-REX, NEO-REX, TREX: **19k measured steps**; the centres (n4 at the central K, every h, every method)
-  **60k**, or until the end of the job for the costly ones (O-REX K50 h2-h4 and K77 h4: 11k-41k).
+- O-REX, NEO-REX, TREX: **16k measured steps**; the centres (n4 at the central K, every h, every method)
+  **60k**, or until the end of the job for the costly ones (O-REX K50 h2-h4: 18k-41k; class K15 h3-h4,
+  residual K8 h4: 31k-50k). O-REX n4 K77 h4 (4.78 s/step) runs the whole job too: ~11k of its 16k.
 - REX: **50k measured steps**. Its tau should be of the order of the DEO round trip, 2 (n-1) / A ~
   90-140 steps, so 50k steps are 150-500 tau.
 - The pilots give tau_int(Q^2) >= 55 steps for O-REX n4 K50 (window 300, still rising): the
   autocorrelation falls to ~0.2 within 10 steps, then a tail of 0.1-0.25 beyond 100 steps. If the tail
   decays in 150-300 steps, the Gamma window must reach 1000-1500 steps and, with 16 chains, the error
-  on tau is **~10-14% at 19k steps** and **6-8% at 60k**.
-- A run that needs more statistics continues with `--resume` in a later job (same command).
+  on tau is **~12-15% at 16k steps** and **6-8% at 60k**.
 
 ## Equilibration of the topology
 - 220 HB+OR sweeps without swaps from cold links equilibrate the plaquette (0.63063 from the first steps
@@ -85,10 +85,10 @@ acceptances were measured on the pilots' n4 ladder; on the PINN ladders they sho
   of the kept part equal within errors) before tau is computed.
 
 ## Packing
-- One 24-h job, **88 nodes**: 1996 of 2112 node-h used (94%); 48 runs start at time 0 from cold links, the
-  other 64 inherit. With the measured costs one job would need 95 nodes to finish every run: at 88, 31 runs
-  reach the deadline with 82-100% of their measured steps (median 89%, ~17k), keep their resume checkpoint
-  and can be completed by a later job (26 node-h). List scheduling: the pending run with the most node-hours that fits starts as soon as
+- One 24-h job, **88 nodes**: 1827 of 2112 node-h used (87%); 48 runs start at time 0 from cold links, the
+  other 64 inherit. With the costs of the rehearsal every 16k run finishes inside the job, the last one ~15
+  min before the deadline (19k left 31 runs at 82-100% of their steps; fixing the slow class flow at small K
+  would not change this: 16.25k either way). List scheduling: the pending run with the most node-hours that fits starts as soon as
   enough nodes are free. n3 and n6 use 3 GPUs per node.
 - Every run stops by itself 40 min before the end of the job (`--max-run-minutes`) with a resume
   checkpoint and an export; a run that cannot finish starts only with at least 1 h left. `--no-kill`
@@ -153,6 +153,7 @@ How to run, follow and continue the job, with every setting: `plan/phaseC_30x4_R
 - One bprod job, submitted by Roberto, within 88 nodes.
 - All patches for every run; the patch is never chosen before tau_int(Q^2) is measured.
 - REX, O-REX, NEO-REX residual and NEO-REX smearing class; TREX with the residual (one flow layer).
-- Long centres; REX 50k steps (100k was too many); 19k measured steps per run (fits 88 nodes).
+- Long centres; REX 50k steps (100k was too many); 16k measured steps per run, so that every run finishes
+  inside one 88-node job with the measured costs (19k did not).
 - Later runs on the same nodes start from the configurations of the run before (user's idea); only the
   first run on each set of nodes equilibrates from cold links.

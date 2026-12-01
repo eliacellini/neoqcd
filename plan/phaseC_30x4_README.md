@@ -21,8 +21,9 @@ settings.
 4. **Follow it:** `reports/output_neoqcd-phaseC_<job>` has one line per start and end of a run;
    `reports/phaseC_30x4/scheduler_state_<job>.json` lists running, finished and pending runs; the log of each
    run is `reports/phaseC_30x4/logs/<run>.out`.
-5. **Continue:** the same `sbatch` again. Finished runs are skipped, runs stopped by the end of the job
-   continue from their resume checkpoint, runs not started yet start.
+5. **One job does it all.** In the plan every run finishes inside the 24 h (below). The same `sbatch` again
+   is only for runs that failed (a dead node, for instance): finished runs are skipped, stopped ones resume.
+   Do not submit 88 nodes again for a few runs without asking.
 
 Do not change the run list or the settings between jobs of the campaign: a resumed run refuses arguments
 that differ from those it started with.
@@ -34,17 +35,18 @@ step, start time and length). Run names: `<method>_n<n_rep>_K<K>_h<h>`, `rex_n<n
 
 | method | runs | n_rep | K (protocol steps) | patch h | measured steps |
 |---|---|---|---|---|---|
-| O-REX (`orex`) | 35 | 4; and 3, 6, 8 at K50 | 18, 30, **50**, 77 | 0..4 | 19k; K50 n4: 60k |
-| NEO-REX residual (`res`) | 35 | 4; and 3, 6, 8 at K8 | 3, 5, **8**, 13 | 0..4 | 19k; K8 n4: 60k |
-| NEO-REX smearing class (`class`) | 35 | 4; and 3, 6, 8 at K15 | 6, 9, **15**, 24 | 0..4 | 19k; K15 n4: 60k |
+| O-REX (`orex`) | 35 | 4; and 3, 6, 8 at K50 | 18, 30, **50**, 77 | 0..4 | 16k; K50 n4: 60k |
+| NEO-REX residual (`res`) | 35 | 4; and 3, 6, 8 at K8 | 3, 5, **8**, 13 | 0..4 | 16k; K8 n4: 60k |
+| NEO-REX smearing class (`class`) | 35 | 4; and 3, 6, 8 at K15 | 6, 9, **15**, 24 | 0..4 | 16k; K15 n4: 60k |
 | REX (`rex`) | 4 | 12, 16, 20, 24 | - | - | 50k |
-| TREX residual (`trex-res`) | 3 | 6, 8, 12 | 1 | - | 19k |
+| TREX residual (`trex-res`) | 3 | 6, 8, 12 | 1 | - | 16k |
 
 - One rung per GPU; n3 and n6 run with 3 GPUs per node (one GPU idle), the others on whole nodes:
   n3, n4 on 1 node, n6 and n8 on 2, n12 on 3, n16 on 4, n20 on 5, n24 on 6.
-- The 60k runs (centres) that cannot finish in the job stop at its end and continue in the next one. With
-  the measured costs, 31 of the 19k runs also reach the end of the 88-node job with 82-100% of their steps
-  (median ~17k); they keep their resume checkpoint, and a later job (same command) completes them if wanted.
+- With the costs measured in the rehearsal every 16k run finishes inside the job (the last one ~15 min before
+  the deadline). The centres (60k) run until the end of the job: the cheap ones finish, the costly ones (O-REX
+  K50 h2-h4, class K15 h3-h4, residual K8 h4) stop at the deadline with 18k-45k steps. Like them, O-REX n4
+  K77 h4 (4.78 s/step, the most expensive point) runs the whole job and gets ~11k of its 16k steps.
 - **REX runs as O-REX with K = 1** (`--algorithm orex --orex-protocol-steps 1`): with the protocol updating
   only the interior points, K = 1 has no update inside the swap, and the work is the exact REX action
   difference, computed on the box. Do not use `--algorithm pt` at 30^4: it computes n_rep whole-lattice
