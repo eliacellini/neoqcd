@@ -60,7 +60,8 @@ at 4^4, β = 1.0, κ = 0.1 and at 8^4, β = 5.6, κ = 0.153 (§5b).
   comparison with Grid. The 4^4 and 8^4 κ = 0.153 openQCD comparisons are done (§5b).
 - CUDA: `main_hmc.py` (reference and `--fast`) and the SNF/REX drivers (reference) have run on an
   A100; the fast path outside `main_hmc.py` (QCDAction/NE-MCMC/SNF/REX, `--fast` in the SNF and REX
-  drivers) is tested on the CPU only.
+  drivers) is tested on the CPU only, except the single-process REX driver with the fused kernels
+  (A100, ladder pilot of §5).
 - A line-of-constant-physics protocol. The β protocols at fixed κ are algorithmic only, since
   the quark mass changes. The β interval (5.45 → 5.6) is open until t0 is measured.
 
@@ -547,6 +548,40 @@ kind, residual={...})`; the pure-gauge `ResidualCouplingLayer`, SU(3) only).
 - `job/debug_rex_fermions.sh`: 4^4, β = 5.6, κ = 0.153, a 2-link line defect, ladder bc = 0, 0.5, 1,
   4 ladders, DEO swaps with translation, 50 + 200 steps. It starts from the SNF nemcmc pool if
   present. `--fast`, directory ending in `_fast` (as `job/debug_rex_fermions_distributed.sh`).
+- `job/debug_rex_fermions_ladder.sh` (4 A100, one single-process run per GPU, `--kernel cuda
+  --md-kernels all`): 8^4, β = 5.6, κ = 0.153, cube defect L_d = 2 (N2 = 10 rungs) and L_d = 3
+  (N3 = 14 rungs) at time slice 4, corner 3, 2 ladders per run, τ = 1 (8 × 4 Omelyan), DEO swaps,
+  translation; start from the thermalised w8f / w8 configurations (`--start-repeat`). MODE=ladder:
+  uniform ladders (two seeds per L_d) for a fraction of the job, `main/optimal_ladder.py` on them
+  (variance metric, pooled seeds), then the same runs on the optimal ladders until the end, each
+  from the final configurations of its uniform run; MODE=extend resumes RUNS. A summary per run is
+  printed at the end. It also runs as the command of `job/debug_tests_fermions.sh`.
+  - Pilot (job 65398036, 28 November, MODE=ladder). Uniform ladders: 40 + 572-575 steps (L_d = 2)
+    and 40 + 438-448 steps (L_d = 3) per seed; optimal ladders: 20 + 652-655 and 20 + 512-514
+    steps. Errors of acceptances are binomial, of round-trip rates Poisson; both seeds pooled.
+  - Cost: 1.15-1.17 s per step at L_d = 2 (20 replicas, 0.058 s per replica-trajectory) and
+    1.46-1.49 s at L_d = 3 (28 replicas, 0.053 s), the same on both ladders; 18 solves and
+    2555-2624 CG iterations per step. HMC acceptance 0.915-0.920; ⟨e^{−ΔH}⟩ is 1 within its error
+    (±0.002) in every run.
+  - Λ (variance metric) is 10.87(6) at L_d = 2 and 19.00(9) at L_d = 3 from the uniform runs; the
+    optimal-ladder runs give 10.82-10.86 and 18.94-19.05.
+  - Swap acceptance per edge. L_d = 2: uniform 0.56(1) at bc = 0 down to 0.28(1) at bc 0.67-0.78;
+    optimal 0.37(1)-0.41(1), mean 0.39 (predicted 0.393). L_d = 3: uniform 0.58(2) down to
+    0.13(1) at bc 0.69-0.77; optimal 0.27(1)-0.32(1), mean 0.30 (predicted 0.301). The optimal
+    ladder flattens the acceptance as predicted, at no extra cost per step.
+  - Round trips per walker-step. L_d = 2: uniform 1.44(25)e-3 (33 in 22940), optimal
+    1.42(23)e-3 (37 in 26140). The DEO rate 1/(2 + 2 Σ (1 − a)/a) per ladder (Syed et al. 2021,
+    from the measured acceptances a) predicts 3.1e-3 and 3.3e-3, i.e. a round trip every 320 and
+    300 steps: runs of about two round trips lose the first and the last partial trip, and the
+    predicted 6% gain is below their resolution. L_d = 3: one round trip in each pair of runs; the
+    predicted round-trip times, 1100 steps (uniform) and 890 steps (optimal, 24% faster), are
+    longer than the runs. τ_int of a walker's rung index: 43(12)-54(16) steps at L_d = 2 and
+    101(20)-131(23) at L_d = 3, the same on both ladders.
+  - Top (periodic) rung plaquette: the eight runs give 0.56615(13) (mean, error from their
+    scatter; their single-run Gamma errors give χ²/dof = 29/7, so they are about 2× too small for
+    runs of this length), against w8f 0.56626(14).
+  - Not settled: whether the optimal ladder shortens the round trips. That needs runs of several
+    predicted round-trip times (L_d = 3: about 5000 steps, 2 GPU-hours per run).
 
 ## 5b. Fast path (`fast.py`; `--fast` in all Wilson drivers; `QCDAction(..., fast=True)`)
 
@@ -792,8 +827,8 @@ addresses that.
   (`QCDAction(fast=True, kernel=..., md_kernels=...)`, `main_rex_fermions.py --kernel --md-kernels`);
   not DD-HMC, Hasenbusch, staggered, the SNF driver or the distributed REX driver; the kernels are
   not autograd functions (the SNF layers keep the torch code). The CUDA build runs on the A100
-  (unit-test twins, the main_hmc twin, the trajectory rows above, the w8f validation below); it is
-  also checked by the clang CUDA front end and by the CPU emulation.
+  (unit-test twins, the main_hmc twin, the trajectory rows above, the w8f validation below, the
+  REX ladder pilot of §5); it is also checked by the clang CUDA front end and by the CPU emulation.
 
 **Validation against openQCD 2.4.3** (Wilson N_f = 2, c_sw = 0, antiperiodic quarks; openQCD
 plaquette = 3 × ours, converted):
@@ -1392,12 +1427,14 @@ builds samples the pure-gauge target.
   touch the defect, so this is O(n_rungs·V) work that could be restricted to the defect halo.
   It is cheap compared with a solve, but it scales with V.
 - **`rex.py` on CUDA.** `FermionREX` is device-safe (bookkeeping and swap uniforms on the CPU,
-  table moved there), but untested on a GPU. The distributed path (`FermionREXTarget`) is tested
-  only on Gloo/CPU.
+  table moved there); it has run on an A100 in the single-process driver (with `--fast --kernel
+  cuda --md-kernels all` in the ladder pilot of §5). The distributed path (`FermionREXTarget`) is
+  tested only on Gloo/CPU.
 - **Hasenbusch.** On 2D 4×4 the two-term HMC gives no cost saving at equal acceptance; the
   choice of κ' and of the layout is to be measured on 4^4/8^4. Not yet wired into the drivers.
 - **CUDA in general.** `main_hmc.py` (reference and `--fast`) and the SNF/REX drivers (reference)
-  have run on a GPU (A100); the fast path in the SNF/REX drivers has not yet.
+  have run on a GPU (A100); the fast path has run in the single-process REX driver (fused kernels,
+  §5), not yet in the SNF driver.
   Generators must be on the device (`torch.Generator(device=U.device)`). `stats["acceptance"]` syncs once per trajectory.
 - **Exact tools.** `ExactMetropolis` recomputes a dense determinant per proposal, which is
   practical only up to about 2^3×4 in a unit test. Exact log det on 4^4 even-odd is 1536² and
