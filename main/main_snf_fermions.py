@@ -737,8 +737,11 @@ def fermion_kwargs(args):
     return kw
 
 
-def start_links(args, geometry, device, batch, beta0, kappa0, bc0):
-    """Links from --start-config (checked against the couplings) or a cold start; (U, source)."""
+def start_links(args, geometry, device, batch, beta0, kappa0, bc0, repeat=False):
+    """Links from --start-config (checked against the couplings) or a cold start; (U, source).
+
+    A checkpoint with fewer configurations than `batch` is refused unless `repeat` (main_rex_fermions.py
+    --start-repeat): entry b then takes configuration b mod n of the n in the checkpoint."""
     if args.start_config is None:
         return SUN_identity(geometry.link_shape(batch)[:-1], dtype=torch.cdouble, device=device), "cold"
     U, meta, _ = load_state(args.start_config, device=device)
@@ -753,8 +756,12 @@ def start_links(args, geometry, device, batch, beta0, kappa0, bc0):
         raise SystemExit(f"--start-config couplings beta={meta['beta']} {name}={meta[name]} "
                          f"time_sign={meta['time_sign']} (bc = 1) differ from the initial ones "
                          f"beta={beta0} {name}={kappa0} bc={bc0} time_sign={args.time_sign}")
-    if U.shape[0] < batch:
-        raise SystemExit(f"--start-config holds {U.shape[0]} configurations, {batch} needed")
+    n = U.shape[0]
+    if n < batch and not repeat:
+        raise SystemExit(f"--start-config holds {n} configurations, {batch} needed")
+    if n < batch:
+        index = torch.arange(batch, device=U.device) % n
+        return U[index].clone(), f"{args.start_config} (trajectory {meta['trajectory']}, {n} configurations repeated)"
     return U[:batch].clone(), f"{args.start_config} (trajectory {meta['trajectory']})"
 
 

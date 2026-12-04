@@ -58,6 +58,28 @@ Output directory (--out, default output/rex_fermions/<auto name>):
 --max-outer) and --on-unconverged are those of main_snf_fermions.py: the replicas use
 `QCDAction(fast=True)`; the fast settings are in run_meta.json and in the resume key.
 
+Fused kernels (as main_hmc.py): --kernel auto|cuda|cpu|loop|off (default off; needs --fast, Wilson)
+runs the hop through `fused.FusedTwoFlavourWilson`, --link-layout soa|site its link layout, and
+--md-kernels none|all|<comma list of gauge_force, update, fermion_force, cg> (needs --kernel cuda,
+cpu or auto) the rest of the trajectory through `fused_hmc` on the hop's compiled target:
+`QCDAction(fast=True, kernel=..., md_kernels=..., md_target=...)` and, with "update",
+`fused_hmc.FusedHMC` (`rex.FermionREXTarget.hmc`). The same physics to rounding (dH, accept and swap
+decisions), not bitwise. Resolution and fallbacks are main_hmc.py's (`resolve_fused_kernel`,
+`resolve_md_kernels`: an explicit cuda / cpu that cannot be used is a SystemExit, "auto" falls back
+with a WARNING line); the records are in run_meta.json ("run"."fused_kernel", "run"."md_kernels").
+With --kernel the request and what it resolved to (hop and MD target) are in the resume key, so a
+resume where "auto" resolves otherwise is refused; runs without --kernel keep their old key.
+
+Start: --start-config (a main_hmc.py or main_rex_fermions.py checkpoint prefix at the run's beta,
+kappa, time_sign; bc = 1) gives the first B = n_rungs * n_chains configurations; a checkpoint with
+fewer is refused unless --start-repeat (entry b takes configuration b mod n: the copies sit on
+different rungs or chains and decorrelate during --therm). Default: cold start.
+
+--max-run-minutes T stops before the step that would end after T minutes from the start of the
+process (1.5 x the mean step time of this session as the margin), with a checkpoint (not finished:
+a resubmission with --resume continues; the history and summary cover the steps done), as in
+main_rex_fermions_distributed.py.
+
 Two generators: the run generator (on the device: pseudofermions, momenta, Metropolis, translation)
 and a CPU generator for the swap uniforms, passed to `FermionREX(swap_generator=...)` (which keeps
 labels, swaps and history on the CPU, so the driver also runs on CUDA). Seeds
@@ -87,7 +109,14 @@ for _p in (ROOT / "src", ROOT / "main"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from main_hmc import _sync, choose_device  # noqa: E402
+from main_hmc import (  # noqa: E402
+    _sync,
+    choose_device,
+    fused_kernel_log_line,
+    resolve_fused_kernel,
+    resolve_md_kernels,
+    resolved_kernels,
+)
 from main_snf_fermions import (  # noqa: E402
     SolveMonitor,
     _log,
@@ -116,6 +145,8 @@ from neoqcd.fermions.io import (  # noqa: E402
     restore_generator,
     save_state,
 )
+from neoqcd.fermions import fused as fused_mod  # noqa: E402
+from neoqcd.fermions import fused_hmc as fused_hmc_mod  # noqa: E402
 from neoqcd.fermions._gauge import parse_ladder, validate_ladder  # noqa: E402
 from neoqcd.fermions.lattice import Geometry  # noqa: E402
 from neoqcd.fermions.rex import STREAM_GLOBAL, STREAM_RUN, STREAM_SWAP, FermionREX, derived_seed  # noqa: E402
@@ -138,6 +169,7 @@ OBS_FIELDS = (
 )
 
 STATE_NAME = "checkpoint"
+RUN_T0 = time.time()  # process start: the clock of --max-run-minutes (reset by main())
 HISTORY_NAMES = ("labels", "plaquette", "trajectory_labels", "exp_minus_dH", "defect_action")
 
 
@@ -153,8 +185,22 @@ def parse_args(argv=None):
     p.add_argument("--checkpoint-every", type=int, default=50)
     p.add_argument("--gamma-S", type=float, default=2.0)
     p.add_argument("--out", type=str, default=None)
+    p.add_argument("--start-repeat", action="store_true",
+                   help="With --start-config: reuse its configurations cyclically when it holds fewer than "
+                        "n_rungs * n_chains (entry b takes configuration b mod n).")
+    p.add_argument("--log-every", type=int, default=0,
+                   help="Progress line every k steps (0: about 20 lines per run, the old rule).")
+    p.add_argument("--max-run-minutes", type=float, default=0.0,
+                   help="Stop before the step that would end after this many minutes (1.5 x mean step time), "
+                        "with a checkpoint; 0 = off.")
+    add_kernel_args(p)
     args = p.parse_args(argv)
     validate_common(args)
+    validate_kernels(args)
+    if args.start_repeat and args.start_config is None:
+        raise SystemExit("--start-repeat needs --start-config")
+    if args.max_run_minutes < 0 or args.log_every < 0:
+        raise SystemExit("--max-run-minutes and --log-every must be >= 0")
     if (args.ladder is None) == (args.n_rep is None):
         raise SystemExit("give exactly one of --ladder (--ladder-file) and --n-rep")
     if args.ladder is None and args.n_rep < 2:
@@ -184,6 +230,58 @@ def add_rex_args(p):
                    help="Alias of --defect-time-slice (main_pt_obc.py name).")
     p.add_argument("--space-slice", dest="defect_space_slice", type=int, default=argparse.SUPPRESS,
                    help="Alias of --defect-space-slice (main_pt_obc.py name).")
+
+
+def add_kernel_args(p):
+    """--kernel, --link-layout, --md-kernels: the fused kernels of main_hmc.py (module doc)."""
+    p.add_argument("--kernel", choices=("auto", "cuda", "cpu", "loop", "off"), default="off",
+                   help="With --fast, Wilson: fused hop kernel (neoqcd.fermions.fused); off (default) = the "
+                        "--fast operator.")
+    p.add_argument("--link-layout", choices=fused_mod.LINK_LAYOUTS, default=None,
+                   help=f"With --kernel: link layout of the compiled kernel (default {fused_mod.DEFAULT_LINK_LAYOUT}).")
+    p.add_argument("--md-kernels", default=None,
+                   help="With --kernel cuda|cpu|auto: fused kernels for the rest of the trajectory "
+                        "(neoqcd.fermions.fused_hmc): none (default), all, or a comma list of "
+                        f"{', '.join(fused_hmc_mod.MD_COMPONENTS)}.")
+
+
+def validate_kernels(args):
+    """The rules of main_hmc.py for --kernel / --link-layout / --md-kernels; args.md_kernels becomes a
+    list of components (empty without the option)."""
+    if args.kernel != "off":
+        if args.fermions != "wilson":
+            raise SystemExit("--kernel is for --fermions wilson (the fused kernel is Wilson only)")
+        if not args.fast:
+            raise SystemExit("--kernel needs --fast")
+        args.link_layout = fused_mod.DEFAULT_LINK_LAYOUT if args.link_layout is None else args.link_layout
+    elif args.link_layout is not None:
+        raise SystemExit("--link-layout needs --kernel")
+    try:
+        md = fused_hmc_mod.parse_md_kernels(args.md_kernels)
+    except ValueError as exc:
+        raise SystemExit(f"--md-kernels: {exc}")
+    if md and args.kernel in ("off", "loop"):
+        raise SystemExit("--md-kernels needs a compiled kernel: --kernel cuda, cpu or auto (and --fast)")
+    args.md_kernels = list(md)
+
+
+def kernel_key(args, fused_info, md_target):
+    """Resume-key entries of the fused kernels: none with --kernel off (old keys unchanged), else the
+    request (kernel, layout, MD components) and what it resolved to (`main_hmc.resolved_kernels`)."""
+    if args.kernel == "off":
+        return {}
+    return {"kernel": args.kernel, "link_layout": args.link_layout, "md_kernels": list(args.md_kernels),
+            "resolved_kernels": resolved_kernels(fused_info, md_target)}
+
+
+def kernel_kwargs(args, md_target):
+    """QCDAction / FermionREX keywords of the fused kernels (`action.FUSED_OPTIONS`), as main_hmc.py's
+    `build_hamiltonian`: an explicit cuda / cpu is strict (no silent fallback)."""
+    if args.kernel == "off":
+        return {}
+    strict = args.kernel in ("cuda", "cpu")
+    return dict(kernel=args.kernel, link_layout=args.link_layout, strict=strict, md_kernels=list(args.md_kernels),
+                md_target=md_target, md_strict=md_target is not None and strict)
 
 
 def resolve_ladder(args, n_rep, warn=True):
@@ -239,7 +337,7 @@ def default_name(args):
             f"_D{args.D}_{lat}_SU{args.N}_s{args.seed}")
 
 
-def physics_key(args):
+def physics_key(args, fused_info=None, md_target=None):
     return {
         "geometry": {"D": args.D, "T": args.T, "L": args.L, "N": args.N},
         "beta": float(args.beta), "kappa": None if args.kappa is None else float(args.kappa), "time_sign": float(args.time_sign),
@@ -248,6 +346,7 @@ def physics_key(args):
         "integrator": list(args.integrator_levels), "swap_parity": args.swap_parity,
         "periodic_translation": bool(args.periodic_translation),
         **staggered_key(args),
+        **kernel_key(args, fused_info, md_target),
     }
 
 
@@ -335,6 +434,7 @@ def summarize(rex, csv_path, therm):
         "seconds_per_step": float(cols["wall_s"][per_step].mean()),
         "configurations_per_step": rex.B,
     })
+    summary["seconds_per_step_per_configuration"] = summary["seconds_per_step"] / rex.B
     h = summary["history"]
     rt = h.get("round_trip_steps")
     if rt is not None and np.isfinite(rt) and rt > 0:
@@ -344,6 +444,8 @@ def summarize(rex, csv_path, therm):
 
 
 def main(argv=None):
+    global RUN_T0
+    RUN_T0 = time.time()
     args = parse_args(argv)
     device = choose_device(args.device)
     geometry = Geometry(args.D, args.T, args.L, args.N)
@@ -362,7 +464,10 @@ def main(argv=None):
     n_rungs = len(args.ladder_values)
     B = n_rungs * args.n_chains
     defect_mask = build_defect_mask(args, geometry).to(device)
-    key = clean_json(physics_key(args))
+    fused_info = resolve_fused_kernel(args, device, geometry)
+    md_info = resolve_md_kernels(args, fused_info, device)
+    md_target = md_info["target"] if md_info is not None else None
+    key = clean_json(physics_key(args, fused_info, md_target))
 
     ckpt_files = [p for p in (rex_state_path, state_prefix.with_suffix(".json"), state_prefix.with_suffix(".pt"))
                   if p.exists()]
@@ -393,14 +498,14 @@ def main(argv=None):
                        f"({[p.name for p in previous]}): deleted, starting from scratch")
         for p in previous:
             p.unlink()
-        U, source = start_links(args, geometry, device, B, args.beta, fpar, 1.0)
+        U, source = start_links(args, geometry, device, B, args.beta, fpar, 1.0, repeat=args.start_repeat)
 
     akw = action_kwargs(args)
     rex = FermionREX(geometry, args.beta, akw.pop("kappa"), defect_mask, args.ladder_values, n_chains=args.n_chains,
                      tau=args.tau, n_steps=args.n_steps, integrator=args.integrator_levels,
                      n_gauge_substeps=args.n_gauge_substeps, swap_parity=args.swap_parity,
                      periodic_translation=args.periodic_translation, U=U, swap_generator=swap_generator,
-                     **akw, **fermion_kwargs(args))
+                     **akw, **fermion_kwargs(args), **kernel_kwargs(args, md_target))
     if resume:  # an observables.csv written before columns were added
         upgrade_csv_header(csv_path, OBS_FIELDS, log=lambda m: _log(args, m))
     writer = ObservableWriter(csv_path, OBS_FIELDS, trajectory_field="step")
@@ -419,7 +524,13 @@ def main(argv=None):
     info = run_info("main/main_rex_fermions.py", argv, device, args)
     info.update(lattice=list(geometry.lattice), volume=geometry.volume, start_source=source, B=B,
                 fermions=args.fermions, mass=args.mass,
-                n_rungs=n_rungs, defect_links=int(defect_mask[1].sum().item()), obs_fields=list(OBS_FIELDS))
+                n_rungs=n_rungs, defect_links=int(defect_mask[1].sum().item()), obs_fields=list(OBS_FIELDS),
+                fused_kernel=fused_info, md_kernels=md_info)
+    note = fused_kernel_log_line(fused_info)
+    if note is not None:
+        print(note[0], file=sys.stderr if note[1] else sys.stdout, flush=True)
+    if md_info is not None and md_info["target"] is None:
+        _log(args, f"--md-kernels {','.join(args.md_kernels)}: torch code ({md_info['fallback_reason']})")
     fermion = rex.qcd.fermion
     monitor = SolveMonitor(fermion)
 
@@ -451,7 +562,16 @@ def main(argv=None):
     _log(args, f"REX {fdesc} ladder {args.ladder_values} x {args.n_chains} chains, lattice {geometry.lattice} "
                f"SU({args.N}) beta={args.beta}, defect {int(defect_mask[1].sum())} links, "
                f"device={device} -> {out}")
+    # [s0]->[s1]->[s1]->[s2]   labels walk the ladder, configurations stay put
+    session_start, loop_t0 = rex.n_steps_done, time.time()
+    stop_after_s = 60.0 * float(args.max_run_minutes)
     while rex.n_steps_done < total:
+        if stop_after_s > 0 and rex.n_steps_done > session_start:
+            now = time.time()
+            if (now - RUN_T0) + 1.5 * (now - loop_t0) / (rex.n_steps_done - session_start) > stop_after_s:
+                _log(args, f"time_limit_stop=1 steps_done={rex.n_steps_done} of {total} (--max-run-minutes "
+                           f"{args.max_run_minutes})")
+                break
         step = rex.n_steps_done
         s0, c0 = fermion.stats["solves"], fermion.stats["cg_iterations"]
         _sync(device)
@@ -469,7 +589,7 @@ def main(argv=None):
                  "max_residual": max_res, "unconverged_solves": unconverged}
                 for k in range(n_rungs)]
         writer.write_rows(rows)
-        if step % max(1, total // 20) == 0 or unconverged:
+        if step % (args.log_every or max(1, total // 20)) == 0 or unconverged:
             _log(args, f"step {step:5d} plaq/rung {[round(x, 5) for x in st['plaquette_per_rung']]} "
                        f"hmc acc {st['hmc_acceptance']:.2f} swaps {st['link_accepted']}/{st['link_proposed']} "
                        f"solves {solves}{convergence_note(max_res, unconverged)} {wall:.2f} s")

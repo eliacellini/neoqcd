@@ -276,6 +276,7 @@ Hasenbusch and staggered-action files (their times not yet measured), all passin
 | `snf_convergence` | `--on-unconverged` reaches the fermion term of QCDAction and FermionREX (reference and fast), NaN-sticky `SolveMonitor` and CSV summary, convergence columns of converged and `--max-iter 3` runs (raise/warn/ignore), staggered | 3s |
 | `snf_layer_checks` | 4D 2^3×4 signed stout Haar log-Jacobian (batch 2, both signs of ρ, dense 1024²), weighted gradient with (B,) κ (reference and fast against dense autograd), gauge equivariance and log J invariance of every layer kind (2D, 4D), Jarzynski with a signed layer at ρ = −0.008 against the exact determinant | 45s alone, ~15s in the suite |
 | `rex_convergence` | convergence columns and `--on-unconverged` of both REX drivers (single process, three Gloo ranks) | 5s |
+| `rex_kernels` | QCDAction fused options (guards, selected terms), REX with each MD kernel and all = the fused-hop REX (host build, 2D and 2^3×4; CUDA twin on 4^4), fused hop = `--fast` chain, driver `--kernel --md-kernels` (argument rules, records, resume key, old keys unchanged), `--start-repeat`, `--max-run-minutes` stop and resume | – |
 | `hmc_defect_weights` | defect plaquette weights with integer masks (float64, couplings not truncated) | 1s |
 
 ## 5. How to run
@@ -461,6 +462,21 @@ kind, residual={...})`; the pure-gauge `ResidualCouplingLayer`, SU(3) only).
 - Staggered fermions: `--fermions staggered --mass` in the SNF driver (`--protocol mass|beta|bc`,
   NE-MCMC and SNF layers) and in both REX drivers, as in `main_hmc.py`; `--fast` and
   `--on-unconverged` are Wilson only there.
+- Fused kernels (single-process driver only): `--fast --kernel cuda|cpu|auto|loop [--link-layout]
+  [--md-kernels all|gauge_force,update,fermion_force,cg]`, the rules and records of `main_hmc.py`
+  (§5b; `resolve_fused_kernel`, `resolve_md_kernels`, `run.fused_kernel` / `run.md_kernels` in
+  run_meta.json). The replicas use `QCDAction(fast=True, kernel=..., md_kernels=..., md_target=...)`:
+  fermion term `ParametricFusedTwoFlavourWilson` (fused hop, force and CG kernels), gauge term
+  `FusedWilsonGaugeAction` (the per-rung defect weights go to the kernel) and, with "update",
+  `FermionREXTarget.hmc()` returns `fused_hmc.FusedHMC`. Same chain as the fused hop alone to
+  rounding (dH within 1e-9, the same accept and swap decisions: `test_fermions_rex_kernels`).
+  With `--kernel` the resume key holds the request and what it resolved to (hop, MD target);
+  runs without it keep their old key. The distributed driver does not take these options yet
+  (it would need the same QCDAction keywords and the resolution per rank).
+- `--start-config` takes a `main_hmc.py` or REX checkpoint at bc = 1 couplings; `--start-repeat`
+  reuses its configurations cyclically when the run needs more (entry b ← configuration b mod n).
+- `--max-run-minutes T`: stop with a checkpoint before the step that would end after T minutes
+  (as the distributed driver; `finished` stays false, `--resume` continues). `--log-every k`.
 
 **Debug jobs** (one A100, fp64, 30 min). Each resumes automatically if its checkpoint exists:
 
@@ -638,8 +654,9 @@ addresses that.
   `FusedTwoFlavourHamiltonian(beta, kappa, geometry, kernel="cuda", link_layout="soa", ...)`.
   `job/debug_hmc_fermions.sh` points `w4f`, `w8f` (the `w4`/`w8` validation points with the
   kernel, `_fused` directories) and `w16` (16^4, β = 5.6, κ = 0.153, B = 16).
-- Limits: Wilson only (not staggered, not the Hasenbusch terms, not yet the SNF/REX drivers or
-  `QCDAction`); compiled for D ∈ {2, 4} and N ∈ {2, 3} (other geometries use `fast`); complex128
+- Limits: Wilson only (not staggered, not the Hasenbusch terms, not yet the SNF driver or the
+  distributed REX driver; `QCDAction` and the single-process REX driver take it, §5); compiled
+  for D ∈ {2, 4} and N ∈ {2, 3} (other geometries use `fast`); complex128
   and complex64. Tested on the CPU (`cpu` and `loop` reproduce `--fast` dH to 1e-8 with the same
   accept pattern, double and mixed) and operator-level on the A100; the first HMC validation on
   the GPU (`w4f`, `w8f` against the table below, then `w16`) is still to be run.
@@ -771,10 +788,12 @@ addresses that.
   (0.5σ) and 0.56637(20) (0.45σ). Acceptance 0.944(3), ⟨e^{−ΔH}⟩ = 0.9986(17), rms ΔH 0.14; 1.243 s
   per trajectory of 16 replicas (146 CG iterations per solve), i.e. 0.078 s per replica-trajectory
   against 0.20 s with the hop kernel alone (2.6×).
-- Limits: plain HMC of `main_hmc.py` only (not DD-HMC, Hasenbusch, staggered, the SNF/REX drivers or
-  `QCDAction`); the kernels are not autograd functions (the SNF layers keep the torch code). The
-  CUDA build runs on the A100 (unit-test twins, the main_hmc twin, the trajectory rows above, the
-  w8f validation below); it is also checked by the clang CUDA front end and by the CPU emulation.
+- Limits: plain HMC of `main_hmc.py`, and `QCDAction` with the single-process REX driver
+  (`QCDAction(fast=True, kernel=..., md_kernels=...)`, `main_rex_fermions.py --kernel --md-kernels`);
+  not DD-HMC, Hasenbusch, staggered, the SNF driver or the distributed REX driver; the kernels are
+  not autograd functions (the SNF layers keep the torch code). The CUDA build runs on the A100
+  (unit-test twins, the main_hmc twin, the trajectory rows above, the w8f validation below); it is
+  also checked by the clang CUDA front end and by the CPU emulation.
 
 **Validation against openQCD 2.4.3** (Wilson N_f = 2, c_sw = 0, antiperiodic quarks; openQCD
 plaquette = 3 × ours, converted):

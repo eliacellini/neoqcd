@@ -38,6 +38,18 @@ Fast path (`QCDAction(..., fast=True)`, Wilson only): the fermion term is
 VALUE of kappa, so a kappa change rebuilds it and a kappa jump still costs one solve; phi and X are
 stored on the even sites only but read and written as full-lattice tensors.
 
+Fused kernels (`QCDAction(..., fast=True, kernel="cuda"|"cpu"|"auto"|"loop", md_kernels=...)`,
+Wilson only, opt-in): the fermion term is `ParametricFusedTwoFlavourWilson`, the fast parametric term
+with the fused hop of `fused.FusedTwoFlavourWilson` and, per component of `md_kernels`
+(`fused_hmc.MD_COMPONENTS`), the fermion-force kernel and the CG kernels of
+`fused_hmc.FusedForceTwoFlavourWilson` on the compiled target `md_target` ("cuda" or "cpu"); with
+"gauge_force" the gauge term of every Hamiltonian is `fused_hmc.FusedWilsonGaugeAction` (the defect
+weights, per-configuration bc included, go to the kernel); "update" is the integrator's
+(`md_hmc_target()`, used by `rex.FermionREXTarget.hmc` for `fused_hmc.FusedHMC`). The kernel options
+(`FUSED_OPTIONS`) are those of main_hmc.py's `build_hamiltonian` and are refused without fast=True;
+actions, action differences and the bc jump are unchanged (the kernels only replace the hop, the
+forces, the CG algebra and the link updates, to rounding).
+
 kappa updates: `ParametricTwoFlavourWilson` is a `TwoFlavourWilson` with `set_kappa`. Nothing is
 cached per kappa in TwoFlavourWilson (the Dirac operator is rebuilt from `self.kappa` at every
 call), so changing kappa costs nothing; the only kappa-dependent cache is eta^dagger eta = S_pf at
@@ -50,19 +62,23 @@ import torch
 
 from neoqcd.fermions._gauge import plaquette_fields
 from neoqcd.fermions.fast import FastTwoFlavourWilson, to_half
+from neoqcd.fermions.fused import DEFAULT_LINK_LAYOUT
+from neoqcd.fermions.fused_hmc import FusedForceTwoFlavourWilson, FusedWilsonGaugeAction, parse_md_kernels
 from neoqcd.fermions.hmc import Hamiltonian, WilsonGaugeAction
 from neoqcd.fermions.pseudofermion import TwoFlavourWilson
 from neoqcd.fermions.staggered_pseudofermion import StaggeredPseudofermion
 
-__all__ = ["PARAMETER_NAMES", "STAGGERED_PARAMETER_NAMES", "FERMION_TYPES", "FAST_OPTIONS", "bc_link_couplings",
-           "bc_plaquette_weights", "ParametricTwoFlavourWilson", "ParametricFastTwoFlavourWilson",
-           "ParametricStaggeredPseudofermion", "JointHamiltonian", "QCDAction"]
+__all__ = ["PARAMETER_NAMES", "STAGGERED_PARAMETER_NAMES", "FERMION_TYPES", "FAST_OPTIONS", "FUSED_OPTIONS",
+           "bc_link_couplings", "bc_plaquette_weights", "ParametricTwoFlavourWilson", "ParametricFastTwoFlavourWilson",
+           "ParametricFusedTwoFlavourWilson", "ParametricStaggeredPseudofermion", "JointHamiltonian", "QCDAction"]
 
 PARAMETER_NAMES = ("beta", "kappa", "bc")  # Wilson fermions (the default)
 STAGGERED_PARAMETER_NAMES = ("beta", "mass", "bc")
 FERMION_TYPES = ("wilson", "staggered")
 # keyword arguments of FastTwoFlavourWilson that the reference term does not take
 FAST_OPTIONS = ("precision", "check_every", "inner_tol", "max_outer", "colour_product")
+# fused kernels (module doc): hop kernel, its link layout and strictness, MD components and their target
+FUSED_OPTIONS = ("kernel", "link_layout", "strict", "md_kernels", "md_target", "md_strict")
 
 
 def _as_parameter(value):
@@ -173,6 +189,19 @@ class ParametricFastTwoFlavourWilson(_ParametricKappa, FastTwoFlavourWilson):
         super().set_phi(phi)
 
 
+class ParametricFusedTwoFlavourWilson(ParametricFastTwoFlavourWilson, FusedForceTwoFlavourWilson):
+    """`ParametricFastTwoFlavourWilson` with the fused kernels of `fused_hmc.FusedForceTwoFlavourWilson`
+    (fused hop `kernel` / `link_layout` / `strict`; fermion-force kernel `md_target`, CG kernels
+    `cg_target`, `md_strict`), for `QCDAction(..., fast=True, kernel=...)`.
+
+    Same set_kappa / set_phi / cache rules as the fast parametric term (it is one: isinstance of
+    `ParametricFastTwoFlavourWilson`); MRO: this class, ParametricFastTwoFlavourWilson,
+    _ParametricKappa, FusedForceTwoFlavourWilson, FusedTwoFlavourWilson, FastTwoFlavourWilson, so the
+    operator, the solves and the force are the fused ones. With md_target = cg_target = None it is
+    `FusedTwoFlavourWilson` with set_kappa / set_phi.
+    """
+
+
 class ParametricStaggeredPseudofermion(StaggeredPseudofermion):
     """`StaggeredPseudofermion` whose mass can change between calls at fixed phi.
 
@@ -251,6 +280,11 @@ class QCDAction:
             check_every, inner_tol, max_outer, colour_product), which are refused without it.
             `hamiltonian(p)` is then the fast two-level Hamiltonian (fast fermion term outside,
             gauge inside, as `fast.FastTwoFlavourHamiltonian`). ValueError for staggered fermions.
+        kernel, link_layout, strict, md_kernels, md_target, md_strict (`FUSED_OPTIONS`, need
+            fast=True; module doc): kernel None or "off" (default) keeps the fast term; otherwise the
+            fermion term is `ParametricFusedTwoFlavourWilson` with that hop kernel, and the
+            components of `md_kernels` (needs a kernel other than "loop") run on `md_target`
+            ("cuda", "cpu" or None: the torch code, as `fused_hmc.FusedMDHamiltonian`).
         Extra keyword arguments go to `TwoFlavourWilson` (time_sign, even_odd, solver_tol, ...,
         on_unconverged), `FastTwoFlavourWilson` (the same plus FAST_OPTIONS) or
         `StaggeredPseudofermion` (time_sign, solver_tol, action_tol, max_iter, reuse_guess).
@@ -280,7 +314,22 @@ class QCDAction:
             raise ValueError(f"{extra} are options of the fast path: pass fast=True")
         if fast and not fermion_kwargs.get("even_odd", True):
             raise ValueError("fast=True is even-odd only")
+        fused = {k: fermion_kwargs.pop(k) for k in FUSED_OPTIONS if k in fermion_kwargs}
+        fused = {k: v for k, v in fused.items() if v is not None}  # None = not given
+        kernel = fused.pop("kernel", None)
+        kernel = None if kernel == "off" else kernel
+        self.md_kernels = parse_md_kernels(fused.get("md_kernels"))
+        if (kernel is not None or fused) and not fast:
+            raise ValueError(f"{sorted(fused) + (['kernel'] if kernel else [])} are options of the fused kernels: "
+                             "pass fast=True and a kernel")
+        if kernel is None and fused:
+            raise ValueError(f"{sorted(fused)} need a fused hop kernel (kernel='cuda', 'cpu', 'auto' or 'loop')")
+        if self.md_kernels and kernel == "loop":
+            raise ValueError("md_kernels need a compiled hop kernel ('cuda', 'cpu' or 'auto'), not 'loop'")
         self.fast = fast
+        self.kernel = kernel
+        self.md_target = fused.get("md_target") if self.md_kernels else None
+        self.md_strict = bool(fused.get("md_strict", False))
         names = PARAMETER_NAMES if fermions == "wilson" else STAGGERED_PARAMETER_NAMES
         if parameter_name not in names:
             raise ValueError(f"parameter_name must be one of {names} for {fermions} fermions, got {parameter_name!r}")
@@ -311,7 +360,12 @@ class QCDAction:
             raise ValueError("a bc protocol needs a defect_mask")
         self.defect_mask = defect_mask
         self.n_gauge_substeps = int(n_gauge_substeps)
-        if fermions == "wilson":
+        if fermions == "wilson" and kernel is not None:
+            self.fermion = ParametricFusedTwoFlavourWilson(
+                self.kappa, geometry, kernel=kernel, link_layout=fused.get("link_layout") or DEFAULT_LINK_LAYOUT,
+                strict=bool(fused.get("strict", False)), md_target=self._md_component("fermion_force"),
+                md_strict=self.md_strict, cg_target=self._md_component("cg"), **fermion_kwargs)
+        elif fermions == "wilson":
             cls = ParametricFastTwoFlavourWilson if fast else ParametricTwoFlavourWilson
             self.fermion = cls(self.kappa, geometry, **fermion_kwargs)
         else:
@@ -369,8 +423,27 @@ class QCDAction:
         return bc_plaquette_weights(self.defect_mask, bc, self.geometry.D)
 
     def gauge_term(self, parameter=None):
+        """The gauge term at `parameter`: `fused_hmc.FusedWilsonGaugeAction` (force kernel on md_target)
+        when "gauge_force" is in md_kernels, else `WilsonGaugeAction` (same action either way)."""
         beta, _, bc = self._couplings(parameter)
+        # o-->--o
+        # ^     |
+        # |  P  v
+        # o--<--o
+        target = self._md_component("gauge_force")
+        if target is not None:
+            return FusedWilsonGaugeAction(beta, self.geometry, self.plaquette_weights(bc), target=target,
+                                          strict=self.md_strict)
         return WilsonGaugeAction(beta, self.geometry, self.plaquette_weights(bc))
+
+    # ---- fused MD kernels ------------------------------------------------------------------
+    def _md_component(self, component):
+        """md_target if `component` is one of md_kernels, else None (the torch code)."""
+        return self.md_target if component in self.md_kernels else None
+
+    def md_hmc_target(self):
+        """Target of the "update" component for `fused_hmc.FusedHMC` (None: the torch integrator)."""
+        return self._md_component("update")
 
     def gauge_action(self, U, parameter=None):
         return self.gauge_term(parameter).action(U)

@@ -65,6 +65,10 @@ generator of pt.device; `GlobalRNGStream` turns that into a private, checkpointa
 Fast path: `FermionREXTarget` and `distributed_rex_step` take a `QCDAction(..., fast=True)` as it
 is (they only use its Hamiltonian and the gauge-only bc jump); `FermionREX` forwards `fast=True`
 and the fast options to its `QCDAction`. Swaps and tables do not involve the fermions at all.
+Fused kernels: the same holds for `QCDAction(..., fast=True, kernel=..., md_kernels=...,
+md_target=...)` (action.py, `FUSED_OPTIONS`); with the "update" component the trajectories run
+through `fused_hmc.FusedHMC` (`FermionREXTarget.hmc`). The chain then agrees with the torch one to
+rounding (dH, accept decisions, swaps), not bitwise.
 
 Seeds: `derived_seed(seed, *keys)` maps (run seed, rank, stream tag) to an independent 63-bit seed
 through `numpy.random.SeedSequence`, so runs with seeds s and s + 1 share no stream on any rank
@@ -89,6 +93,7 @@ from neoqcd.fermions._gauge import (
     translate_periodic_replica,
 )
 from neoqcd.fermions.action import QCDAction, bc_plaquette_weights
+from neoqcd.fermions.fused_hmc import FusedHMC
 from neoqcd.fermions.hmc import HMC
 
 __all__ = ["FermionREXTarget", "FermionREX", "distributed_rex_step", "swap_action_difference", "defect_action",
@@ -308,7 +313,13 @@ class FermionREXTarget:
         return swap_action_difference(self.qcd, U, current, ladder, plaquettes=plaquettes)
 
     def hmc(self):
-        """`hmc.HMC` on the joint Hamiltonian at the current bc (cheap to build)."""
+        """`hmc.HMC` on the joint Hamiltonian at the current bc (cheap to build); `fused_hmc.FusedHMC`
+        (link and momentum update kernel, fused force kicks) when the QCDAction has the "update" MD
+        kernel (`QCDAction.md_hmc_target`)."""
+        target = self.qcd.md_hmc_target()
+        if target is not None:
+            return FusedHMC(self.qcd.geometry, self.qcd.hamiltonian(), self.tau, self.n_steps, self.integrator,
+                            target=target, strict=self.qcd.md_strict)
         return HMC(self.qcd.geometry, self.qcd.hamiltonian(), self.tau, self.n_steps, self.integrator)
 
     @torch.no_grad()
