@@ -35,7 +35,8 @@ a failing section is recorded with its traceback and the next one runs):
   combo      the bench trajectory breakdown (same start and seed) for the production solver and for
              force solves from a zero guess at --combo-tols (double) and --combo-mixed-tols (mixed
              precision), plus mixed precision with the production guess: seconds and CG loop
-             iterations per trajectory, dH difference to the production trajectory;
+             iterations per trajectory, dH difference to the production trajectory (--combo-native:
+             the zero-guess variants through the term's force_guess / force_tol, with the freeze);
   hasenbusch force norms and zero-guess iterations for --kappa-heavy, then Hasenbusch HMC
              trajectories (FastHasenbuschHamiltonian with the fused hop, fused gauge force and
              update; nested levels, step counts from h_i |F_i| = h_0 |F_0| times --hb-ratio-scale)
@@ -177,15 +178,16 @@ class Ctx:
             torch.cuda.empty_cache()
 
 
-def production(ctx, solver_tol=None, action_tol=None, precision="double"):
-    """The production Hamiltonian and integrator (w8f settings, --md-kernels all)."""
+def production(ctx, solver_tol=None, action_tol=None, precision="double", **force_options):
+    """The production Hamiltonian and integrator (w8f settings, --md-kernels all); `force_options`
+    (force_guess, force_tol, freeze) go to the fermion term."""
     a = ctx.args
     ham = fused_hmc.FusedMDHamiltonian(
         a.beta, a.kappa, ctx.geo, n_gauge_substeps=a.n_gauge_substeps, md_kernels="all", md_target=ctx.kernel,
         md_strict=True, kernel=ctx.kernel, strict=True,
         solver_tol=a.solver_tol if solver_tol is None else solver_tol,
         action_tol=a.action_tol if action_tol is None else action_tol,
-        max_iter=a.max_iter, check_every=a.check_every, precision=precision, on_unconverged="warn")
+        max_iter=a.max_iter, check_every=a.check_every, precision=precision, on_unconverged="warn", **force_options)
     hmc = fused_hmc.FusedHMC(ctx.geo, ham, tau=a.tau, n_steps=a.n_steps, target=ham.md_hmc_target(), strict=True)
     return ham, hmc
 
@@ -526,14 +528,19 @@ def section_combo(ctx):
     n_traj = 2 * (1 + a.traj_repeats)  # bench_fermions runs (1 warm-up + repeats) twice: timed, then by parts
     rows, base = [], None
     for prec, tol, guess in variants:
-        ham, hmc = production(ctx, solver_tol=tol, precision=prec)
-        rec = SolveRecorder(ham.fermion, ctx, strategy=guess)
+        native = a.combo_native and guess == "zero"
+        if native:  # the term's own options (fermions.fast: force_guess, force_tol and the freeze)
+            ham, hmc = production(ctx, precision=prec, force_guess="zero", force_tol=tol)
+            rec = SolveRecorder(ham.fermion, ctx, strategy="last")  # records only
+        else:
+            ham, hmc = production(ctx, solver_tol=tol, precision=prec)
+            rec = SolveRecorder(ham.fermion, ctx, strategy=guess)
         try:
             b = bench_trajectory(ctx, f"{prec}_{guess}_{tol:g}", ham, hmc)
         finally:
             rec.restore()
         share = [r for r in b["rows"] if r["variant"].endswith(":solve")]
-        row = {"precision": prec, "tol": tol, "guess": guess, "seconds_per_traj": b["seconds_per_traj"],
+        row = {"precision": prec, "tol": tol, "guess": guess, "native": native, "seconds_per_traj": b["seconds_per_traj"],
                "solve_note": share[0]["notes"] if share else None, "dH_last": b["dH_last"],
                "loops_per_traj": sum(r["loops"] for r in rec.records) / n_traj,
                "force_loops_per_traj": sum(r["loops"] for r in rec.records if r["kind"] == "force") / n_traj,
@@ -921,6 +928,9 @@ def build_parser():
     p.add_argument("--inner-tols", type=float, nargs="+", default=[1e-4, 1e-6])
     p.add_argument("--combo-tols", type=float, nargs="+", default=[1e-8, 1e-7, 1e-6])
     p.add_argument("--combo-mixed-tols", type=float, nargs="+", default=[1e-7])
+    p.add_argument("--combo-native", action="store_true",
+                   help="combo: run the zero-guess variants with the term's force_guess / force_tol (freeze "
+                        "included) instead of replacing the guess from outside")
     p.add_argument("--kappa-heavy", type=float, nargs="+", default=[0.13, 0.14, 0.145])
     p.add_argument("--hb-traj", type=int, default=2, help="trajectories per Hasenbusch setting (0: norms only)")
     p.add_argument("--hb-ratio-scale", type=float, nargs="+", default=[1.0, 2.0])
