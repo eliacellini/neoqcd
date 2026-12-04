@@ -10,7 +10,6 @@ NEOQCD_SKIP_GLOO=1 to skip the three-rank Gloo test.
 import json
 import math
 import os
-import socket
 import tempfile
 import unittest
 from pathlib import Path
@@ -18,7 +17,6 @@ from pathlib import Path
 import numpy as np
 import torch
 import torch.distributed as dist
-import torch.multiprocessing as mp
 
 from neoqcd.distributedPT import ParallelTempering, PTConfig
 from neoqcd.fermions._gauge import SUN_haar, rung_indices, translate_periodic_replica
@@ -27,8 +25,9 @@ from neoqcd.fermions.exact import log_det_two_flavour
 from neoqcd.fermions.lattice import Geometry
 from neoqcd.fermions.rex import (FermionREX, FermionREXTarget, GlobalRNGStream, defect_action, distributed_rex_step,
                                  swap_action_difference)
+from test.test_fermions_spawn import spawn_ranks
 
-G2 = Geometry(2, 4, 4, 3)  # 2D 4 x 4, SU(3)
+G2 =Geometry(2, 4, 4, 3)  # 2D 4 x 4, SU(3)
 G4 = Geometry(4, 4, 2, 3)  # 2^3 x 4, SU(3)
 BETA, KAPPA = 5.0, 0.18
 LADDER = (0.0, 0.5, 1.0)  # rung 0 = open, top rung = periodic
@@ -281,12 +280,6 @@ class DistributedREXStepCheckTest(unittest.TestCase):
 
 # ---- 4. three Gloo ranks ------------------------------------------------------------------------
 
-def _free_port():
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
-
-
 def _distributed_worker(rank, world_size, port, out_path):
     os.environ.update(
         MASTER_ADDR="127.0.0.1", MASTER_PORT=str(port), RANK=str(rank), LOCAL_RANK=str(rank),
@@ -345,7 +338,7 @@ class DistributedREXTest(unittest.TestCase):
     def test_three_ranks(self):
         with tempfile.TemporaryDirectory() as directory:
             out = Path(directory) / "rex.json"
-            mp.spawn(_distributed_worker, args=(3, _free_port(), str(out)), nprocs=3, join=True)
+            spawn_ranks(_distributed_worker, 3, (str(out),))
             result = json.loads(out.read_text())
         if VERBOSE:
             print(f"\nGloo REX: swaps {result['accepted']}/{result['proposed']}, "

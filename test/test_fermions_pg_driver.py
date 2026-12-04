@@ -13,16 +13,15 @@
 import importlib.util
 import json
 import os
-import socket
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 import torch
-import torch.multiprocessing as mp
 
 from neoqcd.fermions._gauge_cnf import load_cnf_checkpoint
+from test.test_fermions_spawn import spawn_ranks
 
 ROOT = Path(__file__).resolve().parents[1]
 for _p in (ROOT / "src", ROOT / "main"):
@@ -127,12 +126,6 @@ class SingleProcessDriverTest(unittest.TestCase):
 
 
 # ---- two Gloo ranks ------------------------------------------------------------------------------
-def _free_port():
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
-
-
 def _worker(rank, world_size, port, argv):
     # CPU workers on a GPU node: hide the GPUs before the first backward pass, or the autograd engine
     # starts its CUDA device threads then and a worker can abort at exit while they initialise
@@ -151,11 +144,10 @@ class DistributedDriverTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             a, b = Path(tmp) / "a", Path(tmp) / "b"
             common = [*BASE, "--replicas", "2", "--parameter-min", "0.5"]
-            mp.spawn(_worker, args=(2, _free_port(), [*common, "--epochs", "2", "--output-dir", str(a)]), nprocs=2)
+            spawn_ranks(_worker, 2, ([*common, "--epochs", "2", "--output-dir", str(a)],))
             self.assertTrue(all((a / f"cnf_checkpoint.rank{r}.slot0.pt").exists() for r in range(2)))
-            mp.spawn(_worker, args=(2, _free_port(), [*common, "--epochs", "3", "--output-dir", str(a), "--resume"]),
-                     nprocs=2)
-            mp.spawn(_worker, args=(2, _free_port(), [*common, "--epochs", "3", "--output-dir", str(b)]), nprocs=2)
+            spawn_ranks(_worker, 2, ([*common, "--epochs", "3", "--output-dir", str(a), "--resume"],))
+            spawn_ranks(_worker, 2, ([*common, "--epochs", "3", "--output-dir", str(b)],))
             resumed, whole = metrics(a), metrics(b)
             self.assertEqual([m["epoch"] for m in resumed], [1, 2, 3])
             self.assertEqual(resumed, whole)

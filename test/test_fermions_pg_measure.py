@@ -26,7 +26,6 @@ import math
 import importlib.util
 import json
 import os
-import socket
 import sys
 import tempfile
 import unittest
@@ -34,7 +33,6 @@ from pathlib import Path
 from unittest import mock
 
 import torch
-import torch.multiprocessing as mp
 
 from neoqcd.fermions._gauge import SUN_haar
 from neoqcd.fermions._gauge_cnf import CloverChairLinkDrift, path_gradient_loss, path_gradient_xi
@@ -60,8 +58,9 @@ from neoqcd.fermions.pg import (
 )
 from neoqcd.fermions.pseudofermion import TwoFlavourWilson
 from neoqcd.fermions.rex import FermionREXTarget, defect_action
+from test.test_fermions_spawn import spawn_ranks
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT =Path(__file__).resolve().parents[1]
 for _p in (ROOT / "src", ROOT / "main"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
@@ -425,12 +424,6 @@ class EvaluateDriverTest(unittest.TestCase):
                 driver.main([*BASE, "--replicas", "3", *evaluation_flags(run, Path(tmp) / "eval2"), "--time-slice", "2"])
 
 
-def _free_port():
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
-
-
 def _worker(rank, world_size, port, argv):
     # CPU workers on a GPU node: hide the GPUs before the first backward pass, or the autograd engine
     # starts its CUDA device threads then and a worker can abort at exit while they initialise
@@ -452,10 +445,8 @@ class DistributedEvaluateTest(EvaluateDriverTest):
         with tempfile.TemporaryDirectory() as tmp:
             run, out = Path(tmp) / "run", Path(tmp) / "eval"
             common = [*BASE, "--replicas", "2", "--parameter-min", "0.5"]
-            mp.spawn(_worker, args=(2, _free_port(), [*common, *TRAIN, "--epochs", "2", "--output-dir", str(run)]),
-                     nprocs=2)
-            mp.spawn(_worker, args=(2, _free_port(), [*common, *evaluation_flags(run, out), "--phi-noise-gradient"]),
-                     nprocs=2)
+            spawn_ranks(_worker, 2, ([*common, *TRAIN, "--epochs", "2", "--output-dir", str(run)],))
+            spawn_ranks(_worker, 2, ([*common, *evaluation_flags(run, out), "--phi-noise-gradient"],))
             self.check_outputs(out, 2)
 
 

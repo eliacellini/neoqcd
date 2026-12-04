@@ -26,7 +26,6 @@ from unittest import mock
 
 import torch
 import torch.distributed as dist
-import torch.multiprocessing as mp
 
 from neoqcd.fermions._gauge import SUN_haar
 from neoqcd.fermions.pg import (
@@ -40,7 +39,8 @@ from neoqcd.fermions.pseudofermion import TwoFlavourWilson
 from test.test_fermions_pg import CASES, dense_xi_and_gradient, make_term, haar, u_dependent_tangent
 from test.test_fermions_pg_driver import BASE, metrics
 from test.test_fermions_pg_loss import setup, small_field
-from test.test_fermions_pg_training import G2, PHYSICS, _environment, _free_port, line_defect, make_field
+from test.test_fermions_pg_training import G2, PHYSICS, _environment, line_defect, make_field
+from test.test_fermions_spawn import spawn_ranks
 
 ROOT = Path(__file__).resolve().parents[1]
 VERBOSE = bool(os.environ.get("NEOQCD_TEST_VERBOSE"))
@@ -228,7 +228,7 @@ def _review_worker(rank, world_size, port):
 @unittest.skipIf(os.environ.get("NEOQCD_SKIP_GLOO"), "NEOQCD_SKIP_GLOO set")
 class DistributedSurvivorTest(unittest.TestCase):
     def test_ladder_streams_and_finite_flag_on_three_ranks(self):
-        mp.spawn(_review_worker, args=(3, _free_port()), nprocs=3, join=True)
+        spawn_ranks(_review_worker, 3)
 
 
 # ---- findings fixed after the review --------------------------------------------------------------

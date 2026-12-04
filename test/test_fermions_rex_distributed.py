@@ -1,9 +1,10 @@
 """End-to-end tests of main/main_rex_fermions_distributed.py: three Gloo ranks on the CPU (one rung per
 rank), 2D 4 x 4 SU(3), N_f = 2 Wilson and staggered, a handful of steps.
 
-Each run spawns three processes that call the driver's `main(argv)` with a static env:// rendezvous
-(MASTER_ADDR = 127.0.0.1, a free port, GLOO_SOCKET_IFNAME = lo0 on the Mac), with a deadline (a rank
-left blocked in a collective fails the test instead of hanging it). Faults are injected in the
+Each run spawns three processes that call the driver's `main(argv)` with an env:// rendezvous through
+a store that the test process holds on its own port (`test_fermions_spawn.spawn_ranks`; GLOO_SOCKET_IFNAME
+= lo0 on the Mac), with a deadline (a rank left blocked in a collective fails the test, with the
+Python stacks of the blocked ranks, instead of hanging it). Faults are injected in the
 workers (`mode`). Checked: the outputs exist and parse, the labels of every step are a permutation
 of the rungs in every chain, every rank's bc equals its column of rank 0's parameter matrix, resumed
 runs (interrupted at an odd and at an even measured step, after a crash between checkpoints, after a
@@ -18,17 +19,14 @@ import csv
 import importlib.util
 import json
 import os
-import socket
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import numpy as np
 import torch
-import torch.multiprocessing as mp
 from torch.multiprocessing.spawn import ProcessRaisedException
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,6 +36,7 @@ for _p in (ROOT / "src", ROOT / "main"):
 
 from neoqcd.fermions._gauge import parse_ladder, validate_ladder  # noqa: E402
 from neoqcd.fermions.io import load_state, read_observables  # noqa: E402
+from test.test_fermions_spawn import spawn_ranks  # noqa: E402
 
 WORLD = 3
 DEADLINE_S = 600.0
@@ -61,12 +60,6 @@ def _load(name):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
-
-
-def _free_port():
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
 
 
 def _inject(driver, rank, mode):
@@ -131,19 +124,13 @@ def _worker(rank, world_size, port, argv, result_dir, mode):
 def run_distributed(argv, result_dir, mode=None):
     """Spawn WORLD ranks running main(argv); returns the per-rank results (list, rank order).
     DriverExit if the driver exited with SystemExit (on any rank), ProcessRaisedException if a rank
-    raised; a run still alive after DEADLINE_S (a rank blocked in a collective) fails."""
+    raised; a run still alive after DEADLINE_S (a rank blocked in a collective) fails with the stacks
+    of the live ranks."""
     result_dir = Path(result_dir)
     result_dir.mkdir(parents=True, exist_ok=True)
     for old in list(result_dir.glob("rank*.json")) + list(result_dir.glob("rank*.exit")):
         old.unlink()
-    context = mp.start_processes(_worker, args=(WORLD, _free_port(), list(argv), str(result_dir), mode),
-                                 nprocs=WORLD, join=False, start_method="spawn")
-    deadline = time.time() + DEADLINE_S
-    while not context.join(timeout=1.0):
-        if time.time() > deadline:
-            for proc in context.processes:
-                proc.kill()
-            raise AssertionError(f"distributed run still alive after {DEADLINE_S} s (rank blocked?)")
+    spawn_ranks(_worker, WORLD, (list(argv), str(result_dir), mode), deadline_s=DEADLINE_S)
     exits = {r: (result_dir / f"rank{r}.exit").read_text() for r in range(WORLD) if (result_dir / f"rank{r}.exit").exists()}
     if exits:
         raise DriverExit(exits)

@@ -19,18 +19,17 @@ CPU, complex128.
 import copy
 import io
 import os
-import socket
 import unittest
 
 import torch
 import torch.distributed as dist
-import torch.multiprocessing as mp
 
 from neoqcd.fermions._gauge import SUN_haar, Defect
 from neoqcd.fermions._gauge_cnf import CloverChairLinkDrift, build_cnf
 from neoqcd.fermions.lattice import Geometry
 from neoqcd.fermions.pg import DistributedFermionCNFREXTrainer, FermionCNFREXTrainer, fermion_path_gradient_loss
 from neoqcd.fermions.pseudofermion import TwoFlavourWilson
+from test.test_fermions_spawn import spawn_ranks
 
 G2 = Geometry(2, 4, 4, 3)
 VERBOSE = bool(os.environ.get("NEOQCD_TEST_VERBOSE"))
@@ -181,12 +180,6 @@ class CostSplitTest(unittest.TestCase):
 
 
 # ---- distributed --------------------------------------------------------------------------------
-def _free_port():
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
-
-
 def _environment(rank, world_size, port):
     # CPU workers on a GPU node: hide the GPUs before the first backward pass, or the autograd engine
     # starts its CUDA device threads then and a worker can abort at exit while they initialise
@@ -268,7 +261,7 @@ def _worker(rank, world_size, port):
 @unittest.skipIf(os.environ.get("NEOQCD_SKIP_GLOO"), "NEOQCD_SKIP_GLOO set")
 class DistributedTrainerTest(unittest.TestCase):
     def test_gradient_and_bitwise_resume_on_three_ranks(self):
-        mp.spawn(_worker, args=(3, _free_port()), nprocs=3, join=True)
+        spawn_ranks(_worker, 3)
 
 
 if __name__ == "__main__":
