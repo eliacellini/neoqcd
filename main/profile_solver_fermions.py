@@ -758,10 +758,13 @@ def section_hbfused(ctx):
     for kh, n_r, n_h, n_g in parse_hb_steps(a.hb_steps):
         ham, hmc = fused_hasenbusch(ctx, kh, n_r, n_h, n_g)
         row = measure("fused_hasenbusch", ham, hmc, {"ratio": ham.ratio, "heavy": ham.heavy},
-                      {"kappa_heavy": kh, "steps": f"{n_r}x{n_h}x{n_g}",
-                       "paths": {"ratio_force": ham.ratio.force_kernel_used, "ratio_cg": ham.ratio.cg_kernel_used,
-                                 "heavy_force": ham.heavy.force_kernel_used, "heavy_cg": ham.heavy.cg_kernel_used,
-                                 "gauge_force": ham.gauge.kernel_used, "update": hmc.kernel_used}})
+                      {"kappa_heavy": kh, "steps": f"{n_r}x{n_h}x{n_g}"})
+        # read after the run: the paths of the last calls, and the iterations through FusedCGStep
+        # (cg_kernel_used alone says "torch" when the last solve converged before its first iteration)
+        row["paths"] = {"ratio_force": ham.ratio.force_kernel_used, "heavy_force": ham.heavy.force_kernel_used,
+                        "gauge_force": ham.gauge.kernel_used, "update": hmc.kernel_used,
+                        "ratio_cg_step_calls": sum(s.calls for s in ham.ratio._cg_steps.values()),
+                        "heavy_cg_step_calls": sum(s.calls for s in ham.heavy._cg_steps.values())}
         t_gain, l_gain, t_err, l_err = equal_dh_gain(prod, row)
         row.update(time_gain_equal_dH=t_gain, time_gain_equal_dH_err=t_err, loop_gain_equal_dH=l_gain,
                    loop_gain_equal_dH_err=l_err, raw_time_ratio=prod["seconds_per_traj"] / row["seconds_per_traj"])

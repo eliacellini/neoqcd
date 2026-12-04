@@ -122,7 +122,9 @@ class _TermEquality(_Target):
         """FusedRatioWilsonTerm (fused hop, CG step and force kernel) against FastRatioWilsonTerm (same
         draws) and the reference RatioWilsonTerm: phi_2, the action, its difference, the force and the
         fused kick P - c F; 4D SU(3) with per-sample kappa and 2D with per-sample kappa', both time
-        signs, double and mixed precision."""
+        signs, double and mixed precision. Solves from zero (reuse_guess=False): with the guess the force
+        solve after the action solves at the same links converges before its first iteration, and
+        cg_kernel_used then reports "torch" for a solve that ran no iteration."""
         for geo in (G46, G2):
             kappa = torch.tensor([0.12, 0.13], dtype=torch.float64) if geo.D == 4 else 0.20
             kh = 0.09 if geo.D == 4 else torch.tensor([0.15, 0.12], dtype=torch.float64)
@@ -131,7 +133,7 @@ class _TermEquality(_Target):
             for ts in (-1.0, 1.0):
                 for precision in ("double", "mixed"):
                     with self.subTest(geo=geo.lattice, time_sign=ts, precision=precision):
-                        kw = dict(time_sign=ts, solver_tol=1e-12, action_tol=1e-13)
+                        kw = dict(time_sign=ts, solver_tol=1e-12, action_tol=1e-13, reuse_guess=False)
                         fast = FastRatioWilsonTerm(kappa, kh, geo, precision=precision, **kw)
                         fused = FusedRatioWilsonTerm(kappa, kh, geo, precision=precision, **kw, **self.fused_kw())
                         fast.refresh(U, self.gen(5))
@@ -165,11 +167,11 @@ class _TermEquality(_Target):
     def test_heavy_term_equals_the_fast_and_reference_terms(self):
         """FusedHeavyWilsonTerm against FastHeavyWilsonTerm and HeavyWilsonTerm (same draws): action,
         force, fused kick; inside the Hamiltonian it uses the ratio term's heavy operator, which shares
-        the light operator's gathered links and their site-fastest copy."""
+        the light operator's gathered links and their site-fastest copy. Solves from zero, as above."""
         geo = G46
         U = self.dev(links(geo, 2, 21))
         U2 = self.dev(moved(links(geo, 2, 21), 22))
-        kw = dict(solver_tol=1e-12, action_tol=1e-13)
+        kw = dict(solver_tol=1e-12, action_tol=1e-13, reuse_guess=False)
         fast = FastHeavyWilsonTerm(0.10, geo, **kw)
         ref = HeavyWilsonTerm(0.10, geo, **kw)
         fused = FusedHeavyWilsonTerm(0.10, geo, **kw, **self.fused_kw())

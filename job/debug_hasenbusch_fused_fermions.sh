@@ -23,7 +23,8 @@
 #         at HB_STEPS (HB8_TRAJ timed trajectories each, default 16, after one warm-up), plus the
 #         exactness check (one trajectory, every kernel vs the torch molecular dynamics, tol 1e-12);
 #   hb16  the same on 16^4 = replicas 0-15 tiled 2^4 (HB16_TRAJ, default 6), without the exactness check.
-# HB_STEPS default "0.14:4x2x5 0.13:6x2x4" (the two best settings of doc/fermions_solver_profile.md 5.5).
+# HB_STEPS default "0.14:4x2x5 0.13:6x2x4" (the two best settings of doc/fermions_solver_profile.md 5.5);
+# HB_SEED (optional) is the profile's --seed (another seed: independent momenta and pseudofermions).
 # Outputs in output/hasenbusch_fused/<job id>/ (main_hmc run directories, results.json of each profile run).
 
 set -uo pipefail
@@ -59,7 +60,8 @@ step() {
 MAIN=(python main/main_hmc.py --D 4 --T 8 --L 8 --N 3 --beta 5.6 --kappa 0.153 --batch 16 --device cuda
       --fast --kernel cuda --md-kernels all --start-config "$CONFIG"
       --start-replicas 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15 --n-traj "${MAIN_TRAJ:-4}" --checkpoint-every 0)
-PROF=(python main/profile_solver_fermions.py --config "$CONFIG" --batch 16 --sections hbfused --hb-steps "${HB[@]}")
+PROF=(python main/profile_solver_fermions.py --config "$CONFIG" --batch 16 --sections hbfused --hb-steps "${HB[@]}"
+      ${HB_SEED:+--seed "$HB_SEED"})
 
 for s in ${STEPS:-main hb8 hb16}; do
   case "$s" in
