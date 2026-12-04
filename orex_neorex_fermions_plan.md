@@ -38,7 +38,7 @@ Unproven and OPEN: if it shows up again, fix the test helper. The SNF commits we
 
 - HMC: `main/main_hmc.py --fast --kernel cuda --md-kernels all` (fused CUDA hop and MD kernels).
   0.861 s per trajectory at 8^4 batch 16, 12.76 s at 16^4 (A100); solves are 90% of a 16^4
-  trajectory. Solver profile and ranked speed-ups: `doc/fermions_solver_profile.md` (TO FILL).
+  trajectory. Solver profile and ranked speed-ups: `doc/fermions_solver_profile.md` (summary in section 4).
 - REX with fermions: `src/neoqcd/fermions/rex.py` (`FermionREX`, `swap_action_difference`,
   `bc_action_difference`), drivers `main/main_rex_fermions.py` (single process, all rungs in one
   batch) and `main_rex_fermions_distributed.py`. 8^4 pilot: L_d = 2 with 10 uniform rungs exchanges
@@ -150,7 +150,20 @@ Comparison criterion (user's standing rule): for this proof of principle, swap a
 work W (mean and variance) at equal n_step, plus cost in solves; for anything that claims an
 advantage in sampling, C · tau_int(Q^2), never C, A, W or round-trip time alone.
 
-Speed-ups of the solver that pay first for this plan: TO FILL from the profile.
+Speed-ups of the solver that pay first for this plan (measured on 5 December, jobs 66239423 and
+66240570; `doc/fermions_solver_profile.md`; the 16^4 numbers are on an 8^4 configuration tiled 2^4):
+- The solves are 89-93% of a trajectory. Do first: force solves started from zero at tolerance 1e-7
+  (action solve unchanged) together with the existing `--precision mixed`: 1.42x per trajectory at
+  8^4 batch 16, 1.55x at 16^4 batch 1, 2.24x at 16^4 batch 16, MD reversible to 1e-14, dH shift
+  <= 3e-4. Condition for exactness replica by replica: `lean_cg` must freeze a sample once it has
+  converged (today the stopping rule looks at the batch); a small change, NOT yet made.
+- Batch the replicas: 9.4x throughput at 8^4 from batch 1 to 16. At 8^4 batch 1 about 93% of a CG
+  iteration is launch overhead, and mixed precision loses there (0.79x).
+- Hasenbusch with one kappa' gives nothing at 8^4 and 1.22(11)-1.31(12)x fewer CG iterations at
+  16^4, but no time gain until its terms are fused. Chronological guess: 1.06x and it breaks
+  reversibility. Deflation and Schwarz preconditioning do not pay at this quark mass.
+- Not measured, estimates only: CUDA graphs over CG blocks (up to 1.3x at batch 16, more at batch
+  1), zero guess at 1e-6 with mixed precision, Hasenbusch combined with the two items above.
 
 ## 5. Working rules (binding; they come from the user)
 
