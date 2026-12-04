@@ -475,3 +475,13 @@ Proposte in attesa della decisione dell'utente (non costruite):
 3. `fused.py` (hopping): stessi due controlli mancanti corretti in `fused_hmc.py` (device della libreria contro quello dei tensori, allineamento a 16 byte).
 4. Solve: a 16^4 sono il 90% della traiettoria; il prossimo guadagno è lì (precisione mista nel CG fuso, deflazione, Hasenbusch ottimizzato).
 5. Fase di pulizia (elenco del 14 e del 20 novembre), a codice fermo.
+
+## Sessione del 4-5 dicembre 2026
+
+Cambio di rotta (utente, 4 dicembre): i flow in kappa, il filtro ultravioletto e il flow su phi restano da parte. Il prossimo obiettivo è O-REX e NEO-REX con N_f = 2 come prova di principio (beta 5.6, kappa 0.153, il punto del modello C di arXiv:2401.10874), con gli update del protocollo in un solo dominio attorno al difetto e HMC su tutto il reticolo ai rung; poi strati smearing e residual nel NEO-REX. Lo fa un altro agente, dal piano `orex_neorex_fermions_plan.md` (in inglese, autosufficiente). Questa sessione chiude la parte standard; staggered, clover e RHMC restano da validare su GPU (fine settimana del 5-6 dicembre). Lo scan in n_rep e n_step è rimandato alla sessione successiva.
+
+Fatto nella notte del 4-5 dicembre:
+- **`wip/snf` integrato** (c11f9b7, 8b88a80; job 66238134 verde, 170 test): separazione del lavoro in salto, parte di gauge e parte fermionica degli strati; script del pilota a coppie SNF / NE-MCMC. Numeri del secondo job: allenare più a lungo non serve (differenze nel lavoro +0.009(21) e +0.029(13) tra ~200 e ~400 passi); in beta l'ESS passa da 0.23-0.34 a 0.41-0.58; in kappa quasi nessun guadagno (stout e residual uguali entro gli errori); la parte fermionica del lavoro degli strati è al più l'1.2% della varianza del lavoro.
+- **`wip/rex` integrato** (724f12d, b229c3b): kernel fusi nel driver REX a processo singolo, `--start-repeat`, `--max-run-minutes`, pilota uniforme -> scala ottimale. Corse sulle scale ottimali a 8^4: accettanze piatte, 0.37-0.41 a L_d = 2 (uniforme: da 0.56 a 0.28) e 0.27-0.32 a L_d = 3 (uniforme: da 0.58 a 0.13), stesso costo per passo; placchetta al rung periodico 0.56615(13). I round trip non distinguono le due scale con corse così corte (L_d = 2: 1.44(25)e-3 e 1.42(23)e-3 per passo di walker).
+- **Suite intera** (job 66238339, commit REX su f9dd88d): 699 test, 16 saltati, 1 fallimento: un test di `test_fermions_rex_distributed` bloccato fino al limite di 600 s. Rieseguito da solo tre volte sul commit finale passa (job 66239833). Causa sospetta, non dimostrata: `_free_port()` del test rilascia la porta prima che i rank la occupino, con 16 file in parallelo. Resta aperto.
+- Guida a Leonardo nel repository: `doc/fermions_leonardo.md`.
