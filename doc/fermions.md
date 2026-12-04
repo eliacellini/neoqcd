@@ -364,7 +364,12 @@ anything longer. Sync code via git; submit with `sbatch` from `/leonardo_work/IN
     and `unconverged_solves` (solves above 10 max(tol, 1e3 ε)), so `--on-unconverged warn|ignore`
     leaves a trace (`SolveMonitor`, which wraps the term's `_solve` as `SolveTimer` of
     `main_hmc.py` does; the reference staggered term, which has no policy, is counted by the same
-    rule).
+    rule). Since 28 November the split of the work, W = `jump_work` + `layer_gauge_work` +
+    `layer_fermion_work` − logJ: the jumps at fixed fields (all of W for NE-MCMC), and over the
+    layers S_g(U′) − S_g(U) and S_pf(U′, φ) − S_pf(U, φ) at fixed φ (`FermionLayerBlock.last_split`,
+    two gauge actions, no solve). The fermionic layer part is the one that carries pseudofermion
+    noise (in a β or bc protocol the only one); `summary.work_split` in run_meta.json has the means
+    and variances of the three parts (rows of resumed older CSVs, NaN there, left out).
   - `blocks.csv`: per protocol step.
   - `training.csv`: per step, with `max_residual`, `unconverged_solves`, and the bijectivity
     diagnostics of the flow the step ran with: `max_abs_coeff` (max |ρ| for the stout kinds, the

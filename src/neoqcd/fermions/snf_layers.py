@@ -325,6 +325,10 @@ class FermionLayerBlock(torch.nn.Module):
         S_old: S(U, phi; parameter) if known (else computed, one solve, no grad);
         dW = S_new - S_old - dlogJ with S_new = S(U', phi; parameter) (differentiable), the layer
         dQ checked to be zero and not used; new_state = (U', phi, work + dW, heat, logJ + dlogJ).
+    After a forward, `last_split` = {"gauge": S_g(U') - S_g(U), "fermion": S_pf(U', phi) -
+    S_pf(U, phi)} at `parameter` ((B,) float64, detached), so dW = gauge + fermion - dlogJ: the
+    fermionic part is the only one carrying pseudofermion noise (doc/pseudofermion_flow.md 1.5).
+    It costs two gauge-action evaluations and no solve (S_pf from S - S_g).
     """
 
     def __init__(self, layer, action, flow_pars, condition=0.0, delta_condition=0.0):
@@ -334,6 +338,7 @@ class FermionLayerBlock(torch.nn.Module):
         self.flow_pars = flow_pars
         self.condition = float(condition)
         self.delta_condition = float(delta_condition)
+        self.last_split = None
         if action.geometry.N == 2 and not isinstance(layer, ResidualCouplingLayer):
             warnings.warn("FermionLayerBlock with SU(2) and a stout layer: the log-Jacobian follows the "
                           "legacy 2x rule of Flow._full_logdet, which is not the exact Haar log-Jacobian "
@@ -362,6 +367,11 @@ class FermionLayerBlock(torch.nn.Module):
                                   * torch.ones(U.shape[0], dtype=torch.float64, device=U.device))
         S_new = joint_action(self.action, U_new, parameter)
         dW = S_new - S_old - dlogJ
+        with torch.no_grad():  # the split of dW (class doc): S_pf = S - S_g at both ends
+            Sg_old = self.action.gauge_action(U.detach(), parameter)
+            Sg_new = self.action.gauge_action(U_new.detach(), parameter)
+            self.last_split = {"gauge": Sg_new - Sg_old,
+                               "fermion": (S_new.detach() - Sg_new) - (S_old.detach() - Sg_old)}
         new_state = FieldState(U_new, state.phi, state.work + dW, state.heat, state.logJ + dlogJ)
         return new_state, dW, S_new, dlogJ
 
@@ -691,7 +701,8 @@ class FermionSNF(torch.nn.Module):
         parameters when grad mode is on (Q, logJ in int_obs and the HMC blocks do not);
         W + Q = S_final - S_0 - logJ per chain; int_obs columns `OBSERVABLES` (logJ filled).
     `loss(W)` = mean(W). After a run `last_run` holds S0, S_final, the per-step jump and layer
-    works and the HMC info.
+    works, the gauge and fermionic parts of each layer work (`FermionLayerBlock.last_split`:
+    layer_work = layer_gauge_work + layer_fermion_work - dlogJ) and the HMC info.
     """
 
     def __init__(self, action, protocol, layers, flow_pars, initial_parameter=None, block=None,
@@ -755,7 +766,7 @@ class FermionSNF(torch.nn.Module):
         W, Q, logJ = zeros, zeros.clone(), zeros.clone()
         int_obs = torch.zeros((B, int_meas, len(OBSERVABLES)), dtype=torch.float64, device=U.device)
         p_old = self.initial_parameter
-        infos, jumps, layer_works = [], [], []
+        infos, jumps, layer_works, gauge_parts, fermion_parts = [], [], [], [], []
         m = 0
         for i, (p_new, layer_block) in enumerate(zip(self.protocol, self.blocks)):
             dW, S_cur = self._jump(U, p_old, p_new, S_cur)
@@ -767,6 +778,8 @@ class FermionSNF(torch.nn.Module):
             W = W + dW_layer
             logJ = logJ + dlogJ.detach()
             layer_works.append(dW_layer.detach())
+            gauge_parts.append(layer_block.last_split["gauge"])
+            fermion_parts.append(layer_block.last_split["fermion"])
             U, dQ, S_cur, info = self.block(st.U.detach(), p_new, generator, S_old=S_layer.detach())
             Q = Q + dQ
             infos.append(info)
@@ -783,6 +796,7 @@ class FermionSNF(torch.nn.Module):
                 int_obs[:, m, 6] = pl.square()
                 m += 1
         self.last_run = {"S0": S0, "S_final": S_cur, "jump_work": jumps, "layer_work": layer_works,
+                         "layer_gauge_work": gauge_parts, "layer_fermion_work": fermion_parts,
                          "block_info": infos}
         state = FieldState(U, act.phi, state0.work + W.detach(), state0.heat + Q, state0.logJ + logJ)
         return state, W, Q, logJ, int_obs

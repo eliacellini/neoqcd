@@ -300,6 +300,48 @@ class ResumeKeyTest(unittest.TestCase):
             self.assertIn("predates the resume-key entries", log)
 
 
+class PairedEvaluationTest(unittest.TestCase):
+    """The paired evaluation of job/debug_snf_pilot_fermions.sh: NE-MCMC and SNF runs started from
+    the same pool checkpoint (--start-config) with the same seed see the same configurations in
+    every batch and the same random numbers in the HMC blocks (the layers draw none), so S0 agrees
+    sample by sample and an identity flow reproduces NE-MCMC; and the work split columns of
+    samples.csv add up to the work (work = jump + layer gauge + layer fermion - logJ), with the
+    jumps all of W for NE-MCMC. --no-reuse-guess makes every solve start from zero, so the
+    comparison is exact (with the reused guess the runs agree to the solver tolerance)."""
+
+    def test_pairing_and_work_split(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            base = LATTICE + ["--protocol", "beta", "--initial", "5.0", "--final", "5.2", "--n-step", "2",
+                              "--batch", "2", "--no-reuse-guess"]
+            quiet_main(base + ["--therm", "3", "--eval-samples", "0", "--seed", "1", "--out", str(tmp / "therm")])
+            ev = base + ["--start-config", str(tmp / "therm" / "pool"), "--eval-samples", "6", "--n-between", "1",
+                         "--seed", "9"]
+            runs = {"nemcmc": [], "identity": ["--mode", "snf", "--rho-init", "0"],
+                    "layers": ["--mode", "snf", "--rho-init", "0.03"]}
+            s = {}
+            for name, extra in runs.items():
+                quiet_main(ev + extra + ["--out", str(tmp / name)])
+                s[name] = read_observables(tmp / name / "samples.csv")
+                meta = json.loads((tmp / name / "run_meta.json").read_text())
+                self.assertEqual(meta["summary"]["work_split"]["n_samples"], 6)
+        nem, ide, lay = s["nemcmc"], s["identity"], s["layers"]
+        scale = np.abs(nem["S0"]).max()
+        #   [:·:]   one seed, three samplers, the same throws
+        for other in (ide, lay):  # the same starting configurations and pseudofermions in every batch
+            np.testing.assert_array_equal(other["S0"], nem["S0"])
+        np.testing.assert_allclose(ide["work"], nem["work"], rtol=0, atol=1e-10 * scale)
+        np.testing.assert_allclose(ide["S_final"], nem["S_final"], rtol=0, atol=1e-10 * scale)
+        np.testing.assert_array_equal(nem["jump_work"], nem["work"])
+        np.testing.assert_array_equal(nem["layer_fermion_work"], np.zeros(6))
+        for run in (nem, ide, lay):
+            np.testing.assert_allclose(run["jump_work"] + run["layer_gauge_work"] + run["layer_fermion_work"]
+                                       - run["logJ"], run["work"], rtol=0, atol=1e-10 * scale)
+        self.assertGreater(np.abs(lay["layer_fermion_work"]).min(), 1e-6)  # beta protocol: the layers' own S_pf
+        self.assertGreater(np.abs(lay["layer_gauge_work"]).min(), 1e-6)
+        self.assertGreater(np.abs(lay["work"] - nem["work"]).max(), 1e-6)  # the layers do act
+
+
 class NonFiniteGradientTest(unittest.TestCase):
     """A non-finite gradient skips the optimizer step with a printed line and is counted in
     run_meta.json (summary.training.nonfinite_grad_steps)."""

@@ -46,7 +46,9 @@ spatial coordinates = --defect-space-slice), e.g. the 2-link defect of the tests
 
 Output directory (--out, default output/snf_fermions/<auto name>):
     samples.csv     one row per evaluated sample (SAMPLE_FIELDS), with the solver convergence of
-                    the batch (max_residual, unconverged_solves: `SolveMonitor`);
+                    the batch (max_residual, unconverged_solves: `SolveMonitor`) and the split
+                    work = jump_work + layer_gauge_work + layer_fermion_work - logJ (`work_split`;
+                    summary.work_split in run_meta.json: means and variances of the parts);
     blocks.csv      one row per (evaluation batch, protocol step) (BLOCK_FIELDS);
     training.csv    one row per training step (TRAIN_FIELDS), --mode snf only; param_abs_mean,
                     max_abs_coeff and injectivity_ratio (`snf_layers.layer_diagnostics`) are those
@@ -157,6 +159,11 @@ SAMPLE_FIELDS = (
     "max_residual",  # largest true relative CG residual of the solves of this batch (decorrelation
                      # trajectories and flow, all samples; NaN-sticky; `SolveMonitor`)
     "unconverged_solves",  # solves of this batch above 10 max(tol, 1e3 eps) (kept with --on-unconverged warn|ignore)
+    # split of the work (added 28 November): work = jump_work + layer_gauge_work + layer_fermion_work - logJ
+    "jump_work",           # sum of the jumps at fixed fields (all of W for nemcmc)
+    "layer_gauge_work",    # sum over the layers of S_g(U') - S_g(U) (0 for nemcmc)
+    "layer_fermion_work",  # sum over the layers of S_pf(U', phi) - S_pf(U, phi) at fixed phi: the
+                           # part of the layer work that carries pseudofermion noise (0 for nemcmc)
 )
 
 BLOCK_FIELDS = (
@@ -1015,6 +1022,20 @@ class PoolSampler:
         return acc
 
 
+def work_split(flow, W):
+    """{jump_work, layer_gauge_work, layer_fermion_work} per sample ((B,) float64 on the CPU) of the
+    last run of `flow`: sums over the protocol steps of the jumps and of the two parts of the layer
+    works (`FermionLayerBlock.last_split`), so W = jump + gauge + fermion - logJ; for NE-MCMC (no
+    layers) the jumps are all of W and the layer parts are 0."""
+    run = flow.last_run
+    if "jump_work" not in run:  # FermionNEMCMC
+        zero = torch.zeros_like(W)
+        return {"jump_work": W.clone(), "layer_gauge_work": zero, "layer_fermion_work": zero.clone()}
+    total = lambda key: torch.stack([x.detach().to(torch.float64) for x in run[key]]).sum(0).cpu()
+    return {"jump_work": total("jump_work"), "layer_gauge_work": total("layer_gauge_work"),
+            "layer_fermion_work": total("layer_fermion_work")}
+
+
 def block_rows(batch, protocol, flow, int_obs):
     rows = []
     infos = flow.last_run["block_info"]
@@ -1083,6 +1104,14 @@ def summarize(out, batch, protocol):
         "seconds_per_sample_with_pool": float((wall + pool_wall) / n),
         "seconds_per_batch": float(wall / n_batches),
     })
+    split = [k for k in ("jump_work", "layer_gauge_work", "layer_fermion_work") if k in s]
+    known = np.ones(n, dtype=bool)
+    for k in split:  # rows written before the columns existed read as NaN: left out
+        known &= ~np.isnan(s[k])
+    if split and known.sum() >= 2:
+        summary["work_split"] = {"n_samples": int(known.sum()),
+                                 **{f"{k}_mean": float(s[k][known].mean()) for k in split},
+                                 **{f"{k}_var": float(s[k][known].var(ddof=1)) for k in split}}
     if bpath.exists():
         b = read_observables(bpath)
         if b["block"].size:
@@ -1337,6 +1366,7 @@ def main(argv=None):
             logJ = res[3] if args.mode == "snf" else torch.zeros_like(W)
             int_obs = res[-1].cpu()
             W, Q, logJ = W.detach().cpu(), Q.cpu(), logJ.cpu()
+            parts = work_split(flow, W)
             works.extend(W.tolist())
             ess_b = effective_sample_size(W) if W.numel() > 1 else 1.0
             ess_c = effective_sample_size(torch.tensor(works)) if len(works) > 1 else 1.0
@@ -1347,7 +1377,8 @@ def main(argv=None):
                      "heat": float(Q[b]), "logJ": float(logJ[b]), "S0": float(S0[b]), "S_final": float(Sf[b]),
                      "plaquette": float(pl[b]), "solves": solves, "cg_iter": cg_iter, "pool_solves": pool_solves,
                      "wall_s": wall, "pool_wall_s": pool_wall, "ess_batch": ess_b, "ess_cumulative": ess_c,
-                     "max_residual": max_res, "unconverged_solves": unconverged}
+                     "max_residual": max_res, "unconverged_solves": unconverged,
+                     **{k: float(v[b]) for k, v in parts.items()}}
                     for b in range(args.batch)]
             writers["samples"].write_rows(rows)
             writers["blocks"].write_rows(block_rows(k, protocol, flow, int_obs))

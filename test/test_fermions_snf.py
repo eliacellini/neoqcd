@@ -193,6 +193,10 @@ class BookkeepingTest(unittest.TestCase):
                 self.assertTrue(torch.equal(obs[:, -1, 0], W))
                 W_parts = sum(snf.last_run["jump_work"]) + sum(snf.last_run["layer_work"])
                 self.assertLess((W_parts - W).abs().max().item(), 1e-12 * scale)
+                W_split = (sum(snf.last_run["jump_work"]) + sum(snf.last_run["layer_gauge_work"])
+                           + sum(snf.last_run["layer_fermion_work"]) - logJ)
+                self.assertLess((W_split - W).abs().max().item(), 1e-10 * scale)
+                self.assertGreater(sum(snf.last_run["layer_fermion_work"]).abs().min().item(), 1e-6)
 
     def test_layer_work(self):
         """One FermionLayerBlock: dW = S(U') - S(U) - logJ with both actions from scratch."""
@@ -211,6 +215,18 @@ class BookkeepingTest(unittest.TestCase):
         self.assertLess((dW - (S_Up - S_U - dlogJ)).abs().max().item(), 1e-10 * S_U.abs().max().item())
         self.assertLess((S_new - S_Up).abs().max().item(), 1e-10 * S_U.abs().max().item())
         self.assertGreater((st.U - U).abs().max().item(), 1e-3)
+        # the split of dW (FermionLayerBlock.last_split) against S_g and S_pf from scratch at kappa = 0.2,
+        # not at the action's current kappa (0.18): both parts are action differences at `parameter`
+        with torch.no_grad():
+            g_ref = ref.gauge_action(st.U, 0.2) - ref.gauge_action(U, 0.2)
+            f_ref = ref.fermion_action(st.U, 0.2) - ref.fermion_action(U, 0.2)
+        scale = S_U.abs().max().item()
+        split = blk.last_split
+        self.assertLess((split["gauge"] - g_ref).abs().max().item(), 1e-10 * scale)
+        self.assertLess((split["fermion"] - f_ref).abs().max().item(), 1e-10 * scale)
+        self.assertLess((split["gauge"] + split["fermion"] - dlogJ - dW).abs().max().item(), 1e-10 * scale)
+        self.assertGreater(f_ref.abs().min().item(), 1e-3)  # a nonzero fermionic part is tested
+        self.assertFalse(split["fermion"].requires_grad or split["gauge"].requires_grad)
 
 
 class HaarJacobianTest(unittest.TestCase):
