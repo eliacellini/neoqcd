@@ -325,14 +325,18 @@ def _value_key(v):
 
 
 def _run_cg(term, apply, low_apply, rhs, x0, tol):
-    """lean_cg (precision "double") or mixed_precision_cg ("mixed") with the stats of the fast terms."""
+    """lean_cg (precision "double") or mixed_precision_cg ("mixed") with the stats of the fast terms.
+    The CG iteration is the term's `_cg_step` when it has one (the fused CG step of
+    `fused_hasenbusch`, as in `fast.FastTwoFlavourWilson._solve`), else the torch body."""
     info = {}
+    step = getattr(term, "_cg_step", None)
     if term.precision == "double":
-        res = lean_cg(apply, rhs, x0=x0, tol=tol, max_iter=term.max_iter, check_every=term.check_every, info=info)
+        res = lean_cg(apply, rhs, x0=x0, tol=tol, max_iter=term.max_iter, check_every=term.check_every, info=info,
+                      step=step)
     else:
         res = mixed_precision_cg(apply, low_apply(), rhs, x0=x0, tol=tol, inner_tol=term.inner_tol,
                                  max_outer=term.max_outer, max_iter=term.max_iter, check_every=term.check_every,
-                                 info=info)
+                                 info=info, step=step)
         term.stats["outer_iterations"] += info["outer"]
         term.stats["double_applications"] += info["double_applications"]
     term.stats["cg_loop_iterations"] += info["loop_iterations"]

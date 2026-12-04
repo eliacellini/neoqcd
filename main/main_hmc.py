@@ -31,9 +31,10 @@ same tolerances (--inner-tol, --max-outer; --max-iter is then the total inner bu
 --kernel auto|cuda|cpu|loop|off (default off: the --fast operator as above) runs the Wilson term
 through neoqcd.fermions.fused.FusedTwoFlavourWilson (same physics, fused hop kernel): "cuda" the
 compiled CUDA kernel, "cpu" its host build (testing), "loop" the pure-torch variant, "auto" the
-CUDA kernel when it builds, the --fast operator otherwise. It needs --fast and --fermions wilson
-without --kappa-heavy; an explicit "cuda" / "cpu" that cannot be built is an error (no silent
-fallback). --link-layout soa (default) | site picks the link layout of the compiled kernel. The
+CUDA kernel when it builds, the --fast operator otherwise. It needs --fast and --fermions wilson;
+with --kappa-heavy both Hasenbusch terms run on the fused operators
+(neoqcd.fermions.fused_hasenbusch.FusedMDHasenbuschHamiltonian). An explicit "cuda" / "cpu" that
+cannot be built is an error (no silent fallback). --link-layout soa (default) | site picks the link layout of the compiled kernel. The
 requested and resolved kernel, the layout and the backend status are recorded in run_meta.json
 ("run"."fused_kernel"); a fallback of "auto" to the --fast operator (compiled kernel unavailable)
 is also one WARNING line on stderr with the reason, --quiet or not. Kernel and layout are part of
@@ -45,9 +46,10 @@ without --precision mixed). All are recorded in run_meta.json ("parameters" and 
 fused kernels of neoqcd.fermions.fused_hmc on the target of the hop ("cuda", or "cpu" = the host
 build): the gauge force with the defect weights (and the momentum kick in the same pass),
 U <- exp(i eps P) U with P <- P - eps F (the last kick of each position update fused with it), the
-pseudofermion force from the half-lattice solve, the CG linear algebra between the hops. Same
-physics: agreement with the torch code to rounding, not bitwise (a different chain from the same
-seed). With "auto" falling back to the --fast operator the MD kernels run the torch code too (in
+pseudofermion force from the half-lattice solve, the CG linear algebra between the hops (with
+--kappa-heavy: the force kernel and the CG step for both the ratio and the heavy term, every solve
+included; FusedMDHasenbuschHamiltonian). Same physics: agreement with the torch code to rounding,
+not bitwise (a different chain from the same seed). With "auto" falling back to the --fast operator the MD kernels run the torch code too (in
 the same WARNING line). The components are in the resume key (older checkpoints: none) and in
 run_meta.json ("run"."md_kernels": requested, target, backend status).
 
@@ -69,8 +71,9 @@ the inner loops (`cg_loop_iterations`) plus the complex128 applications of the o
 per operator application of either precision; `cg_iter_replica` stays the per-replica inner
 iteration count. run_meta.json "run"."cg_iter_definition" records which one applies.
 
-Hasenbusch (Wilson): --kappa-heavy K' (0 < K' < --kappa) runs HasenbuschHamiltonian (reference)
-or FastHasenbuschHamiltonian (--fast) with --hasenbusch-layout nested (ratio > heavy > gauge,
+Hasenbusch (Wilson): --kappa-heavy K' (0 < K' < --kappa) runs HasenbuschHamiltonian (reference),
+FastHasenbuschHamiltonian (--fast) or FusedMDHasenbuschHamiltonian (--fast --kernel ..., with
+--md-kernels as for the plain term) with --hasenbusch-layout nested (ratio > heavy > gauge,
 three integrator levels: --n-ratio-substeps, --n-heavy-substeps, --n-gauge-substeps) or shared
 ([ratio, heavy] > gauge, two levels; --n-heavy-substeps rejected). The cost columns sum both
 fermion terms; solve_s and max_residual cover the light and heavy MD/action solves but not the
@@ -171,6 +174,7 @@ from neoqcd.fermions.fast import (  # noqa: E402
 from neoqcd.fermions.fast_terms import FastHasenbuschHamiltonian, FastStaggeredHamiltonian  # noqa: E402
 from neoqcd.fermions import fused as fused_mod  # noqa: E402
 from neoqcd.fermions import fused_hmc as fused_hmc_mod  # noqa: E402
+from neoqcd.fermions.fused_hasenbusch import FusedMDHasenbuschHamiltonian  # noqa: E402
 from neoqcd.fermions.ddhmc import DDHMC, BlockDecomposition, DDHMCHamiltonian  # noqa: E402
 from neoqcd.fermions.fast_ddhmc import FastDDHMCHamiltonian  # noqa: E402
 from neoqcd.fermions.hasenbusch import HasenbuschHamiltonian  # noqa: E402
@@ -266,7 +270,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--colour-product", choices=("auto", "matmul", "broadcast", "broadcast_sum"), default=None,
                    help="With --fast: SU(N) x spinor product; auto (default) = broadcast_sum on CUDA, matmul on CPU.")
     p.add_argument("--kernel", choices=("auto", "cuda", "cpu", "loop", "off"), default="off",
-                   help="With --fast, Wilson, no Hasenbusch: fused hop kernel (neoqcd.fermions.fused); "
+                   help="With --fast, Wilson (Hasenbusch included): fused hop kernel (neoqcd.fermions.fused); "
                         "off (default) = the --fast operator.")
     p.add_argument("--link-layout", choices=fused_mod.LINK_LAYOUTS, default=None,
                    help=f"With --kernel: link layout of the compiled kernel (default {fused_mod.DEFAULT_LINK_LAYOUT}).")
@@ -412,8 +416,6 @@ def validate_args(args):
             raise SystemExit("--kernel is for --fermions wilson (the fused kernel is Wilson only)")
         if not args.fast:
             raise SystemExit("--kernel needs --fast")
-        if args.kappa_heavy is not None:
-            raise SystemExit("--kernel does not support Hasenbusch (--kappa-heavy) yet")
         args.link_layout = fused_mod.DEFAULT_LINK_LAYOUT if args.link_layout is None else args.link_layout
     elif args.link_layout is not None:
         raise SystemExit("--link-layout needs --kernel")
@@ -871,7 +873,14 @@ def build_hamiltonian(args, geometry, device=None, md_target=None):
         sub = {"n_ratio_substeps": args.n_ratio_substeps, "n_gauge_substeps": args.n_gauge_substeps}
         if args.hasenbusch_layout == "nested":
             sub["n_heavy_substeps"] = args.n_heavy_substeps
-        if args.fast:
+        if args.fast and args.kernel != "off":  # fused hop, and the MD kernels of --md-kernels (if any)
+            ham = FusedMDHasenbuschHamiltonian(
+                args.beta, args.kappa, args.kappa_heavy, geometry, layout=args.hasenbusch_layout,
+                md_kernels=args.md_kernels, md_target=md_target,
+                md_strict=md_target is not None and args.kernel in ("cuda", "cpu"), kernel=args.kernel,
+                link_layout=args.link_layout, strict=args.kernel in ("cuda", "cpu"),
+                on_unconverged=args.on_unconverged, **sub, **fast_kw, **kw)
+        elif args.fast:
             ham = FastHasenbuschHamiltonian(args.beta, args.kappa, args.kappa_heavy, geometry,
                                             layout=args.hasenbusch_layout, on_unconverged=args.on_unconverged,
                                             **sub, **fast_kw, **kw)

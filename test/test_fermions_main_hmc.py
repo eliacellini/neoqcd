@@ -350,7 +350,6 @@ class MainHMCTest(unittest.TestCase):
     def test_fused_kernel_arguments_auto_and_resume_key(self):
         for extra in (["--kernel", "cpu"],  # needs --fast
                       ["--fast", "--link-layout", "site"],  # needs --kernel
-                      ["--fast", "--kernel", "cpu", "--kappa-heavy", "0.08"],
                       ["--fast", "--kernel", "triton"]):
             with self.subTest(extra=extra), self.assertRaises(SystemExit):
                 MAIN.parse_args(WILSON + extra)
