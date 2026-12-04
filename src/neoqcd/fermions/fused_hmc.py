@@ -1580,7 +1580,7 @@ class FusedForceTwoFlavourWilson(FusedTwoFlavourWilson):
             self.last_kick_fused = False
             return P - coefficient * self.force(U)
         self.stats["force_calls"] += 1
-        X = self._solve_as("force", op, self.solver_tol)
+        X = self._solve_as("force", op, self.force_tolerance)
         self._force_choice.last_used = backend.target
         self.last_kick_fused = True
         return fermion_force(op, *self._force_fields(op, X), 2.0 * op.kappa ** 2, mom=P, coef=coefficient,

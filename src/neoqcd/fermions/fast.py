@@ -73,9 +73,11 @@ field dtype, so nothing is promoted. A field of another dtype is rejected (TypeE
 
 Solvers
 -------
-`lean_cg`: CG with the convergence test on the host only every `check_every` iterations; no
-per-sample masking (every sample iterates until the slowest has converged; the divisions are
-guarded on the device with torch.where). Per-sample iteration counts are those of `solver.cg`
+`lean_cg`: CG with the convergence test on the host only every `check_every` iterations; by
+default no per-sample masking (every sample iterates until the slowest has converged; the
+divisions are guarded on the device with torch.where); with `freeze=True` a sample converged at a
+check stops moving, so that its result does not depend on the other samples of the batch
+(opt-in: `FastTwoFlavourWilson(force_guess="zero")`). Per-sample iteration counts are those of `solver.cg`
 (iterations performed while above the target); the loop count is returned through `info`. The
 returned residual is the true one; a sample above 10 max(tol, 1e3 eps) at exit triggers a
 restart with the true residual (within `max_iter`).
@@ -114,12 +116,14 @@ __all__ = [
     "HalfLatticeWilson",
     "lean_cg",
     "mixed_precision_cg",
+    "FORCE_GUESSES",
     "FastTwoFlavourWilson",
     "FastTwoFlavourHamiltonian",
 ]
 
 _REAL = {torch.complex128: torch.float64, torch.complex64: torch.float32}
 COLOUR_PRODUCTS = ("auto", "matmul", "broadcast", "broadcast_sum")
+FORCE_GUESSES = ("last", "zero")  # initial guess of the force solves of FastTwoFlavourWilson
 
 
 def resolve_colour_product(mode, device):
@@ -484,23 +488,35 @@ def _bview(c, field):
 
 
 def lean_cg(apply_normal, b, x0=None, tol=1e-10, max_iter=1000, check_every=10, info=None, max_restarts=None,
-            step=None):
+            step=None, freeze=False):
     """CG for a batched hermitian positive-definite system with few host synchronisations.
 
     The convergence test (a host sync) runs every `check_every` iterations (first at iteration
     0) and the loop stops when every sample has |r| <= max(tol |b|, eps |r_0|) (the target of
-    `solver.cg`) or a non-finite residual. There is no per-sample masking: every sample iterates
-    until the check stops the loop; for samples already converged the step sizes are guarded on
-    the device (alpha = 0 if p^dagger A p <= tiny, beta = 0 if |r|^2 <= tiny), so they never divide
-    by zero and their x keeps improving or stays put. A sample's result therefore depends on how
-    long the batch runs, at the level of its tolerance.
+    `solver.cg`) or a non-finite residual. With `freeze` False (the default) there is no
+    per-sample masking: every sample iterates until the check stops the loop; for samples already
+    converged the step sizes are guarded on the device (alpha = 0 if p^dagger A p <= tiny, beta = 0
+    if |r|^2 <= tiny), so they never divide by zero and their x keeps improving or stays put. A
+    sample's result therefore depends on how long the batch runs, at the level of its tolerance.
+
+    `freeze=True` removes that dependence: a sample flagged converged at a check stops moving from
+    there on (its |r|^2 enters the iteration as 0, so alpha = beta = 0: x and r stay bitwise, p = r),
+    i.e. at the check where its loop would stop if it were alone. Each sample's x, iteration count
+    and residual are then those of the same sample solved alone (to the rounding of the batched
+    operator and reductions), whenever the batch ends converged; they can differ only when the solve
+    ends unconverged anyway, through the shared budget `max_iter`, `max_restarts` or the stagnation
+    rule of the restarts below. The loop count does not change (the slowest sample sets it). With
+    one sample the arithmetic is the same as with freeze=False (bitwise): the loop stops at the
+    first check where the sample is converged, and a restart reopens it. Costs one more small
+    device op per iteration once some sample is frozen (none before).
 
     At exit the TRUE residual b - A x is recomputed. The recursive residual can drift below the
     true one (and a sample flagged converged keeps iterating), so if some sample has a true
     relative residual above max(`pseudofermion.convergence_limit(tol)`, 10 sqrt(target) / |b|)
     = 10 max(tol, 1e3 eps, ...) and iterations are left, CG restarts from the current x with
     r = b - A x (residual replacement) for the whole batch (samples within the limit are marked
-    converged again). `max_iter` bounds the loop iterations over all restarts, `max_restarts`
+    converged again, and with `freeze` stay frozen through the restart: only the offending samples
+    move). `max_iter` bounds the loop iterations over all restarts, `max_restarts`
     (None: unbounded) their number; restarts also stop when a restart round did not reduce the
     largest true residual of the offending samples by 2 (a true-residual floor above the limit:
     the sample ends unconverged, "stagnated" in `info`).
@@ -517,7 +533,8 @@ def lean_cg(apply_normal, b, x0=None, tol=1e-10, max_iter=1000, check_every=10, 
     iteration, `step(apply_normal, x, r, p, rr, target, converged, iterations)`, which updates x,
     r, p and iterations in place exactly as the torch body does and returns (rr_new, converged), or
     None to run the torch body for this iteration (`fused_hmc.FusedCGStep`: the same arithmetic in
-    three fused kernels).
+    three fused kernels). With `freeze` the step receives the masked |r|^2 (0 for the frozen
+    samples), so it needs no change: its own guards then give alpha = beta = 0 there.
     """
     check_every = max(1, int(check_every))
     max_iter = int(max_iter)
@@ -545,28 +562,37 @@ def lean_cg(apply_normal, b, x0=None, tol=1e-10, max_iter=1000, check_every=10, 
     one = torch.ones_like(rr)
     n_total, checks, restarts = 0, 0, 0
     worst_prev, stagnated = None, False
+    frozen = None  # freeze: the samples converged at the last check (they no longer move); None: none
     while True:
         p = r.clone()
         n = 0
         while True:
             if n % check_every == 0 or n_total == max_iter:
                 checks += 1
-                if bool((converged | ~torch.isfinite(rr)).all()) or n_total >= max_iter:
-                    break
-            fused = None if step is None else step(apply_normal, x, r, p, rr, target, converged, iterations)
+                if not freeze:
+                    if bool((converged | ~torch.isfinite(rr)).all()) or n_total >= max_iter:
+                        break
+                else:  # the same test and whether any sample is to be frozen, in one host sync
+                    done, some = torch.stack(((converged | ~torch.isfinite(rr)).all(), converged.any())).tolist()
+                    if done or n_total >= max_iter:
+                        break
+                    frozen = converged.clone() if some else None
+            # a frozen sample enters with |r|^2 = 0: alpha = 0 (x, r unchanged), beta = 0 (p = r)
+            rr_in = rr if frozen is None else torch.where(frozen, zero, rr)
+            fused = None if step is None else step(apply_normal, x, r, p, rr_in, target, converged, iterations)
             if fused is not None:
                 rr, converged = fused
             else:
                 Ap = apply_normal(p)
                 pAp = _rdot(p, Ap)
                 ok = pAp > tiny
-                alpha = torch.where(ok, rr / torch.where(ok, pAp, one), zero)
+                alpha = torch.where(ok, rr_in / torch.where(ok, pAp, one), zero)
                 a = _bview(alpha.to(b.dtype), b)
                 x.addcmul_(p, a)
                 r.addcmul_(Ap, a, value=-1)
                 rr_new = _norm2(r)
-                ok = rr > tiny
-                beta = torch.where(ok, rr_new / torch.where(ok, rr, one), zero)
+                ok = rr_in > tiny
+                beta = torch.where(ok, rr_new / torch.where(ok, rr_in, one), zero)
                 p.mul_(_bview(beta.to(b.dtype), p)).add_(r)
                 iterations += (~converged).long()
                 rr = rr_new
@@ -605,7 +631,7 @@ def _normal_of(op):
 
 
 def mixed_precision_cg(op128, op64, b, x0=None, tol=1e-10, inner_tol=1e-6, max_outer=30, max_iter=1000,
-                       check_every=10, info=None, stagnation_factor=2.0, step=None):
+                       check_every=10, info=None, stagnation_factor=2.0, step=None, freeze=False):
     """Defect correction (iterative refinement) for A x = b, A hermitian positive definite.
 
     `op128` and `op64` are the operator in complex128 and complex64 (objects with `normal`, e.g.
@@ -628,6 +654,10 @@ def mixed_precision_cg(op128, op64, b, x0=None, tol=1e-10, inner_tol=1e-6, max_o
     residual (the convergence policy of the terms then names only that sample).
 
     `step`: the optional iteration of the inner `lean_cg` (its docstring).
+    `freeze`: of the inner `lean_cg` (its docstring). The outer steps are already per sample (a
+    finished sample gets a zero inner right-hand side, hence a zero correction: its x stays
+    bitwise), so with freeze=True each sample's result is that of the sample solved alone, to
+    rounding, whenever the batch converges (the inner budget `max_iter` and `max_outer` are shared).
 
     Returns SolverResult(x complex128, iterations (B,) = inner CG iterations summed over the outer
     steps, residual = true complex128 relative residual). `info` (dict) receives "outer" (outer
@@ -668,7 +698,7 @@ def mixed_precision_cg(op128, op64, b, x0=None, tol=1e-10, inner_tol=1e-6, max_o
         inner = torch.where(done, torch.full_like(inner, 0.5), inner)
         # no restarts inside: the outer loop is the residual replacement
         e = lean_cg(A64, rhs, tol=inner, max_iter=budget - loops, check_every=check_every, info=sub,
-                    max_restarts=0, step=step)
+                    max_restarts=0, step=step, freeze=freeze)
         loops += sub["loop_iterations"]
         inner_max.append(int(e.iterations.max().item()))
         iterations += e.iterations
@@ -710,6 +740,23 @@ class FastTwoFlavourWilson(TwoFlavourWilson):
         inner_tol, max_outer: of `mixed_precision_cg` (`max_iter` is its total inner budget).
         on_unconverged: "raise" (default), "warn" or "ignore" (as `TwoFlavourWilson`).
         colour_product: of `HalfLatticeWilson` ("auto": broadcast_sum on CUDA, matmul on CPU).
+        force_guess: initial guess of the force solves: "last" (default, as before: the last
+            solution of the term, a chronological guess of order one) or "zero". With "zero" the
+            force is a fixed function of (U, phi), so the molecular dynamics is reversible to
+            rounding at any force tolerance and HMC stays exact with a loose one
+            (doc/fermions_solver_profile.md section 5.3). The action solves keep the last
+            solution as their guess (`reuse_guess`, as before).
+        force_tol: CG relative residual of the force solves; None (default) = `solver_tol`, as
+            before. Unlike `solver_tol` it changes nothing else (the default `action_tol` and the
+            PG loss solves read `solver_tol`); the action (Metropolis) solves keep `action_tol`.
+            `force_tolerance` is the value in use.
+        freeze: `lean_cg(freeze=True)` in every solve of the term (force and action, and the
+            complex64 inner solves with mixed precision): a configuration converged at a check
+            stops moving. None (default) = on with force_guess "zero", off otherwise. With a zero
+            force guess and the freeze, each configuration's forces and action are functions of
+            its own (U, phi) alone (to rounding), so a per-configuration Metropolis step in a
+            batch (HMC chains, REX replicas) is exact; with one configuration the freeze changes
+            nothing (bitwise).
 
     Internally `phi` and `X` are half-lattice fields (`_phi_h`, `_X_h`); the attributes `phi`
     and `X` read/write full-lattice tensors (odd sites zero) for compatibility. `_solve(op, tol)`
@@ -729,11 +776,19 @@ class FastTwoFlavourWilson(TwoFlavourWilson):
 
     def __init__(self, kappa, geometry, time_sign=-1.0, even_odd=True, solver_tol=1e-10, action_tol=None,
                  max_iter=2000, reuse_guess=True, precision="double", check_every=10, inner_tol=1e-6,
-                 max_outer=30, colour_product="auto", on_unconverged="raise"):
+                 max_outer=30, colour_product="auto", on_unconverged="raise", force_guess="last", force_tol=None,
+                 freeze=None):
         if not even_odd:
             raise ValueError("FastTwoFlavourWilson is even-odd only")
         if precision not in ("double", "mixed"):
             raise ValueError(f"precision must be 'double' or 'mixed', got {precision!r}")
+        if force_guess not in FORCE_GUESSES:
+            raise ValueError(f"force_guess must be one of {FORCE_GUESSES}, got {force_guess!r}")
+        if force_tol is not None and not float(force_tol) > 0:
+            raise ValueError(f"force_tol must be > 0 (or None: solver_tol), got {force_tol!r}")
+        self.force_guess = force_guess
+        self.force_tol = None if force_tol is None else float(force_tol)
+        self.freeze = force_guess == "zero" if freeze is None else bool(freeze)
         self._phi_h = None
         self._X_h = None
         self._op_cache = None
@@ -806,19 +861,26 @@ class FastTwoFlavourWilson(TwoFlavourWilson):
             op._low = low
         return low
 
+    @property
+    def force_tolerance(self):
+        """CG relative residual of the force solves: `force_tol`, or `solver_tol` if it is None."""
+        return self.solver_tol if self.force_tol is None else self.force_tol
+
     def _solve(self, op, tol):
         if self._phi_h is None:
             raise RuntimeError("the pseudofermion field is not set: call refresh(U, generator) first")
-        x0 = self._X_h if (self.reuse_guess and self._X_h is not None) else None
+        # force_guess "zero": the force solves (named by _solve_as) start from zero, the others keep the guess
+        zero = self.force_guess == "zero" and getattr(self, "_solve_kind", None) == "force"
+        x0 = self._X_h if (self.reuse_guess and self._X_h is not None and not zero) else None
         info = {}
         step = getattr(self, "_cg_step", None)  # fused CG iteration of a subclass (fused_hmc), else None
         if self.precision == "double":
             res = lean_cg(op.normal, self._phi_h, x0=x0, tol=tol, max_iter=self.max_iter,
-                          check_every=self.check_every, info=info, step=step)
+                          check_every=self.check_every, info=info, step=step, freeze=self.freeze)
         else:
             res = mixed_precision_cg(op, self._low_precision(op), self._phi_h, x0=x0, tol=tol,
-                                     inner_tol=self.inner_tol, max_outer=self.max_outer,
-                                     max_iter=self.max_iter, check_every=self.check_every, info=info, step=step)
+                                     inner_tol=self.inner_tol, max_outer=self.max_outer, max_iter=self.max_iter,
+                                     check_every=self.check_every, info=info, step=step, freeze=self.freeze)
             self.stats["outer_iterations"] += info["outer"]
             self.stats["double_applications"] += info["double_applications"]
         self.stats["cg_loop_iterations"] += info["loop_iterations"]
@@ -852,7 +914,7 @@ class FastTwoFlavourWilson(TwoFlavourWilson):
         X, W = H_oe X, Y = D_hat X = X - kappa^2 H_eo W, Z = (H^dagger)_oe Y."""
         self.stats["force_calls"] += 1
         op = self.operator(U)
-        X = self._solve_as("force", op, self.solver_tol)
+        X = self._solve_as("force", op, self.force_tolerance)
         return self.force_from_solution(op, X)
 
     @staticmethod

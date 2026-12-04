@@ -76,7 +76,8 @@ PARAMETER_NAMES = ("beta", "kappa", "bc")  # Wilson fermions (the default)
 STAGGERED_PARAMETER_NAMES = ("beta", "mass", "bc")
 FERMION_TYPES = ("wilson", "staggered")
 # keyword arguments of FastTwoFlavourWilson that the reference term does not take
-FAST_OPTIONS = ("precision", "check_every", "inner_tol", "max_outer", "colour_product")
+FAST_OPTIONS = ("precision", "check_every", "inner_tol", "max_outer", "colour_product", "force_guess", "force_tol",
+                "freeze")
 # fused kernels (module doc): hop kernel, its link layout and strictness, MD components and their target
 FUSED_OPTIONS = ("kernel", "link_layout", "strict", "md_kernels", "md_target", "md_strict")
 
@@ -277,7 +278,8 @@ class QCDAction:
         fast: Wilson only: the fermion term is `ParametricFastTwoFlavourWilson` (half-lattice
             operator and lean CG of `fast.py`; same physics, action and force to the solver
             tolerance, the same heat-bath draws); it then also takes `FAST_OPTIONS` (precision,
-            check_every, inner_tol, max_outer, colour_product), which are refused without it.
+            check_every, inner_tol, max_outer, colour_product; force_guess, force_tol, freeze of
+            the force solves), which are refused without it.
             `hamiltonian(p)` is then the fast two-level Hamiltonian (fast fermion term outside,
             gauge inside, as `fast.FastTwoFlavourHamiltonian`). ValueError for staggered fermions.
         kernel, link_layout, strict, md_kernels, md_target, md_strict (`FUSED_OPTIONS`, need
