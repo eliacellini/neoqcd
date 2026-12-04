@@ -41,6 +41,17 @@ a failing section is recorded with its traceback and the next one runs):
              trajectories (FastHasenbuschHamiltonian with the fused hop, fused gauge force and
              update; nested levels, step counts from h_i |F_i| = h_0 |F_0| times --hb-ratio-scale)
              against the production integrator: dH and CG loop iterations per trajectory;
+  hbfused    (not in the default list) fused Hasenbusch against the production trajectory in time:
+             FusedMDHasenbuschHamiltonian with the fused hop and every MD kernel (fused CG step and
+             force kernel for the ratio and heavy terms) at the explicit settings --hb-steps
+             (kappa':ratio x heavy substeps x gauge substeps), and the production integrator, each
+             from the configuration with the same seed: --hb-warmup untimed trajectories, then
+             --hb-traj timed ones: seconds and CG loop iterations per trajectory, dH rms (error
+             rms / sqrt(2N)), acceptance, and the time and loop gain at equal dH rms (dH rms ~ h^2:
+             cost x sqrt(dH rms / dH rms of production)); with --hb-exact-traj > 0 also that many
+             trajectories of the fused Hasenbusch (every kernel) and of the same Hamiltonian with
+             the torch molecular dynamics (fused hop only) from the same start and seed, force
+             solves from zero at --hb-exact-tol: max |dH difference|;
   deflation  Lanczos with full reorthogonalisation on M (--lanczos-steps), lowest Ritz values,
              condition number, CG bound and measured iterations with k Ritz vectors deflated
              (--deflation-k; Galerkin initial guess, and projected right-hand side);
@@ -78,12 +89,14 @@ from neoqcd.fermions.algebra import unitarize  # noqa: E402
 from neoqcd.fermions.fast import lean_cg, mixed_precision_cg, site_tables  # noqa: E402
 from neoqcd.fermions.fast_terms import FastHasenbuschHamiltonian  # noqa: E402
 from neoqcd.fermions.fused import FusedHalfLatticeWilson, FusedTwoFlavourWilson  # noqa: E402
+from neoqcd.fermions.fused_hasenbusch import FusedMDHasenbuschHamiltonian  # noqa: E402
 from neoqcd.fermions.hmc import Hamiltonian, random_momenta  # noqa: E402
 from neoqcd.fermions.io import load_state  # noqa: E402
 from neoqcd.fermions.lattice import Geometry  # noqa: E402
 from neoqcd.fermions.solver import _dot, _norm2  # noqa: E402
 
 SECTIONS = ("hop", "solve", "traj", "chrono", "tol", "mixed", "combo", "hasenbusch", "deflation", "schwarz")
+EXTRA_SECTIONS = ("hbfused",)  # run only when named in --sections
 
 
 def log(*parts):
@@ -672,6 +685,112 @@ def section_hasenbusch(ctx):
     return out
 
 
+def parse_hb_steps(specs):
+    """--hb-steps entries "kappa':R x H x G" (e.g. "0.14:4x2x5") -> [(kappa', R, H, G)]."""
+    out = []
+    for spec in specs:
+        try:
+            kh, steps = spec.split(":")
+            n_r, n_h, n_g = (int(x) for x in steps.lower().split("x"))
+            out.append((float(kh), n_r, n_h, n_g))
+        except ValueError:
+            raise ValueError(f"--hb-steps entry {spec!r}: expected kappa':RxHxG, e.g. 0.14:4x2x5") from None
+        if min(n_r, n_h, n_g) < 1 or not 0 < out[-1][0] < 1:
+            raise ValueError(f"--hb-steps entry {spec!r}: step counts >= 1 and 0 < kappa' < 1")
+    return out
+
+
+def fused_hasenbusch(ctx, kappa_heavy, n_ratio, n_heavy_sub, n_gauge_sub, md_kernels="all", **solver):
+    """FusedMDHasenbuschHamiltonian (nested levels, fused hop, the MD kernels `md_kernels`) and its
+    FusedHMC: the fused counterpart of `hasenbusch` (same levels and step counts)."""
+    a = ctx.args
+    kw = dict(solver_tol=a.solver_tol, action_tol=a.action_tol, max_iter=a.max_iter, check_every=a.check_every,
+              on_unconverged="warn")
+    kw.update(solver)
+    ham = FusedMDHasenbuschHamiltonian(a.beta, a.kappa, kappa_heavy, ctx.geo, n_ratio_substeps=1,
+                                       n_heavy_substeps=n_heavy_sub, n_gauge_substeps=n_gauge_sub, layout="nested",
+                                       md_kernels=md_kernels, md_target=ctx.kernel, md_strict=True, kernel=ctx.kernel,
+                                       strict=True, link_layout="soa", **kw)
+    target = ham.md_hmc_target()
+    hmc = fused_hmc.FusedHMC(ctx.geo, ham, tau=a.tau, n_steps=n_ratio, target=target, strict=target is not None)
+    return ham, hmc
+
+
+def equal_dh_gain(ref, row):
+    """(time gain, loop gain, error of either) of `row` against `ref` at the dH rms of `ref`:
+    cost x sqrt(dH_rms / dH_rms_ref) (dH rms ~ h^2), error from the dH rms errors only."""
+    scale = math.sqrt(row["dH_rms"] / ref["dH_rms"])
+    rel = 0.5 * math.hypot(row["dH_rms_err"] / row["dH_rms"], ref["dH_rms_err"] / ref["dH_rms"])
+    t_gain = ref["seconds_per_traj"] / (row["seconds_per_traj"] * scale)
+    l_gain = ref["loops_total_per_traj"] / (row["loops_total_per_traj"] * scale)
+    return t_gain, l_gain, rel * t_gain, rel * l_gain
+
+
+def section_hbfused(ctx):
+    a = ctx.args
+    out = {"n_traj": a.hb_traj, "warmup": a.hb_warmup, "rows": []}
+
+    def measure(label, ham, hmc, terms, extra):
+        if a.hb_warmup > 0:  # kernel loads, allocator growth: not timed
+            run_hmc(ctx, ham, hmc, terms, a.hb_warmup, a.seed + 29)
+        res = run_hmc(ctx, ham, hmc, terms, a.hb_traj, a.seed + 13)
+        n = len(res["dH"])
+        acc = [min(1.0, math.exp(-d)) for d in res["dH"]]
+        acc_mean = sum(acc) / n
+        res.update(extra, label=label, dH_rms_err=res["dH_rms"] / math.sqrt(2 * n), n_samples=n,
+                   acceptance_err=math.sqrt(sum((x - acc_mean) ** 2 for x in acc) / max(1, n - 1) / n),
+                   ms_per_loop=1e3 * res["seconds_per_traj"] / max(1.0, res["loops_total_per_traj"]),
+                   kicks=dict(hmc.last_counts or {}))
+        return res
+
+    ham, hmc = production(ctx)
+    prod = measure("production", ham, hmc, {"light": ham.fermion},
+                   {"kappa_heavy": None, "steps": f"{a.n_steps}x{a.n_gauge_substeps}"})
+    out["rows"].append(prod)
+    log(f"  production {a.n_steps} x {a.n_gauge_substeps}: {prod['seconds_per_traj']:.3f} s/traj, "
+        f"{prod['loops_total_per_traj']:.0f} loops/traj ({prod['ms_per_loop']:.3f} ms/loop), dH rms "
+        f"{prod['dH_rms']:.3f}({prod['dH_rms_err']:.3f}), acceptance {prod['acceptance']:.3f}({prod['acceptance_err']:.3f})")
+    del ham, hmc
+    ctx.free()
+    #    (o<
+    #    //\     same start, same seed: one waddle per setting
+    #    V_/_
+    for kh, n_r, n_h, n_g in parse_hb_steps(a.hb_steps):
+        ham, hmc = fused_hasenbusch(ctx, kh, n_r, n_h, n_g)
+        row = measure("fused_hasenbusch", ham, hmc, {"ratio": ham.ratio, "heavy": ham.heavy},
+                      {"kappa_heavy": kh, "steps": f"{n_r}x{n_h}x{n_g}",
+                       "paths": {"ratio_force": ham.ratio.force_kernel_used, "ratio_cg": ham.ratio.cg_kernel_used,
+                                 "heavy_force": ham.heavy.force_kernel_used, "heavy_cg": ham.heavy.cg_kernel_used,
+                                 "gauge_force": ham.gauge.kernel_used, "update": hmc.kernel_used}})
+        t_gain, l_gain, t_err, l_err = equal_dh_gain(prod, row)
+        row.update(time_gain_equal_dH=t_gain, time_gain_equal_dH_err=t_err, loop_gain_equal_dH=l_gain,
+                   loop_gain_equal_dH_err=l_err, raw_time_ratio=prod["seconds_per_traj"] / row["seconds_per_traj"])
+        out["rows"].append(row)
+        log(f"  fused Hasenbusch kappa' {kh}, {n_r} x {n_h} x {n_g}: {row['seconds_per_traj']:.3f} s/traj, loops/traj "
+            f"ratio {row['loops_per_traj']['ratio']:.0f} + heavy {row['loops_per_traj']['heavy']:.0f} = "
+            f"{row['loops_total_per_traj']:.0f} ({row['ms_per_loop']:.3f} ms/loop), dH rms {row['dH_rms']:.3f}"
+            f"({row['dH_rms_err']:.3f}), acceptance {row['acceptance']:.3f}({row['acceptance_err']:.3f}); at equal dH: "
+            f"time x{t_gain:.2f}({t_err:.2f}), loops x{l_gain:.2f}({l_err:.2f}); paths {row['paths']}")
+        del ham, hmc
+        ctx.free()
+    if a.hb_exact_traj > 0:
+        kh, n_r, n_h, n_g = parse_hb_steps(a.hb_steps)[0]
+        tol = dict(solver_tol=a.hb_exact_tol, action_tol=a.hb_exact_tol, reuse_guess=False)
+        dHs = {}
+        for md in ("all", "none"):
+            ham, hmc = fused_hasenbusch(ctx, kh, n_r, n_h, n_g, md_kernels=md, **tol)
+            dHs[md] = run_hmc(ctx, ham, hmc, {"ratio": ham.ratio, "heavy": ham.heavy}, a.hb_exact_traj,
+                              a.seed + 31)["dH"]
+            del ham, hmc
+            ctx.free()
+        out["exactness"] = {"kappa_heavy": kh, "steps": f"{n_r}x{n_h}x{n_g}", "tol": a.hb_exact_tol,
+                            "n_traj": a.hb_exact_traj, "dH_all": dHs["all"], "dH_none": dHs["none"],
+                            "max_abs_dH_diff": max_absdiff(dHs["all"], dHs["none"])}
+        log(f"  exactness kappa' {kh}: max |dH(all kernels) - dH(torch MD)| = {out['exactness']['max_abs_dH_diff']:.1e} "
+            f"over {len(dHs['all'])} samples (force and action tol {a.hb_exact_tol:g}, zero guess)")
+    return out
+
+
 #   @_'-'   Lanczos with full reorthogonalisation:
 #           O(m^2 n) on purpose, every vector kept
 def lanczos(apply, shape, m, gen, device):
@@ -898,6 +1017,7 @@ def section_schwarz(ctx):
 
 SECTION_FUNCS = {"hop": section_hop, "solve": section_solve, "traj": section_traj, "chrono": section_chrono,
                  "tol": section_tol, "mixed": section_mixed, "combo": section_combo, "hasenbusch": section_hasenbusch,
+                 "hbfused": section_hbfused,
                  "deflation": section_deflation, "schwarz": section_schwarz}
 
 
@@ -917,7 +1037,7 @@ def build_parser():
     p.add_argument("--action-tol", type=float, default=1e-12, help="action-solve tolerance (production)")
     p.add_argument("--max-iter", type=int, default=5000)
     p.add_argument("--check-every", type=int, default=10)
-    p.add_argument("--sections", nargs="+", default=list(SECTIONS), choices=SECTIONS)
+    p.add_argument("--sections", nargs="+", default=list(SECTIONS), choices=SECTIONS + EXTRA_SECTIONS)
     p.add_argument("--hop-lattices", nargs="+", default=["4^4", "8^4", "16^4"])
     p.add_argument("--hop-batches", type=int, nargs="+", default=[1, 4, 16])
     p.add_argument("--fixed-iters", type=int, default=100, help="CG iterations of the per-iteration timing")
@@ -934,6 +1054,12 @@ def build_parser():
     p.add_argument("--kappa-heavy", type=float, nargs="+", default=[0.13, 0.14, 0.145])
     p.add_argument("--hb-traj", type=int, default=2, help="trajectories per Hasenbusch setting (0: norms only)")
     p.add_argument("--hb-ratio-scale", type=float, nargs="+", default=[1.0, 2.0])
+    p.add_argument("--hb-steps", nargs="+", default=["0.14:4x2x5", "0.13:6x2x4"],
+                   help="hbfused: settings kappa':RxHxG (ratio steps x heavy substeps x gauge substeps)")
+    p.add_argument("--hb-warmup", type=int, default=1, help="hbfused: untimed trajectories before each timed run")
+    p.add_argument("--hb-exact-traj", type=int, default=1,
+                   help="hbfused: trajectories of the exactness check (all kernels vs torch MD; 0: skip)")
+    p.add_argument("--hb-exact-tol", type=float, default=1e-12, help="hbfused: solver tolerances of the exactness check")
     p.add_argument("--lanczos-steps", type=int, default=800)
     p.add_argument("--deflation-k", type=int, nargs="+", default=[0, 4, 8, 16, 32, 64])
     p.add_argument("--block", type=int, default=4)
