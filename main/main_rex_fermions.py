@@ -56,7 +56,10 @@ Output directory (--out, default output/rex_fermions/<auto name>):
 
 --fast (Wilson) and its options (--precision, --colour-product, --check-every, --inner-tol,
 --max-outer) and --on-unconverged are those of main_snf_fermions.py: the replicas use
-`QCDAction(fast=True)`; the fast settings are in run_meta.json and in the resume key.
+`QCDAction(fast=True)`; the fast settings are in run_meta.json and in the resume key. So are
+--force-guess zero and --force-tol (main_hmc.py, Force solves): force solves from zero at their
+own tolerance, converged replicas frozen in the batched CG, so that each replica's trajectory
+depends on its own configuration only and its Metropolis step is exact at a loose force tolerance.
 
 Fused kernels (as main_hmc.py): --kernel auto|cuda|cpu|loop|off (default off; needs --fast, Wilson)
 runs the hop through `fused.FusedTwoFlavourWilson`, --link-layout soa|site its link layout, and

@@ -26,8 +26,8 @@ defaults and validation as the pure-gauge driver); --residual-condition time|par
 parameter, see doc/fermions.md). The architecture is in run_meta.json, in the resume key and in
 the flow.json sidecar: --load-flow refuses a flow of another architecture.
 --fast (Wilson): `QCDAction(fast=True)`, the half-lattice operator and lean CG of
-`neoqcd.fermions.fast` (--precision, --colour-product, --check-every, --inner-tol, --max-outer as
-in main_hmc.py); same physics to the solver tolerance. The fast settings are in run_meta.json and
+`neoqcd.fermions.fast` (--precision, --colour-product, --check-every, --inner-tol, --max-outer,
+--force-guess, --force-tol as in main_hmc.py); same physics to the solver tolerance. The fast settings are in run_meta.json and
 in the resume key (a run is resumed only on the path it started on); pool/flow files have the same
 format on both paths.
 Each HMC block runs --n-traj fermionic HMC trajectories (fresh phi at every trajectory) at lambda_i.
@@ -101,7 +101,13 @@ for _p in (ROOT / "src", ROOT / "main"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from main_hmc import _sync, choose_device  # noqa: E402
+from main_hmc import (  # noqa: E402
+    _sync,
+    add_force_solve_args,
+    choose_device,
+    force_solve_kwargs,
+    validate_force_solves,
+)
 
 from neoqcd.fermions._gauge import Defect, FlowPars, SUN_identity, create_mask  # noqa: E402
 from neoqcd.fermions.action import QCDAction  # noqa: E402
@@ -223,6 +229,7 @@ def add_physics_args(p):
                    help="With --precision mixed: relative tolerance of the complex64 inner solves (default 1e-6).")
     p.add_argument("--max-outer", type=int, default=None,
                    help="With --precision mixed: maximum outer (defect-correction) steps per solve (default 30).")
+    add_force_solve_args(p)
     p.add_argument("--on-unconverged", choices=("raise", "warn", "ignore"), default=None,
                    help="Wilson only: an unconverged CG solve raises (default), warns once per kind, or is "
                         "only counted (neoqcd.fermions.pseudofermion, convergence policy).")
@@ -508,6 +515,7 @@ def validate_fast(args):
         raise SystemExit("--check-every must be >= 1")
     if args.max_outer < 1 or not args.inner_tol > 0:
         raise SystemExit("--max-outer must be >= 1 and --inner-tol > 0")
+    validate_force_solves(args)
 
 
 def fermion_parameter(args):
@@ -692,13 +700,15 @@ def fast_key(args):
     """Resume-key entries of the fast path: none without --fast (keys of reference runs unchanged,
     so their checkpoints still resume), else fast, precision, colour product, check interval (and
     the mixed-precision settings), so neither path resumes a checkpoint of the other: they agree
-    only to the solver tolerance, not bitwise."""
+    only to the solver tolerance, not bitwise; plus --force-guess / --force-tol when given
+    (`main_hmc.force_solve_kwargs`: keys of runs without them unchanged)."""
     if not getattr(args, "fast", False):
         return {}
     key = {"fast": True, "precision": args.precision, "colour_product": args.colour_product,
            "check_every": int(args.check_every)}
     if args.precision == "mixed":
         key.update(inner_tol=float(args.inner_tol), max_outer=int(args.max_outer))
+    key.update(force_solve_kwargs(args))
     return key
 
 
@@ -708,7 +718,9 @@ def fast_info(args, device):
         return {"fermion_operator": "reference", "on_unconverged": getattr(args, "on_unconverged", None)}
     return {"fermion_operator": "half_lattice_fast", "precision": args.precision,
             "colour_product": resolve_colour_product(args.colour_product, device),
-            "check_every": args.check_every, "on_unconverged": args.on_unconverged}
+            "check_every": args.check_every, "on_unconverged": args.on_unconverged,
+            "force_guess": getattr(args, "force_guess", "last"),
+            "force_tol": args.solver_tol if getattr(args, "force_tol", None) is None else args.force_tol}
 
 
 def action_kwargs(args):
@@ -733,7 +745,8 @@ def fermion_kwargs(args):
         kw["on_unconverged"] = args.on_unconverged
     if getattr(args, "fast", False):
         kw.update(fast=True, precision=args.precision, colour_product=args.colour_product,
-                  check_every=args.check_every, inner_tol=args.inner_tol, max_outer=args.max_outer)
+                  check_every=args.check_every, inner_tol=args.inner_tol, max_outer=args.max_outer,
+                  **force_solve_kwargs(args))
     return kw
 
 

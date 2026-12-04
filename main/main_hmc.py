@@ -51,6 +51,16 @@ seed). With "auto" falling back to the --fast operator the MD kernels run the to
 the same WARNING line). The components are in the resume key (older checkpoints: none) and in
 run_meta.json ("run"."md_kernels": requested, target, backend status).
 
+Force solves (Wilson --fast, plain HMC: not with --kappa-heavy or --dd-blocks; opt-in, defaults
+as before): --force-guess last (default: the last solution) | zero, and --force-tol T (default:
+--solver-tol). With zero the force is a fixed function of the links: the trajectory is reversible
+to rounding at any force tolerance, so a loose --force-tol keeps HMC exact and only shifts dH
+(doc/fermions_solver_profile.md, sections 5.3-5.4); zero also freezes converged configurations in
+the batched CG (`fast.lean_cg(freeze=True)`), so each chain's trajectory is that of the chain run
+alone, to rounding. The action (Metropolis) solves keep --action-tol and the last solution as their
+guess. Both options are in the resume key when given (older keys unchanged) and in run_meta.json
+("run"."force_solves").
+
 Cost columns. `cg_iter` is the sum over the solves of the trajectory of the largest per-replica
 CG iteration count (the reference and --fast double: one operator application each). With
 --precision mixed it is instead the real cost of the batch: complex64 operator applications of
@@ -114,9 +124,9 @@ Resume: --resume reads <out>/checkpoint.*, checks that the physics parameters ag
 rows past the checkpoint and continues with the stored generator state: the continuation is
 bitwise identical to an uninterrupted run with the same seed (same device and thread count).
 The solver path is part of the check (`solver_key`: --fast, and with it --precision,
---colour-product, --check-every, and --inner-tol / --max-outer with mixed precision; plus --kernel,
---link-layout and --md-kernels): a run is resumed only with the settings it was started with, so run_meta.json
-describes the whole run. Checkpoints written before the key had the solver path take it from the
+--colour-product, --check-every, --inner-tol / --max-outer with mixed precision and --force-guess /
+--force-tol when given; plus --kernel, --link-layout and --md-kernels): a run is resumed only with
+the settings it was started with, so run_meta.json describes the whole run. Checkpoints written before the key had the solver path take it from the
 run_meta.json written with them, else from the defaults (reference path); one line in the log says so.
 """
 
@@ -152,7 +162,12 @@ from neoqcd.fermions.io import (  # noqa: E402
     save_state,
     write_npz,
 )
-from neoqcd.fermions.fast import FastTwoFlavourHamiltonian, resolve_colour_product  # noqa: E402
+from neoqcd.fermions.fast import (  # noqa: E402
+    FORCE_GUESSES,
+    FastTwoFlavourHamiltonian,
+    FastTwoFlavourWilson,
+    resolve_colour_product,
+)
 from neoqcd.fermions.fast_terms import FastHasenbuschHamiltonian, FastStaggeredHamiltonian  # noqa: E402
 from neoqcd.fermions import fused as fused_mod  # noqa: E402
 from neoqcd.fermions import fused_hmc as fused_hmc_mod  # noqa: E402
@@ -265,6 +280,7 @@ def parse_args(argv=None) -> argparse.Namespace:
                    help="With --precision mixed: relative tolerance of the complex64 inner solves (default 1e-6).")
     p.add_argument("--max-outer", type=int, default=None,
                    help="With --precision mixed: maximum outer (defect-correction) steps per solve (default 30).")
+    add_force_solve_args(p)
     p.add_argument("--on-unconverged", choices=("raise", "warn", "ignore"), default=None,
                    help="Wilson: a solve above 10 max(tol, 1e3 eps) in true relative residual raises (default), "
                         "warns once per kind, or is ignored.")
@@ -295,6 +311,51 @@ def parse_args(argv=None) -> argparse.Namespace:
     args = p.parse_args(argv)
     validate_args(args)
     return args
+
+
+def add_force_solve_args(p):
+    """--force-guess and --force-tol (module doc, Force solves); shared with main_snf_fermions.py."""
+    p.add_argument("--force-guess", choices=FORCE_GUESSES, default=None,
+                   help="With --fast, Wilson: initial guess of the force solves, last (default: the last solution) "
+                        "or zero (reversible to rounding at any --force-tol; freezes converged configurations "
+                        "in the batched CG).")
+    p.add_argument("--force-tol", type=float, default=None,
+                   help="With --fast, Wilson: CG relative residual of the force solves only (default --solver-tol); "
+                        "the action solves keep --action-tol.")
+
+
+def validate_force_solves(args, unsupported=None):
+    """--force-guess / --force-tol need --fast with Wilson fermions (and no `unsupported` option, a
+    message naming it); --force-tol > 0. Fills in --force-guess last; --force-tol stays None (=
+    --solver-tol)."""
+    given = [f"--{n.replace('_', '-')}" for n in ("force_guess", "force_tol") if getattr(args, n) is not None]
+    if given:
+        if args.fermions != "wilson" or not args.fast:
+            raise SystemExit(f"{' and '.join(given)} need --fast with --fermions wilson")
+        if unsupported:
+            raise SystemExit(f"{' and '.join(given)}: {unsupported}")
+    if args.force_tol is not None and not args.force_tol > 0:
+        raise SystemExit("--force-tol must be > 0")
+    args.force_guess = "last" if args.force_guess is None else args.force_guess
+
+
+def force_solve_kwargs(args):
+    """Keywords of the Wilson fast term for --force-guess / --force-tol: none when they are not given,
+    so that the term is built exactly as before (last guess, force tolerance = --solver-tol)."""
+    kw = {}
+    if getattr(args, "force_guess", None) not in (None, "last"):
+        kw["force_guess"] = args.force_guess
+    if getattr(args, "force_tol", None) is not None:
+        kw["force_tol"] = float(args.force_tol)
+    return kw
+
+
+def force_solve_info(fermion):
+    """run_meta.json "run"."force_solves" of a Wilson fast term (None for other terms)."""
+    if not isinstance(fermion, FastTwoFlavourWilson):
+        return None
+    return {"guess": fermion.force_guess, "tol": fermion.force_tolerance, "freeze": fermion.freeze,
+            "action_tol": fermion.action_tol}
 
 
 def validate_args(args):
@@ -383,6 +444,8 @@ def validate_args(args):
         raise SystemExit("--max-outer must be >= 1 and --inner-tol > 0")
     if args.resume and args.overwrite:
         raise SystemExit("--resume and --overwrite exclude each other")
+    validate_force_solves(args, "not with --kappa-heavy" if args.kappa_heavy is not None else
+                          "not with --dd-blocks" if args.dd_blocks is not None else None)
     validate_start(args)
     validate_dd(args)
     levels = 1 if args.fermions == "none" else 2
@@ -611,7 +674,7 @@ def physics_key(args):
 
 # the argument defaults: the solver settings of a run whose records predate the solver key
 SOLVER_KEY_DEFAULTS = {"fast": False, "precision": "double", "colour_product": "auto", "check_every": 10,
-                       "inner_tol": 1e-6, "max_outer": 30}
+                       "inner_tol": 1e-6, "max_outer": 30, "force_guess": "last", "force_tol": None}
 
 
 def solver_key(settings):
@@ -619,7 +682,8 @@ def solver_key(settings):
     the "parameters" of a run_meta.json; missing entries take SOLVER_KEY_DEFAULTS): {"fast": False}
     for the reference path; with --fast also the precision, the requested colour product, the
     check interval and, with --precision mixed, inner_tol and max_outer (as `fast_key` of
-    main_snf_fermions.py). These change the chain beyond bitwise (fast and reference agree to the
+    main_snf_fermions.py), and --force-guess / --force-tol when given (so the keys of runs without
+    them are unchanged). These change the chain beyond bitwise (fast and reference agree to the
     solver tolerance; the check interval and the mixed settings change the CG iterates), so a run
     is resumed only with the same ones and run_meta.json describes the whole run."""
     s = dict(SOLVER_KEY_DEFAULTS)
@@ -630,6 +694,10 @@ def solver_key(settings):
            "check_every": int(s["check_every"])}
     if s["precision"] == "mixed":
         key.update(inner_tol=float(s["inner_tol"]), max_outer=int(s["max_outer"]))
+    if s["force_guess"] != "last":
+        key["force_guess"] = s["force_guess"]
+    if s["force_tol"] is not None:
+        key["force_tol"] = float(s["force_tol"])
     return key
 
 
@@ -821,20 +889,22 @@ def build_hamiltonian(args, geometry, device=None, md_target=None):
             md_target=md_target, md_strict=md_target is not None and args.kernel in ("cuda", "cpu"),
             kernel=args.kernel, link_layout=args.link_layout, strict=args.kernel in ("cuda", "cpu"),
             precision=args.precision, check_every=args.check_every, colour_product=args.colour_product,
-            inner_tol=args.inner_tol, max_outer=args.max_outer, on_unconverged=args.on_unconverged, **kw)
+            inner_tol=args.inner_tol, max_outer=args.max_outer, on_unconverged=args.on_unconverged,
+            **force_solve_kwargs(args), **kw)
         return ham, ham.fermion
     if args.fermions == "wilson" and args.fast and args.kernel != "off":
         ham = fused_mod.FusedTwoFlavourHamiltonian(
             args.beta, args.kappa, geometry, n_gauge_substeps=args.n_gauge_substeps, kernel=args.kernel,
             link_layout=args.link_layout, strict=args.kernel in ("cuda", "cpu"), precision=args.precision,
             check_every=args.check_every, colour_product=args.colour_product, inner_tol=args.inner_tol,
-            max_outer=args.max_outer, on_unconverged=args.on_unconverged, **kw)
+            max_outer=args.max_outer, on_unconverged=args.on_unconverged, **force_solve_kwargs(args), **kw)
         return ham, ham.fermion
     if args.fermions == "wilson" and args.fast:
         ham = FastTwoFlavourHamiltonian(args.beta, args.kappa, geometry, n_gauge_substeps=args.n_gauge_substeps,
                                         precision=args.precision, check_every=args.check_every,
                                         colour_product=args.colour_product, inner_tol=args.inner_tol,
-                                        max_outer=args.max_outer, on_unconverged=args.on_unconverged, **kw)
+                                        max_outer=args.max_outer, on_unconverged=args.on_unconverged,
+                                        **force_solve_kwargs(args), **kw)
         return ham, ham.fermion
     if args.fermions == "wilson":
         ham = TwoFlavourHamiltonian(args.beta, args.kappa, geometry, n_gauge_substeps=args.n_gauge_substeps,
@@ -1168,6 +1238,7 @@ def main(argv=None):
                        {"kappa_heavy": args.kappa_heavy, "layout": args.hasenbusch_layout,
                         "levels": [[[type(t).__name__ for t in terms], n] for terms, n in ham.levels]}),
         "on_unconverged": args.on_unconverged,
+        "force_solves": force_solve_info(fermion),
         "start": start_origin,
         "dd": None if args.dd_blocks is None else dd_run_info(args, ham, hmc),
         "cg_iter_definition": (
