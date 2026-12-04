@@ -482,6 +482,52 @@ kind, residual={...})`; the pure-gauge `ResidualCouplingLayer`, SU(3) only).
   - residual (optional, `POINTS="nemcmc residual"`): static residual layers with two frozen-link
     convolutions, `--residual-coeff-init 0 --lr 1e-3 --lr-warmup 5`, 20 Adam steps, 128 samples,
     from the nemcmc pool.
+- `job/debug_snf_pilot_fermions.sh` (28 November): SNF against NE-MCMC on 4^4, one lane per GPU
+  (4 GPUs, `LANES="proto,n,layers,lr[,scan] ..."`), each lane: a pool thermalised from cold at λ_0
+  (`therm/`), NE-MCMC on `EVAL` samples (`nemcmc_n<n>/`), optionally NE-MCMC at other step numbers
+  and at `REF_N` steps (the long-protocol reference of ΔF), SNF training from the identity
+  (`train/`, cut at the job's end minus `EVAL_RESERVE` and resumed by the next job: keep `TRAIN`
+  fixed, it is in the resume key), and the trained flow (train step K) evaluated with
+  `--load-flow --train-steps 0` (`snf_t<K>/`). NE-MCMC and SNF evaluations of a lane start from the
+  same pool with the same seed: every batch begins from the same configurations and pseudofermions
+  and the HMC blocks consume the same random numbers (the layers draw none), so the comparison is
+  paired (`test_fermions_snf_driver_checks.PairedEvaluationTest`). Protocols: β 5.5 → 5.6 at
+  κ = 0.153 and κ 0.145 → 0.153 at β = 5.6 (`BETA0 BETA1 KAPPA0 KAPPA1`, or per lane
+  `proto@λ_0-λ_n`, e.g. `beta@5.4-5.6,8,stout,1e-4`); the job log ends with a table (ΔF, ESS, ⟨W⟩,
+  solves and seconds per sample, the work split) and the trained parameters. A continued lane must
+  keep its position in `LANES` (GPU g: seeds 100 + g, 200 + g, 300 + g), or its SNF evaluation is
+  no longer paired with its NE-MCMC one.
+  - Results, n = 4 steps, B = 64, 512 paired samples per evaluation (jobs 65397465 and 65398987,
+    28 November; errors by delete-one-chain jackknife, paired differences by a bootstrap over
+    chains). Reference ΔF (NE-MCMC, n = 32, 256 samples): 66.167(38) for β, −22.804(43) for κ.
+    Every SNF ΔF agrees with it within 2.0σ (the two lowest, 66.023(61) and 66.055(47), come
+    from the pool whose NE-MCMC n = 4 value is low too, 65.980(84)).
+  - β 5.5 → 5.6: trained layers raise the ESS from 0.23-0.34 (NE-MCMC, n = 4, three pools) to
+    0.41-0.58 and lower ⟨W⟩ on the same samples by 0.15-0.35. Signed stout, lr 1e-4, 205 steps:
+    ESS 0.580(21) against 0.233(77), paired ⟨ΔW⟩ = −0.232(52), Var(ΔF) ratio 0.19 (0.20 at
+    equal solves: 65 against 61 solves per sample). N σ²(ΔF) × solves per sample, the cost of
+    unit error: 70 for that flow against 348 (NE-MCMC n = 4), 188 (n = 8, 128 samples) and 179
+    (n = 32); training cost not included (4.9 s per step). Stout lr 3e-4 (235 steps): ⟨ΔW⟩ =
+    −0.154(44), variance ratio 0.53. Static residual lr 3e-4 (195 steps): ⟨ΔW⟩ = −0.347(31),
+    ratio 0.40; lr 1e-3 (165 steps): −0.224(54), ratio 0.32, and on the same pool as stout
+    lr 3e-4 it is better by ⟨ΔW⟩ = −0.070(32), ESS +0.14(5).
+  - Longer training does not help: stout lr 1e-4 at 400 steps against 205 steps, paired
+    ⟨ΔW⟩ = +0.009(21), ESS −0.03(3); residual lr 3e-4 at 385 against 195 steps, ⟨ΔW⟩ =
+    +0.029(13). The training loss (batch mean of W) reaches its plateau in 10-30 steps.
+  - Stability: no non-finite gradient and no unconverged solve in any lane. The residual layer
+    at lr 1e-3 grows steadily (injectivity ratio 0.045 → 0.114 over 165 steps, max |coefficient|
+    ≤ 0.025) without any sign of instability; at lr 3e-4 the ratio is 0.063 after 385 steps, the
+    stout layers stay at or below 0.014.
+  - κ 0.145 → 0.153: almost no gain. Stout lr 1e-4 (200 steps): paired ⟨ΔW⟩ = −0.038(20), ESS
+    0.266(37) against 0.226(36), variance ratio 0.68; residual lr 3e-4 (165 steps): −0.047(20),
+    ratio 0.66, the same as stout on the same samples (⟨ΔW⟩ = −0.009(15)). The work variance stays
+    in the jumps (for the residual flow the jump part alone has variance 1.55, W has 1.42), whose
+    pseudofermion noise a gauge layer cannot remove.
+  - Work split: the variance of the layer fermion part, the pseudofermion noise the layers
+    inject, is 0.0093-0.0095 (β, stout lr 1e-4 and residual lr 1e-3), 0.0031 (β, residual
+    lr 3e-4) and 0.0020 (κ, residual), against Var W = 0.77-1.42: at most 1.2% of it.
+  - Cost of the flow: 65 solves per sample against 61 for NE-MCMC at β, 69 against 65 at κ (+6%:
+    one solve per layer), 0.072-0.079 s against 0.064-0.066 s per sample.
 - `job/debug_rex_fermions.sh`: 4^4, β = 5.6, κ = 0.153, a 2-link line defect, ladder bc = 0, 0.5, 1,
   4 ladders, DEO swaps with translation, 50 + 200 steps. It starts from the SNF nemcmc pool if
   present. `--fast`, directory ending in `_fast` (as `job/debug_rex_fermions_distributed.sh`).
