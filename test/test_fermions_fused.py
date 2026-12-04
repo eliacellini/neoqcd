@@ -15,6 +15,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 import warnings
 from pathlib import Path
@@ -366,6 +367,64 @@ class _KernelEquality:
         with self.assertRaisesRegex(ValueError, "add on"):
             op._hop_kernel(x, 1, scale=op._scale_k, add=x.to(foreign))
 
+    def test_library_of_the_other_target_refused(self):
+        """A library of the other target is refused before the launch at every entry of the compiled
+        hop (a CUDA kernel would get host pointers, the CPU loop device pointers), and so is a scale
+        on another device or of another dtype (as test_fermions_fused_hmc's test of the same name).
+        A stub stands for the library: it is never called."""
+        if self.kernel not in ("cpu", "cuda"):
+            self.skipTest("compiled kernels only")
+        dev = torch.device(self.device)
+        geo = G4s
+        U = links(geo, 2, 56).to(dev)
+        x = to_half(field(geo, 2, 57), geo).to(dev)
+        op = self.make(U, 0.12, geo, -1.0)
+        want = HalfLatticeWilson(U, 0.12, geo).hop(x, 1)
+        op._backend = types.SimpleNamespace(target="cpu" if self.kernel == "cuda" else "cuda")
+        entries = [("hop", lambda: op.hop(x, 1)), ("hop_dagger", lambda: op.hop(x, 0, True)),
+                   ("apply", lambda: op.apply(x)), ("normal", lambda: op.normal(x)),
+                   ("prepare_rhs_half", lambda: op.prepare_rhs_half(x, x)),
+                   ("reconstruct_odd", lambda: op.reconstruct_odd(x, x))]
+        for name, fn in entries:
+            with self.subTest(entry=name), self.assertRaisesRegex(ValueError, "library cannot run on tensors"):
+                fn()
+        op._backend = None  # the real library is re-acquired
+        self.assertLess(rel(op.hop(x, 1), want), 1e-14)
+        foreign = torch.device("meta") if dev.type == "cpu" else torch.device("cpu")
+        for scale in (op._scale_k.to(torch.float32), op._scale_k.to(foreign)):
+            with self.subTest(scale=(scale.dtype, scale.device)), self.assertRaisesRegex(ValueError, "scale"):
+                op._hop_kernel(x, 1, scale=scale, add=x)
+
+    def test_misaligned_complex_memory(self):
+        """A field over foreign memory below the alignment of NqC<T> (data pointer 8 mod 16 for
+        complex128, 4 mod 8 for complex64: torch.frombuffer at an odd offset) is read through an
+        aligned copy, as the hop's source and as the fused `add` (as test_fermions_fused_hmc's test
+        of the same name). Host memory: the CPU emulation only."""
+        if self.kernel != "cpu":
+            self.skipTest("torch.frombuffer gives host memory: the cpu kernel only")
+        geo = G4s
+        U = links(geo, 2, 58)
+        ref = HalfLatticeWilson(U, 0.12, geo)
+        op = self.make(U, 0.12, geo, -1.0)
+        #   ><(((('>   swims half a complex number off the grid
+        for dtype, offset in ((C, 8), (C64, 4)):
+            x = to_half(field(geo, 2, 59), geo).to(dtype)
+            raw = bytearray(offset) + bytearray(x.numpy().tobytes())
+            try:
+                y = torch.frombuffer(raw, dtype=dtype, offset=offset, count=x.numel()).view(x.shape)
+            except (RuntimeError, ValueError) as exc:
+                self.skipTest(f"torch builds no misaligned complex tensor here: {exc}")
+            if y.data_ptr() % x.element_size() == 0:
+                self.skipTest("the buffer happened to give an aligned tensor")
+            with self.subTest(dtype=dtype):
+                aligned = F._aligned(y)
+                self.assertEqual(aligned.data_ptr() % x.element_size(), 0)
+                self.assertTrue(torch.equal(aligned, x))
+                r, f = ref.to(dtype), op.to(dtype)
+                self.assertTrue(torch.equal(f.hop(y, 1), f.hop(x, 1)))
+                self.assertLess(rel(f.hop(y, 1), r.hop(x, 1)), TOL[dtype])
+                self.assertTrue(torch.equal(f.reconstruct_odd(x, y), f.reconstruct_odd(x, x)))
+
 
 class LoopKernelTest(_KernelEquality, unittest.TestCase):
     kernel = "loop"
@@ -464,6 +523,24 @@ class CudaDeviceAndStreamTest(unittest.TestCase):
                 self.assertLess((S - fast.action(U)).abs().max().item(), 1e-8)
         finally:
             torch.cuda.set_device(before)
+
+    def test_tensors_on_another_device_refused(self):
+        """An operator on cuda:1 refuses a field, an `add` or a scale on cuda:0 (the kernel would be
+        launched on cuda:1 with a pointer into cuda:0's memory)."""
+        if torch.cuda.device_count() < 2:
+            self.skipTest("needs two CUDA devices")
+        geo = G4s
+        U = links(geo, 2, 95).to("cuda:1")
+        x = to_half(field(geo, 2, 96), geo).to("cuda:1")
+        op = FusedHalfLatticeWilson(U, 0.12, geo, kernel="cuda", strict=True)
+        other = x.to("cuda:0")
+        with self.assertRaisesRegex(ValueError, "field on cuda:0"):
+            op.hop(other, 1)
+        with self.assertRaisesRegex(ValueError, "add on cuda:0"):
+            op.reconstruct_odd(x, other)
+        with self.assertRaisesRegex(ValueError, "scale"):
+            op._hop_kernel(x, 1, scale=op._scale_k.to("cuda:0"))
+        self.assertLess(rel(op.hop(x, 1), HalfLatticeWilson(U, 0.12, geo).hop(x, 1)), 1e-14)
 
     def test_non_default_stream(self):
         dev = torch.device("cuda", torch.cuda.current_device())

@@ -389,6 +389,32 @@ def _raw(t):
     return t.resolve_conj().resolve_neg().contiguous()
 
 
+def _aligned(t):
+    """`_raw`, and a complex tensor whose data pointer is not a multiple of its element size
+    copied to aligned memory: NqC<T> (and MdC<T> of fused_hmc.py, whose `_raw` does the same) is
+    alignas(2 sizeof(T)), 16 bytes for complex128, which torch's allocators always give but a tensor
+    over foreign memory (e.g. torch.frombuffer at an odd 8-byte offset) need not. The copy goes
+    through the real view, whose 8-byte alignment torch handles. For a pointer that is a multiple
+    of 16 (every allocation of torch, and views into one at whole complex128 offsets) the test is
+    one data_ptr() read."""
+    t = t.resolve_conj().resolve_neg().contiguous()  # as _raw (inline: called per hop)
+    if t.data_ptr() % 16 and t.is_complex() and t.data_ptr() % t.element_size():
+        t = torch.view_as_complex(torch.view_as_real(t).clone())
+    return t
+
+
+def _target_of(device):
+    return "cuda" if torch.device(device).type == "cuda" else "cpu"
+
+
+def _check_backend(backend, device, what):
+    """A library of the other target would get pointers it cannot dereference (a CPU loop over
+    device memory, or a CUDA kernel over host memory): refuse before the launch (the check of
+    fused_hmc.py, same message)."""
+    if backend.target != _target_of(device):
+        raise ValueError(f"{what}: the {backend.target} library cannot run on tensors on {device}")
+
+
 # ---- build and load ------------------------------------------------------------------------------
 class BackendUnavailable(RuntimeError):
     """The requested kernel backend cannot be built or loaded here (the message says why)."""
@@ -725,6 +751,21 @@ class FusedHalfLatticeWilson(HalfLatticeWilson):
             self._backend = load_backend(self.kernel, self.device)
         return self._backend
 
+    _checked_backend = None  # the library object `_check_operator` last accepted
+
+    def _check_operator(self, backend, links):
+        """The pointers the operator owns, checked once per library object (again after `to`, a
+        copy or unpickling): the library's target against the device of the links (a CUDA library
+        must not get host pointers, nor the CPU loop device pointers; same check and message as
+        fused_hmc.py) and the neighbour tables on that device. The links themselves are gathered by
+        the operator into torch's memory (`HalfLatticeWilson._gather_links`, the soa copy), hence
+        aligned; the field, `add` and a foreign scale are checked at every call."""
+        _check_backend(backend, links.device, f"FusedHalfLatticeWilson ({self.kernel} kernel)")
+        for nbr in self._nbr32:
+            if nbr.device != links.device:
+                raise ValueError(f"neighbour table on {nbr.device}, links on {links.device}")
+        self._checked_backend = backend
+
     # ---- copies and pickling -----------------------------------------------------------------
     def __getstate__(self):
         """The state without the ctypes objects (the loaded library and the argument templates
@@ -734,6 +775,7 @@ class FusedHalfLatticeWilson(HalfLatticeWilson):
         hop."""
         state = self.__dict__.copy()
         state["_backend"] = None
+        state["_checked_backend"] = None
         state["_kargs"] = {}
         return state
 
@@ -761,6 +803,7 @@ class FusedHalfLatticeWilson(HalfLatticeWilson):
         self._scale_neg_k2 = (-(self.kappa ** 2)).to(real).contiguous()
         self._kargs = {}  # (target parity, dagger) -> _HopArgs template (pointers set per call)
         self._links_soa = None
+        self._checked_backend = None  # new links: `_check_operator` again
 
     def _kernel_links(self, t):
         """Links of target parity t in the layout of the compiled kernel."""
@@ -817,7 +860,11 @@ class FusedHalfLatticeWilson(HalfLatticeWilson):
         grad mode on, an input that requires grad (psi, add, the links, the scale) is an error
         rather than a silently detached result (use kernel "fast" / "loop", or torch.no_grad()).
         Inputs may be any strided view: lazy conjugate and negative bits are resolved and the
-        memory made contiguous before the pointers are taken."""
+        memory made contiguous (and the field and `add` aligned, `_aligned`) before the pointers are
+        taken. Every pointer must be on one device, of the library's target (a CUDA library refuses
+        CPU tensors and the CPU library CUDA ones: `_check_operator`, once per library object), and
+        a scale other than the operator's own must have its real dtype and device: an error before
+        the launch, not a read through a wrong pointer."""
         self._check(psi)
         links = self._kernel_links(t)
         if torch.is_grad_enabled():
@@ -827,8 +874,8 @@ class FusedHalfLatticeWilson(HalfLatticeWilson):
                 raise RuntimeError(f"FusedHalfLatticeWilson ({self.kernel} kernel) is not differentiable, but "
                                    f"{', '.join(needs)} require(s) grad with grad mode on: use kernel='fast' or "
                                    "'loop' for autograd, or call it under torch.no_grad()")
-        psi = _raw(psi)
-        links = _raw(links)
+        psi = _aligned(psi)
+        links = _raw(links)  # the operator's own: aligned (`_check_operator`)
         B = psi.shape[0]
         if tuple(psi.shape[1:]) != tuple(self.field_shape[1:]):
             raise ValueError(f"field of shape {tuple(psi.shape)} does not match {self.field_shape}")
@@ -836,11 +883,17 @@ class FusedHalfLatticeWilson(HalfLatticeWilson):
             raise ValueError(f"field on {psi.device}, operator on {links.device}")
         if links.shape[0] != 1 and links.shape[0] != B:
             raise ValueError(f"field batch {B} does not match the link batch {links.shape[0]}")
+        backend = self._get_backend()
+        if backend is not self._checked_backend:
+            self._check_operator(backend, links)
         out = torch.empty_like(psi, memory_format=torch.contiguous_format)
         a = _HopArgs.from_buffer_copy(self._args_template(t, dagger))
         a.out, a.psi, a.links, a.nbr = out.data_ptr(), psi.data_ptr(), links.data_ptr(), self._nbr32[t].data_ptr()
         a.batch = B
         if scale is not None:
+            if (scale is not self._scale_k and scale is not self._scale_neg_k2  # not the operator's own
+                    and (scale.device != psi.device or scale.dtype != self._k.dtype)):
+                raise ValueError(f"scale ({scale.dtype} on {scale.device}) must be {self._k.dtype} on {psi.device}")
             scale = _raw(scale)
             if scale.shape[0] not in (1, B):
                 raise ValueError(f"scale of shape {tuple(scale.shape)} for batch {B}")
@@ -850,11 +903,10 @@ class FusedHalfLatticeWilson(HalfLatticeWilson):
             if add.device != psi.device:
                 raise ValueError(f"add on {add.device}, field and operator on {psi.device}")
             self._check(add)
-            add = _raw(add)
+            add = _aligned(add)
             if add.shape != psi.shape:
                 raise ValueError(f"add of shape {tuple(add.shape)} differs from {tuple(psi.shape)}")
             a.add = add.data_ptr()
-        backend = self._get_backend()
         if psi.device.type != "cuda":
             backend.hop(a, None)
         elif torch.cuda.current_device() == psi.device.index:
