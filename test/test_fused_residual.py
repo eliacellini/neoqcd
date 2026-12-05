@@ -25,7 +25,7 @@ import torch
 import neoqcd.fused_residual as fr
 import neoqcd.sun_utils as sun
 from neoqcd.flow import FlowPars
-from neoqcd.smearing import ResidualNormalizingFlows, generate_dexpQ_dQ
+from neoqcd.smearing import RESIDUAL_INVERSE_MAX_ITER, ResidualNormalizingFlows, generate_dexpQ_dQ
 from neoqcd.utils import Defect, create_mask
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -168,6 +168,29 @@ class LinkTest(unittest.TestCase):
         _, _, residual, its = fr.residual_links_inverse(Up, staples, lin, quad, delta, cls, tol=1e-14, max_iter=1)
         self.assertGreater(residual.max().item(), 1e-14)
         self.assertEqual(int(its.max()), 1)
+
+    def test_inverse_slow_links_within_cap(self):
+        # Links whose fixed point contracts slowly (a large step, as one TREX layer over a whole link of the
+        # ladder: phase-C trex-res_n6) need more than the former cap of 100 iterations; within
+        # RESIDUAL_INVERSE_MAX_ITER they reach the tolerance of the layer and give the link back
+        layer = _layer()
+        slow = 0
+        for seed, (scale, qscale) in enumerate(((0.6, 0.4), (0.8, 0.5), (1.0, 0.6))):
+            U, staples, lin, quad, delta, cls = _inputs(4, 64, 4, 12, scale, qscale, seed=30 + seed)
+            lin_site, quad_site = _site_coefficients(lin, quad, cls, 12)
+            Up, _ = _torch_step(layer, U, staples, lin_site, quad_site, delta)
+            Ui, _, residual, its = fr.residual_links_inverse(Up, staples, lin, quad, delta, cls, tol=1e-12,
+                                                             max_iter=RESIDUAL_INVERSE_MAX_ITER)
+            picked = (its > 100) & (residual <= 1e-12)
+            slow += int(picked.sum())
+            back = (Ui - U).abs().amax(dim=(-1, -2))[picked]
+            _report(f"scale {scale}: {int(picked.sum())} of {picked.numel()} links converge after more than 100 "
+                    f"iterations (at most {int(its[picked].max()) if picked.any() else 0}), "
+                    f"{int((residual > 1e-12).sum())} not within {RESIDUAL_INVERSE_MAX_ITER}, "
+                    f"inverse - U <= {back.max().item() if picked.any() else 0:.1e}")
+            if picked.any():
+                self.assertLessEqual(back.max().item(), 1e-10)
+        self.assertGreater(slow, 0)
 
 
 def _neorex_residual_layer(perturbation, seed=0, mode="class", device="cpu", batch=2, eta_mode="static"):
