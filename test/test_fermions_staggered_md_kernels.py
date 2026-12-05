@@ -457,10 +457,10 @@ class StaggeredDriverTest(unittest.TestCase):
             self.assertEqual([a[c] for c in DETERMINISTIC], [b[c] for c in DETERMINISTIC])
         for other in (["--md-kernels", "gauge_force"], ["--md-kernels", "update"], []):
             argv = base + other + ["--n-traj", "5", "--out", str(part), "--resume"]
-            with self.subTest(other=other), self.assertRaises(SystemExit):
+            with self.subTest(other=other), self.assertRaisesRegex(SystemExit, r"^--resume: .*md_kernels: "):
                 MAIN.main(argv)
         old = self.run_main(base + ["--n-traj", "1"], "old")
-        with self.assertRaises(SystemExit):
+        with self.assertRaisesRegex(SystemExit, r"md_kernels: \[\] -> \['gauge_force', 'update'\]"):
             MAIN.main(base + ["--md-kernels", "all", "--n-traj", "2", "--out", str(old), "--resume"])
 
 
