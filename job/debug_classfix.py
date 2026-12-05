@@ -14,6 +14,7 @@ mean(min(1, exp(-W)))) after the first SKIP steps with blocked errors, against p
 summary from the outputs (numpy only).
 """
 import argparse
+import csv
 import json
 import os
 import re
@@ -30,7 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bprod_scheduler as bs  # noqa: E402
 
 FLOWS = "/leonardo_scratch/large/userexternal/rdionisi/neoqcd/reports/phaseC_30x4/flows"
-PHASE_C = "/leonardo_scratch/large/userexternal/rdionisi/neoqcd/reports/phaseC_30x4"
+PHASE_C = os.environ.get("PHASE_C_DIR", "/leonardo_scratch/large/userexternal/rdionisi/neoqcd/reports/phaseC_30x4")
 SKIP, WARM, BLOCK = 200, 100, 25  # steps dropped from W and A, from the timing; block length (steps) of the errors
 
 
@@ -97,12 +98,12 @@ def timing(out_dir):
     meta = json.loads((out_dir / "run_meta.json").read_text())
     steps = int(meta.get("steps_completed", 0))
     whole = meta["timing"]["measurement_seconds"] / steps if steps else float("nan")
-    rows = np.genfromtxt(out_dir / "pt_metrics.csv", delimiter=",", names=True, usecols=("step", "elapsed_seconds"))
-    rows = np.atleast_1d(rows)
-    late = rows[rows["step"] >= WARM]
+    with open(out_dir / "pt_metrics.csv", newline="") as handle:  # quoted JSON fields: the csv module
+        rows = [(float(r["step"]), float(r["elapsed_seconds"])) for r in csv.DictReader(handle)]
+    late = [r for r in rows if r[0] >= WARM]
     warm = float("nan")
-    if late.size >= 2:
-        warm = float((late["elapsed_seconds"][-1] - late["elapsed_seconds"][0]) / (late["step"][-1] - late["step"][0]))
+    if len(late) >= 2:
+        warm = (late[-1][1] - late[0][1]) / (late[-1][0] - late[0][0])
     return meta, steps, whole, warm
 
 
