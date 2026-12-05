@@ -45,7 +45,9 @@
 # BETA (5.2), MASS (0.1), N_STEPS (24), N_GAUGE (4), TIME_MASSES ("0.1 0.05"), TIME_WARMUP (1),
 # TIME_TRAJ (3), TIME_INSTR (2), CUT (60), BASE (0c876dd), TOTAL_SECONDS (1560), S5E (the section 5e
 # outputs, read only), OUT (output/staggered_md_kernels), LANE0 (the parts of lane 0 after the tests,
-# "time prec bitwise").
+# "time prec bitwise"; "none" for none), START_MASS (empty; a mass: lanes 1-3 instead continue the
+# three runs of that mass at MASS from their last links, seeds 101-103, runs from-<run>, no reference
+# plaquette).
 # Usage: sbatch --chdir=$PWD -J ferm-stagk-md job/debug_staggered_md_kernels_fermions.sh
 
 set -uo pipefail
@@ -63,6 +65,7 @@ UNITS="${UNITS:-test_fermions_staggered* test_fermions_action* test_fermions_fus
 BETA="${BETA:-5.2}"; MASS="${MASS:-0.1}"; N_STEPS="${N_STEPS:-24}"; N_GAUGE="${N_GAUGE:-4}"
 TIME_MASSES="${TIME_MASSES:-0.1 0.05}"; TIME_WARMUP="${TIME_WARMUP:-1}"; TIME_TRAJ="${TIME_TRAJ:-3}"
 TIME_INSTR="${TIME_INSTR:-2}"; CUT="${CUT:-60}"; BASE="${BASE:-0c876dd}"; LANE0="${LANE0:-time prec bitwise}"
+START_MASS="${START_MASS:-}"
 TOTAL_SECONDS="${TOTAL_SECONDS:-1560}"
 S5E="${S5E:-/leonardo_work/INF26_sft/ecellini/ferm_wt/stag_d5/output/staggered_validation}"
 OUT="${OUT:-output/staggered_md_kernels}"
@@ -84,11 +87,12 @@ LINKS="$OUT/snap8_${TAG}_cold/checkpoint"
 DIS="$OUT/start8_${TAG}_disordered/checkpoint"
 for pair in "$S5E/s8_${TAG}_cold/checkpoint:$LINKS" "$S5E/start8_${TAG}_disordered/checkpoint:$DIS"; do
   src="${pair%%:*}"; dst="${pair#*:}"
+  [[ -f "${src}.json" ]] || continue  # section 5e has no run at this mass
   if [[ ! -f "${dst}.json" ]]; then
     mkdir -p "$(dirname "$dst")" && cp "${src}.pt" "${src}.json" "$(dirname "$dst")/"
   fi
 done
-echo "=== links for the timing: $(grep -o '"trajectory": [0-9]*' "${LINKS}.json")"
+[[ -f "${LINKS}.json" ]] && echo "=== links for the timing: $(grep -o '"trajectory": [0-9]*' "${LINKS}.json")"
 
 PY="$OUT/staggered_md_kernels_${JOB}.py"
 cat > "$PY" <<'PYEOF'
@@ -464,10 +468,26 @@ lane0() {
 }
 
 lane0 > "$OUT/lane0_${JOB}.txt" 2>&1 &
-{ run8 1 cold1234 1234 --start cold; note_rc $? "lane 1 run cold 1234"; } > "$OUT/lane1_${JOB}.txt" 2>&1 &
-{ run8 2 disordered5678 5678 --start-config "$DIS"; note_rc $? "lane 2 run disordered 5678"; } \
-  > "$OUT/lane2_${JOB}.txt" 2>&1 &
-{ run8 3 cold4321 4321 --start cold; note_rc $? "lane 3 run cold 4321"; } > "$OUT/lane3_${JOB}.txt" 2>&1 &
+if [[ -z "$START_MASS" ]]; then
+  RUNS=("cold1234:$OUT/s8_${TAG}_cold1234:$S5E/s8_${TAG}_cold/observables.csv"
+        "disordered5678:$OUT/s8_${TAG}_disordered5678:$S5E/s8_${TAG}_disordered/observables.csv"
+        "cold4321:$OUT/s8_${TAG}_cold4321:-")
+  REF=()
+  { run8 1 cold1234 1234 --start cold; note_rc $? "lane 1 run cold 1234"; } > "$OUT/lane1_${JOB}.txt" 2>&1 &
+  { run8 2 disordered5678 5678 --start-config "$DIS"; note_rc $? "lane 2 run disordered 5678"; } \
+    > "$OUT/lane2_${JOB}.txt" 2>&1 &
+  { run8 3 cold4321 4321 --start cold; note_rc $? "lane 3 run cold 4321"; } > "$OUT/lane3_${JOB}.txt" 2>&1 &
+else  # the three runs at START_MASS continued at MASS: their last links, new seeds
+  RUNS=()
+  REF=(--ref-value nan --ref-error nan)  # no reference plaquette at this mass
+  lane=1
+  for src in cold1234 disordered5678 cold4321; do
+    { run8 "$lane" "from-$src" "$((100 + lane))" --start-config "$OUT/s8_b${BETA}_m${START_MASS}_${src}/checkpoint"
+      note_rc $? "lane $lane run from $src"; } > "$OUT/lane${lane}_${JOB}.txt" 2>&1 &
+    RUNS+=("from-$src:$OUT/s8_${TAG}_from-$src:-")
+    lane=$((lane + 1))
+  done
+fi
 wait
 
 FAILED=0
@@ -479,9 +499,7 @@ for dir in "$OUT"/s8_*; do
   tail -n 8 "$dir/log.txt"
 done
 echo "=== analyse $(date -Is)"
-python "$PY" analyse --out "$OUT" --label "${TAG}_${JOB}" --cut "$CUT" --runs \
-  "cold1234:$OUT/s8_${TAG}_cold1234:$S5E/s8_${TAG}_cold/observables.csv" \
-  "disordered5678:$OUT/s8_${TAG}_disordered5678:$S5E/s8_${TAG}_disordered/observables.csv" \
-  "cold4321:$OUT/s8_${TAG}_cold4321:-" || FAILED=1
+python "$PY" analyse --out "$OUT" --label "${TAG}_${JOB}" --cut "$CUT" --runs "${RUNS[@]}" \
+  ${REF[@]+"${REF[@]}"} || FAILED=1
 echo "=== done $(date -Is) failed=$FAILED"
 exit $FAILED
