@@ -13,6 +13,13 @@ rank, foreign files in --out are neither blocking nor deleted, a start killed be
 checkpoint restarts, the summary fallback keeps the swap block, and main/optimal_ladder.py turns the
 output into a valid ladder that the driver accepts back through --ladder-file. Set
 NEOQCD_SKIP_GLOO=1 to skip.
+
+Teardown (job 66301857: one rank left in dist.destroy_process_group() until the deadline, once in a
+whole-suite run): `TeardownTest` builds the race behind that hang on purpose (a Gloo worker thread
+that still holds the last reference to a tensor whose Python object has died when the group is
+destroyed); its control, behind NEOQCD_TEARDOWN_CONTROL=1, shows that torch's own teardown deadlocks
+there. `TeardownRepeatTest` (NEOQCD_SLOW=1) repeats the multi-rank cases of the driver many times
+and counts the runs that hang.
 """
 
 import csv
@@ -21,12 +28,14 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import numpy as np
 import torch
+import torch.distributed as dist
 from torch.multiprocessing.spawn import ProcessRaisedException
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,6 +49,7 @@ from test.test_fermions_spawn import spawn_ranks  # noqa: E402
 
 WORLD = 3
 DEADLINE_S = 600.0
+SLOW = os.environ.get("NEOQCD_SLOW") == "1"
 LATTICE = ["--D", "2", "--T", "4", "--L", "4", "--N", "3", "--beta", "5.0",
            "--tau", "0.5", "--n-steps", "2", "--n-gauge-substeps", "2", "--device", "cpu", "--quiet",
            "--defect-size", "2", "--time-slice", "1", "--space-slice", "1"]
@@ -135,6 +145,29 @@ def run_distributed(argv, result_dir, mode=None):
     if exits:
         raise DriverExit(exits)
     return [json.loads((result_dir / f"rank{r}.json").read_text()) for r in range(WORLD)]
+
+
+TEARDOWN_DELAY_S = 3.0
+
+
+def _teardown_worker(rank, world_size, port, teardown):
+    """Rank 0 queues an all_reduce that rank 1 joins TEARDOWN_DELAY_S later and drops its Python
+    handles at once, then tears the group down: the Gloo worker thread that runs the all_reduce holds
+    the last reference to the tensor (whose Python object is now owned by C++) and needs the GIL to
+    release it when the work ends. `teardown`: "torch" = dist.destroy_process_group()."""
+    torch.set_num_threads(1)
+    dist.init_process_group("gloo")
+    if rank == 0:
+        tensor = torch.ones(1)
+        work = dist.all_reduce(tensor, async_op=True)
+        del tensor, work
+    else:
+        time.sleep(TEARDOWN_DELAY_S)
+        dist.all_reduce(torch.ones(1))
+    if teardown == "torch":
+        dist.destroy_process_group()
+    else:
+        raise ValueError(teardown)
 
 
 def _rows(path):
@@ -351,6 +384,90 @@ class DistributedREXDriverTest(unittest.TestCase):
         got = read_observables(b / "observables.csv")
         np.testing.assert_array_equal(got["step"], ref["step"])
         np.testing.assert_array_equal(got["plaquette"], ref["plaquette"])
+
+
+@unittest.skipIf(os.environ.get("NEOQCD_SKIP_GLOO"), "NEOQCD_SKIP_GLOO set")
+class TeardownTest(unittest.TestCase):
+    """The race behind the teardown hang of job 66301857, built on purpose (`_teardown_worker`)."""
+
+    @unittest.skipUnless(os.environ.get("NEOQCD_TEARDOWN_CONTROL") == "1",
+                         "NEOQCD_TEARDOWN_CONTROL=1: torch's own teardown deadlocks (torch 2.0; ~30 s)")
+    def test_control_torch_teardown_deadlocks(self):
+        """With dist.destroy_process_group() rank 0 never exits: its main thread is in the group's
+        destructor (the stack ends at the destroy call of _teardown_worker, whose frame has already
+        returned) and one more thread has a Python thread state but no Python frame (a C++ thread
+        waiting for the GIL). Expected on torch 2.0 (Leonardo, cineca-ai 4.1.1); a torch that frees
+        the group without the GIL fails this control."""
+        with self.assertRaises(AssertionError) as ctx:
+            spawn_ranks(_teardown_worker, 2, ("torch",), deadline_s=20.0 + TEARDOWN_DELAY_S)
+        message = str(ctx.exception)
+        self.assertRegex(message, r"ranks \[0(, 1)?\] of 2 alive")
+        self.assertIn("in _teardown_worker", message)
+        self.assertIn("<no Python frame>", message)
+
+
+@unittest.skipIf(os.environ.get("NEOQCD_SKIP_GLOO"), "NEOQCD_SKIP_GLOO set")
+@unittest.skipUnless(SLOW, "NEOQCD_SLOW=1: the multi-rank driver cases repeated to catch a rare teardown hang (~10 min)")
+class TeardownRepeatTest(unittest.TestCase):
+    """The multi-rank cases of DistributedREXDriverTest repeated (job 66301857: rank 1 hung in
+    dist.destroy_process_group() during test_own_files_only_and_restart_before_first_checkpoint, in a
+    whole-suite run; the case passed alone). Every spawn gets the deadline NEOQCD_TEARDOWN_DEADLINE_S
+    (default 120 s); a spawn past it counts as a hung run and the repetitions go on, up to MAX_HANGS
+    hung cases; any other failure fails at once. NEOQCD_TEARDOWN_REPS (default 20) repetitions of the
+    restart case, NEOQCD_TEARDOWN_WILSON_REPS (default 3) of the Wilson case; NEOQCD_TEARDOWN_BUDGET_S
+    (seconds, default 0 = none) stops starting new repetitions. One line `teardown-repeat ...` on
+    stderr gives the counts."""
+
+    MAX_HANGS = 3
+
+    def _repeat(self, name, reps):
+        this = sys.modules[__name__]
+        inner = this.spawn_ranks
+        deadline = float(os.environ.get("NEOQCD_TEARDOWN_DEADLINE_S", "120"))
+        budget = float(os.environ.get("NEOQCD_TEARDOWN_BUDGET_S", "0"))
+        counts = {"spawns": 0, "hung_spawns": 0}
+        reports = []
+
+        def counting_spawn(*args, **kwargs):
+            counts["spawns"] += 1
+            try:
+                return inner(*args, **kwargs)
+            except AssertionError as exc:
+                if "still alive" in str(exc):
+                    counts["hung_spawns"] += 1
+                    reports.append(str(exc))
+                raise
+
+        #    __
+        # <(o )___
+        #  ( ._> /
+        #   `---'
+        t0, done, hung = time.monotonic(), 0, 0
+        with mock.patch.object(this, "DEADLINE_S", deadline), mock.patch.object(this, "spawn_ranks", counting_spawn):
+            while done < reps and hung < self.MAX_HANGS and not (budget and time.monotonic() - t0 > budget):
+                case = DistributedREXDriverTest(name)
+                case.setUp()
+                try:
+                    getattr(case, name)()
+                except AssertionError as exc:
+                    if "still alive" not in str(exc):
+                        raise
+                    hung += 1
+                finally:
+                    case.tearDown()
+                done += 1
+        print(f"teardown-repeat case={name} cases={done} hung_cases={hung} spawns={counts['spawns']} "
+              f"hung_spawns={counts['hung_spawns']} seconds={time.monotonic() - t0:.0f}", file=sys.stderr, flush=True)
+        self.assertGreater(done, 0)
+        self.assertEqual(hung, 0, f"{hung} of {done} repetitions hung; the first:\n{reports[0] if reports else ''}")
+
+    def test_restart_case_repeated(self):
+        self._repeat("test_own_files_only_and_restart_before_first_checkpoint",
+                     int(os.environ.get("NEOQCD_TEARDOWN_REPS", "20")))
+
+    def test_wilson_case_repeated(self):
+        self._repeat("test_wilson_outputs_resume_and_optimal_ladder",
+                     int(os.environ.get("NEOQCD_TEARDOWN_WILSON_REPS", "3")))
 
 
 class DistributedREXArgsTest(unittest.TestCase):
