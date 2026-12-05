@@ -34,7 +34,9 @@
 #                   Wilson point kappa = 0.153, c_sw = 0) on thermalised Wilson links (LINKS8); then
 #           pfB     the pseudofermion HMC at c_sw = CSW_B.
 # Continuation parts (start from the final links of earlier runs in OUT, files tagged _c<n>):
-#   cont    lanes 0-3 continue exactA, pfA, exactB, pfB (budget CONT_SECONDS each).
+#   cont    lanes 0-3 continue exactA then exact0, pfA, exactB then pfW, pfB (budget CONT_SECONDS
+#           per lane, half of it for exactA and exactB).
+# compare quotes the differences with the larger of the Gamma-method and the replica-spread error.
 # 4^4 and 8^4 at (BETA, KAPPA8, CSW8), each on its own GPU (0: run8, 1: run4 then md4, 2: md8, 3: time8):
 #   run4 / run8 main_hmc.py --csw CSW8 --kappa KAPPA8 (reference path) on 4^4 (batch 32, cold) / 8^4
 #               (batch B8, from LINKS8), checkpoints every 5 trajectories, stopped after RUN_SECONDS
@@ -529,9 +531,15 @@ def summarise(label, data, meta, cut):
     return s
 
 
+def honest_error(s):
+    """The larger of the Gamma-method and the replica-spread error: on short chains (a few tens of
+    trajectories after the cut) the Gamma window is too short and its error 1.5-1.7x too small."""
+    return max(s["error"], s.get("replica_error") or 0.0)
+
+
 def diff(a, b):
     d = a["value"] - b["value"]
-    e = math.hypot(a["error"], b["error"])
+    e = math.hypot(honest_error(a), honest_error(b))
     return d, e
 
 
@@ -556,6 +564,7 @@ def part_compare(args):
     if (out / f"{qstem}.npz").exists():
         data, meta = load_run(out, qstem)
         summary["quenched"] = summarise("quenched", data, meta, min(args.cut_cold, data["plaquette"].shape[0] // 2))
+    print("  differences below: errors are the larger of the Gamma-method and the replica-spread error")
     for key in list(summary):
         kind, _, csw = key.partition("_")
         if kind in ("pf", "pfW") and f"exact_{csw}" in summary:
@@ -728,14 +737,15 @@ lane3() {
     note_rc $? "lane 3 pf c_sw $CSW_B"
   fi
 }
-cont() {  # cont <lane> <kind> <csw> <n_steps> <seed>: continue the latest run of (kind, csw) from its final links
-  local lane="$1" kind="$2" csw="$3" n="$4" seed="$5"
-  local stem last k=1
+cont() {  # cont <lane> <kind> <csw> <n_steps> <seed> <seconds>: continue the latest run of (kind, csw) from its final links
+  local lane="$1" kind="$2" csw="$3" n="$4" seed="$5" budget="$6"
+  local stem last k=1 part="$kind" extra=()
+  [[ "$kind" == pfW ]] && { part=pf; extra=(--wilson-path); }
   stem="${kind}_${TAG}_c$(python -c "print(f'{float($csw):g}')")"
   [[ -f "$OUT/${stem}_links.pt" ]] || { echo "=== no $stem to continue"; return 0; }
   last="$OUT/${stem}_links.pt"
   while [[ -f "$OUT/${stem}_c${k}_links.pt" ]]; do last="$OUT/${stem}_c${k}_links.pt"; k=$(( k + 1 )); done
-  run_py "$lane" "cont_${kind}_${csw}" "$CONT_SECONDS" "$kind" "${S[@]}" --csw "$csw" --n-steps "$n" \
+  run_py "$lane" "cont_${kind}_${csw}" "$budget" "$part" "${S[@]}" --csw "$csw" --n-steps "$n" "${extra[@]}" \
     --start-links "$last" --suffix "_c${k}" --min-traj 5 --seed "$seed"
   note_rc $? "lane $lane continuation ${stem}_c${k}"
 }
@@ -753,10 +763,13 @@ run_main() {  # run_main <lane> <name> <seconds> <main_hmc arguments...>: a main
 }
 
 if has cont; then
-  { cont 0 exact "$CSW_A" "$N_STEPS_EXACT" 4024; } > "$OUT/lane0_${JOB}.txt" 2>&1 &
-  { cont 1 pf "$CSW_A" "$N_STEPS_PF" 5031; } > "$OUT/lane1_${JOB}.txt" 2>&1 &
-  { cont 2 exact "$CSW_B" "$N_STEPS_EXACT" 4026; } > "$OUT/lane2_${JOB}.txt" 2>&1 &
-  { cont 3 pf "$CSW_B" "$N_STEPS_PF" 5032; } > "$OUT/lane3_${JOB}.txt" 2>&1 &
+  # the exact lanes split their time with the c_sw = 0 runs (exact and Wilson pseudofermion)
+  { cont 0 exact "$CSW_A" "$N_STEPS_EXACT" 4024 $(( CONT_SECONDS / 2 ))
+    cont 0 exact 0 "$N_STEPS_EXACT" 4025 "$CONT_SECONDS"; } > "$OUT/lane0_${JOB}.txt" 2>&1 &
+  { cont 1 pf "$CSW_A" "$N_STEPS_PF" 5031 "$CONT_SECONDS"; } > "$OUT/lane1_${JOB}.txt" 2>&1 &
+  { cont 2 exact "$CSW_B" "$N_STEPS_EXACT" 4026 $(( CONT_SECONDS / 2 ))
+    cont 2 pfW 0 "$N_STEPS_PF" 5033 "$CONT_SECONDS"; } > "$OUT/lane2_${JOB}.txt" 2>&1 &
+  { cont 3 pf "$CSW_B" "$N_STEPS_PF" 5032 "$CONT_SECONDS"; } > "$OUT/lane3_${JOB}.txt" 2>&1 &
 else
   lane0 > "$OUT/lane0_${JOB}.txt" 2>&1 &
   lane1 > "$OUT/lane1_${JOB}.txt" 2>&1 &
