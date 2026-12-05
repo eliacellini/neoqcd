@@ -270,6 +270,85 @@ def _save_cached_cfgs(
     dist.barrier()
 
 
+EXPORT_GEOMETRY = ("D", "T", "L", "N", "beta", "defect_size", "time_slice", "space_slice")
+
+
+def _export_chain_path(directory: Path, rung: int, chain: int) -> Path:
+    return directory / f"rung_{int(rung):03d}_chain_{int(chain):03d}.pt"
+
+
+def _export_cfgs(
+    directory: Path,
+    rank: int,
+    world_size: int,
+    cfgs: torch.Tensor,
+    local_parameters: torch.Tensor,
+    parameter_ladder: torch.Tensor,
+    args: argparse.Namespace,
+    step: int,
+) -> None:
+    """--export-cfgs: chain b of this rank goes to rung_<k>_chain_<b>.pt, k the rung of its current coupling.
+
+    The swaps exchange couplings, not configurations, so the chains of one rung sit on different ranks; one
+    file per (rung, chain) lets a later run read exactly the configurations of the rung it needs.
+    """
+    if rank == 0:
+        directory.mkdir(parents=True, exist_ok=True)
+        for stale in [directory / "DONE", *directory.glob("rung_*_chain_*.pt")]:
+            stale.unlink(missing_ok=True)
+    dist.barrier()
+    rungs = _parameter_indices(local_parameters, parameter_ladder).cpu().tolist()
+    host = cfgs.detach().cpu()
+    for chain, rung in enumerate(rungs):
+        # clone: torch.save of a view would write the storage of the whole batch
+        _atomic_torch_save(host[chain].clone(), _export_chain_path(directory, rung, chain))
+    dist.barrier()
+    if rank == 0:
+        meta = {key: getattr(args, key) for key in EXPORT_GEOMETRY}
+        meta.update(
+            ladder=[float(v) for v in parameter_ladder.detach().cpu().tolist()],
+            batch_size=int(cfgs.shape[0]),
+            world_size=int(world_size),
+            algorithm=str(args.algorithm),
+            step=int(step),
+            output_dir=str(args.output_dir) if args.output_dir else None,
+            written_at=datetime.now().isoformat(timespec="seconds"),
+        )
+        tmp = directory / ".meta.json.tmp"
+        tmp.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, directory / "meta.json")
+        (directory / "DONE").write_text("ok\n", encoding="utf-8")
+        print(f"export_cfgs=saved  step={int(step)}  dir={directory}", flush=True)
+    dist.barrier()
+
+
+def _init_rungs(directory: Path, args: argparse.Namespace, parameter_ladder: torch.Tensor) -> tuple[list, list]:
+    """Rungs of an --export-cfgs directory nearest to each coupling of this run's ladder (and the old ladder);
+    checks that the export is complete and made on the same lattice."""
+    if not (directory / "DONE").is_file() or not (directory / "meta.json").is_file():
+        raise ValueError(f"--init-cfgs-from: {directory} is not a complete --export-cfgs directory")
+    meta = json.loads((directory / "meta.json").read_text(encoding="utf-8"))
+    differ = [key for key in EXPORT_GEOMETRY if meta.get(key) != getattr(args, key)]
+    if differ:
+        detail = ", ".join(f"{key} {meta.get(key)!r} != {getattr(args, key)!r}" for key in differ)
+        raise ValueError(f"--init-cfgs-from: the export was made on another lattice: {detail}")
+    if int(args.batch_size) > int(meta["batch_size"]):
+        raise ValueError(f"--init-cfgs-from: batch {args.batch_size} > {meta['batch_size']} exported chains")
+    old = np.asarray(meta["ladder"], dtype=np.float64)
+    new = parameter_ladder.detach().cpu().to(torch.float64).numpy()
+    return [int(np.argmin(np.abs(old - c))) for c in new], old.tolist()
+
+
+def _load_init_cfgs(directory: Path, rung: int, batch_size: int, device: torch.device,
+                    args: argparse.Namespace) -> torch.Tensor:
+    cfgs = torch.stack([torch.load(_export_chain_path(directory, rung, chain), map_location="cpu")
+                        for chain in range(int(batch_size))]).to(device)
+    expected = (int(batch_size), args.D, args.T) + (args.L,) * (args.D - 1) + (args.N, args.N)
+    if tuple(cfgs.shape) != expected:
+        raise ValueError(f"--init-cfgs-from: rung {rung} has shape {tuple(cfgs.shape)}, expected {expected}")
+    return cfgs
+
+
 def _mean_sem_from_moments(sum_x: float, sum_x2: float, count: int) -> tuple[float, float]:
     n = int(count)
     if n <= 0:
@@ -756,7 +835,7 @@ RESUME_FREE_ARGS = {
     "steps", "max_run_minutes", "save_resume", "resume_every_minutes", "resume", "log_every", "profile_steps",
     "profile_python", "log_gpu_memory", "replica_history_save_minutes", "wandb", "wandb_project",
     "wandb_entity", "wandb_run_name", "thermal_steps", "use_cfg_cache", "cfg_cache_dir", "cfg_cache_tag",
-    "overwrite_cfg_cache", "main_dir", "resume_dir",
+    "overwrite_cfg_cache", "main_dir", "resume_dir", "export_cfgs", "init_cfgs_from",
 }
 
 
@@ -992,6 +1071,25 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Continue the run in --output-dir from its last resume checkpoint, to --steps (a larger --steps "
         "extends a finished run). The arguments that define the run must equal the original ones.",
+    )
+    parser.add_argument(
+        "--export-cfgs",
+        type=str,
+        default=None,
+        help="At the end of the run (also when --max-run-minutes stops it) write its configurations to this "
+        "directory, one file per rung and chain (rung_<k>_chain_<b>.pt: chain b at the coupling ladder[k]), with "
+        "meta.json and DONE: the start of a later run with --init-cfgs-from. Files of an earlier export there are "
+        "replaced.",
+    )
+    parser.add_argument(
+        "--init-cfgs-from",
+        type=str,
+        default=None,
+        help="Start from the configurations exported by another run (--export-cfgs) instead of a cold start or "
+        "the cache: every rank takes, chain by chain, the configurations of the exported rung whose coupling is "
+        "nearest to its own, then runs --thermal-steps sweeps without swaps at its own coupling. Lattice, N, beta "
+        "and defect must be those of the export; the batch may be smaller (chains 0..B-1). The cache is not used; "
+        "--resume takes precedence.",
     )
     parser.add_argument("--sweeps-per-step", type=int, default=1)
     parser.add_argument("--sweep", type=int, default=None, help="Alias of --sweeps-per-step")
@@ -1698,7 +1796,15 @@ def main(args: argparse.Namespace) -> None:
                 flush=True,
             )
 
-    cache_enabled = bool(args.use_cfg_cache) and int(args.thermal_steps) > 0 and resume_info is None
+    init_dir = Path(args.init_cfgs_from) if (args.init_cfgs_from and resume_info is None) else None
+    init_rungs = None
+    if init_dir is not None:
+        # every rank checks the export; each starts at one coupling (the swaps have not run yet)
+        init_rungs, init_old_ladder = _init_rungs(init_dir, args, parameter_ladder)
+        if not bool(torch.all(pt.local_parameters == pt.local_parameters[0])):
+            raise RuntimeError("--init-cfgs-from: the chains of a rank start at different couplings")
+    cache_enabled = (bool(args.use_cfg_cache) and int(args.thermal_steps) > 0 and resume_info is None
+                     and init_dir is None)
     cache_mode = "disabled"
     cache_steps = 0
     cache_dir = None
@@ -1729,8 +1835,17 @@ def main(args: argparse.Namespace) -> None:
         cfgs = _load_cached_cfgs(cache_dir, rank, device, args)
         thermal_steps_executed = 0
     else:
-        cfgs = torch.eye(args.N, dtype=torch.cdouble, device=device)
-        cfgs = cfgs.view(1, 1, 1, 1, 1, args.N, args.N).repeat(args.batch_size, args.D, args.T, args.L, args.L, args.L, 1, 1)
+        if init_dir is not None:
+            cfgs = _load_init_cfgs(init_dir, init_rungs[rank], args.batch_size, device, args)
+            cache_mode = "init"
+            if rank == 0:
+                print(f"init_cfgs_from={init_dir}  init_rungs={json.dumps(init_rungs)}  "
+                      f"init_couplings={json.dumps([round(init_old_ladder[k], 10) for k in init_rungs])}  "
+                      f"couplings={json.dumps([round(float(v), 10) for v in parameter_ladder.cpu().tolist()])}",
+                      flush=True)
+        else:
+            cfgs = torch.eye(args.N, dtype=torch.cdouble, device=device)
+            cfgs = cfgs.view(1, 1, 1, 1, 1, args.N, args.N).repeat(args.batch_size, args.D, args.T, args.L, args.L, args.L, 1, 1)
         thermal_steps_executed = int(args.thermal_steps)
         for _ in range(thermal_steps_executed):
             cfgs = local_hbor_sweep(
@@ -2303,6 +2418,9 @@ def main(args: argparse.Namespace) -> None:
 
     if bool(args.save_resume):
         write_resume(steps_completed)  # the stop of --max-run-minutes or the end: --resume continues from here
+    if args.export_cfgs:
+        _export_cfgs(Path(args.export_cfgs), rank, world_size, cfgs, pt.local_parameters, parameter_ladder, args,
+                     steps_completed)
 
     saved_flow_paths = []
     saved_flow_metadata_paths = []
@@ -2366,6 +2484,11 @@ def main(args: argparse.Namespace) -> None:
         }
         meta["steps_requested"] = int(args.steps)
         meta["steps_completed"] = int(steps_completed)
+        if init_rungs is not None:
+            meta["init_cfgs"] = {"dir": str(init_dir), "rungs": init_rungs,
+                                 "couplings": [float(init_old_ladder[k]) for k in init_rungs]}
+        if args.export_cfgs:
+            meta["export_cfgs"] = str(args.export_cfgs)
         meta["stopped_by_time_limit"] = bool(steps_completed < int(args.steps))
         meta["swap"] = {
             "acceptance_mean": float(mean_swap_acc),

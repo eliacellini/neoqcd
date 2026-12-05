@@ -92,5 +92,28 @@ class DistributedRungWeightsTest(unittest.TestCase):
         self.assertIsNotNone(checkpoint["trainer"]["rung_weights"]["var"])
 
 
+class ShardDirTest(unittest.TestCase):
+    def test_shards_go_to_the_shard_dir_and_a_resume_finds_them(self):
+        from test.test_cnf_distributed import _main_worker
+
+        with tempfile.TemporaryDirectory() as directory:
+            out, shards = os.path.join(directory, "run"), os.path.join(directory, "scratch")
+            common = ["--architecture", "hyper-residual", "--domain", "beta", "--D", "2", "--T", "4", "--L", "4",
+                      "--replicas", "3", "--batch-size", "2", "--residual-n-pt", "1", "--residual-mask-mod", "4",
+                      "--hidden-dim", "4", "--depth", "1", "--warmup", "1", "--save-every", "2",
+                      "--parameter-min", "0.5", "--parameter-max", "1.0", "--output-dir", out]
+            mp.spawn(_main_worker, args=(3, _free_port(), common + ["--epochs", "2", "--shard-dir", shards]),
+                     nprocs=3, join=True)
+            self.assertFalse([f for f in os.listdir(out) if ".rank" in f])
+            self.assertEqual(sorted(os.listdir(os.path.join(shards, "run"))),
+                             [f"cnf_checkpoint.rank{r}.pt" for r in range(3)])
+            # the resume reads the shard directory from the checkpoint's config
+            checkpoint = os.path.join(out, "cnf_checkpoint.pt")
+            mp.spawn(_main_worker, args=(3, _free_port(), common + ["--epochs", "3", "--checkpoint", checkpoint]),
+                     nprocs=3, join=True)
+            with open(os.path.join(out, "metrics.jsonl")) as f:
+                self.assertEqual([json.loads(line)["epoch"] for line in f], [1, 2, 3])
+
+
 if __name__ == "__main__":
     unittest.main()

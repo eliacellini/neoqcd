@@ -22,7 +22,7 @@
 # "pt" is standard REX (instantaneous swaps, exact action differences); K does not enter it.
 # "trex" is the smearing field with --algorithm trex: the swap is the flow alone (K layers, no MCMC).
 # Lattice and defect default to 8^4, L_d = 2 at time slice 4, space slice 3; set NT, NS (time and
-# space extent), DSIZE, TSLICE, SSLICE, THERMAL (thermalization steps) for other geometries: the
+# space extent), DSIZE, TSLICE, SSLICE, THERMAL (thermalization steps) and BETA for other geometries: the
 # flow conversion below must see the same geometry as the run, so pass them here, not as flags.
 # Residual fields: RESIDUAL_MODE (shared or class) and RESIDUAL_ETA_MODE (static or hyper) as they were trained.
 
@@ -49,7 +49,7 @@ OUT="reports/neorex_eval_${SLURM_JOB_ID}"
 mkdir -p "$OUT"
 
 COMMON=(
-  --D 4 --T "${NT:-8}" --L "${NS:-8}" --N 3 --beta 6 --defect-size "${DSIZE:-2}" --time-slice "${TSLICE:-4}"
+  --D 4 --T "${NT:-8}" --L "${NS:-8}" --N 3 --beta "${BETA:-6}" --defect-size "${DSIZE:-2}" --time-slice "${TSLICE:-4}"
   --space-slice "${SSLICE:-3}" --parameter-min 0 --parameter-max 1 --batch-size "${BATCH:-8}" --orsteps 4
   --thermal-steps "${THERMAL:-1000}"
 )

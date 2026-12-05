@@ -97,6 +97,9 @@ def parse_args(argv=None):
     p.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     p.add_argument("--output-dir", type=Path, required=True)
     p.add_argument("--checkpoint", type=Path, help="Resume training or load a field for evaluation or measure")
+    p.add_argument("--shard-dir", type=Path, default=None,
+                   help="where the per-rank chain shards of distributed checkpoints go (only needed to resume; "
+                        "~7.5 GB per rank at 30^4): <shard-dir>/<output-dir name>/; default: next to the checkpoint")
     p.add_argument("--init-cfgs", type=Path,
                    help="Start the chains from a main_pt_obc.py configuration cache (data/cfgs/<run>): "
                         "rank r loads the chains it thermalized at the r-th rung of the same ladder "
@@ -323,8 +326,12 @@ def _learning_rate(lr, args, epoch):
     return args.lr_min + 0.5 * (lr - args.lr_min) * (1 + math.cos(math.pi * epoch / args.epochs))
 
 
-def _shard_path(checkpoint, rank):
-    return checkpoint.with_name(f"{checkpoint.stem}.rank{rank}{checkpoint.suffix}")
+def _shard_path(checkpoint, rank, shard_dir=None):
+    """The chain shard of `rank` for `checkpoint`: next to it, or in <shard_dir>/<its directory name>/."""
+    name = f"{checkpoint.stem}.rank{rank}{checkpoint.suffix}"
+    if shard_dir is None:
+        return checkpoint.with_name(name)
+    return Path(shard_dir) / checkpoint.parent.name / name
 
 
 def main(argv=None):
@@ -341,6 +348,8 @@ def main(argv=None):
         config = payload["config"]
     else:
         config = {key: value for key, value in vars(args).items() if not isinstance(value, Path)}
+        if args.shard_dir is not None:
+            config["shard_dir"] = str(args.shard_dir)  # a resumed run finds its shards there
         config["time_normalization"] = "unit_interval"
         field, pars, mask = build_cnf(config, device)
         payload = None
@@ -378,7 +387,9 @@ def main(argv=None):
     start = 0
     if payload and "trainer" in payload:
         if distributed:
-            trainer.load_state_dict(payload["trainer"], torch.load(_shard_path(args.checkpoint, rank), weights_only=False))
+            shard_dir = args.shard_dir or config.get("shard_dir")
+            trainer.load_state_dict(payload["trainer"],
+                                    torch.load(_shard_path(args.checkpoint, rank, shard_dir), weights_only=False))
         else:
             trainer.load_state_dict(payload["trainer"])
             torch.set_rng_state(payload["rng"])
@@ -437,7 +448,9 @@ def main(argv=None):
                 checkpoint = args.output_dir / "cnf_checkpoint.pt"
                 if distributed:
                     # Shards first, then the main checkpoint that refers to them.
-                    torch.save(trainer.shard_state_dict(), _shard_path(checkpoint, rank))
+                    shard = _shard_path(checkpoint, rank, args.shard_dir or config.get("shard_dir"))
+                    shard.parent.mkdir(parents=True, exist_ok=True)
+                    torch.save(trainer.shard_state_dict(), shard)
                     dist.barrier()
                 if rank == 0:
                     save_cnf_checkpoint(checkpoint, field, config, epoch=epoch + 1, trainer=trainer)
