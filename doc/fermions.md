@@ -690,8 +690,9 @@ addresses that.
   `FusedTwoFlavourHamiltonian(beta, kappa, geometry, kernel="cuda", link_layout="soa", ...)`.
   `job/debug_hmc_fermions.sh` points `w4f`, `w8f` (the `w4`/`w8` validation points with the
   kernel, `_fused` directories) and `w16` (16^4, β = 5.6, κ = 0.153, B = 16).
-- Limits: Wilson only (not staggered, not the Hasenbusch terms, not yet the SNF driver or the
-  distributed REX driver; `QCDAction` and the single-process REX driver take it, §5); compiled
+- Limits: Wilson only (not staggered, not yet the SNF driver or the distributed REX driver;
+  `QCDAction` and the single-process REX driver take it, §5; the Hasenbusch terms through
+  `fused_hasenbusch`, "Fused Hasenbusch" below); compiled
   for D ∈ {2, 4} and N ∈ {2, 3} (other geometries use `fast`); complex128
   and complex64. Tested on the CPU (`cpu` and `loop` reproduce `--fast` dH to 1e-8 with the same
   accept pattern, double and mixed) and operator-level on the A100; the first HMC validation on
@@ -826,10 +827,74 @@ addresses that.
   against 0.20 s with the hop kernel alone (2.6×).
 - Limits: plain HMC of `main_hmc.py`, and `QCDAction` with the single-process REX driver
   (`QCDAction(fast=True, kernel=..., md_kernels=...)`, `main_rex_fermions.py --kernel --md-kernels`);
-  not DD-HMC, Hasenbusch, staggered, the SNF driver or the distributed REX driver; the kernels are
+  Hasenbusch through `fused_hasenbusch` (below); not DD-HMC, staggered, the SNF driver or the
+  distributed REX driver; the kernels are
   not autograd functions (the SNF layers keep the torch code). The CUDA build runs on the A100
   (unit-test twins, the main_hmc twin, the trajectory rows above, the w8f validation below, the
   REX ladder pilot of §5); it is also checked by the clang CUDA front end and by the CPU emulation.
+
+**Fused Hasenbusch** (`fused_hasenbusch.py`, opt-in; `main_hmc.py --fast --kernel cuda|cpu|auto
+[--md-kernels ...] --kappa-heavy κ'`).
+
+- What: `FusedMDHasenbuschHamiltonian` is `FastHasenbuschHamiltonian` (same levels, layouts and
+  heat bath) with the fused hop in both fermion terms and the components of `--md-kernels`:
+  `FusedRatioWilsonTerm` and `FusedHeavyWilsonTerm` run their CG iterations through `FusedCGStep`
+  (the ratio term's refresh solve too) and their force through the fermion-force kernel, with the
+  kick in the same pass; the gauge term is `FusedWilsonGaugeAction` and the integrator `FusedHMC`.
+  With `--kernel off` the driver keeps `FastHasenbuschHamiltonian`; without `--md-kernels` the
+  terms use the fused hop and the torch molecular dynamics. The resume key already holds kernel,
+  layout, MD components and κ'.
+- No new kernel. The ratio force is 2 G(c + Z c, X + W X) with c = κ²Y − κ'²φ2 (Y = D̂X, W = H_oe,
+  Z = (H†)_oe, G the hopping derivative). G is linear in its first pair, so this equals
+  2κ² G(c' + Z c', X + W X) with c' = Y − (κ'²/κ²)φ2: the plain force kernel with Y replaced by c'
+  (one axpy after the fused hop). The heavy term is the plain fused term at κ'. The heavy operator
+  shares the light operator's gathered links and their site-fastest (`soa`) copy.
+- Tests (`test_fermions_fused_hasenbusch`, CPU emulation and CUDA twins, green with the other
+  Hasenbusch and fused units in job 66246695; the term tests solve from zero, since with the
+  chronological guess a force solve can end before its first iteration): both terms against `FastRatioWilsonTerm` /
+  `FastHeavyWilsonTerm` and the reference `RatioWilsonTerm` / `HeavyWilsonTerm` (φ2, action,
+  action difference, force within 1e-9, fused kick; 4D SU(3) and 2D, both time signs, per-sample
+  κ and κ', double and mixed); trajectories in the nested and shared layouts within 1e-9 in dH of
+  `FastHasenbuschHamiltonian` with the same accept decisions, each component alone, SU(2), mixed
+  precision; reversibility within 1e-10; the driver against `--fast` (dH within 1e-9), argument
+  checks and bitwise resume. On the A100 (8^4, B = 16, κ' = 0.14) one trajectory with every
+  kernel differs from the torch molecular dynamics by at most 4.5e-12 in dH (solves at 1e-12 from
+  zero).
+- Measured on the A100 (Leonardo debug nodes, `job/debug_hasenbusch_fused_fermions.sh`, jobs
+  66243708 and 66246695, `profile_solver_fermions.py --sections hbfused`): the w8f configurations
+  (β = 5.6, κ = 0.153, B = 16; 16^4 = the 8^4 replicas tiled 2^4), τ = 1, every MD kernel on,
+  steps written ratio × heavy substeps × gauge substeps, the plain term at 10 × 4 omelyan. Samples
+  of dH: 256 at 8^4; at 16^4 320 for the plain term and 4 × 2 × 5 (two seeds), 96 for 6 × 2 × 4,
+  224 for the others. The dH rms error comes from the sample variance of dH². "Gain" is the plain
+  time over the time brought to the plain dH rms with dH rms ∝ h²:
+
+| Lattice, setting | s/traj | CG loops/traj | ms/loop | dH rms | acceptance | gain at equal dH |
+|---|---|---|---|---|---|---|
+| 8^4, plain 10 × 4 | 1.224 | 3286 | 0.373 | 0.134(6) | 0.941(5) | 1 |
+| 8^4, κ' = 0.14, 4 × 2 × 5 | 1.556 | 3794 | 0.410 | 0.104(4) | 0.963(3) | 0.89(3) |
+| 8^4, κ' = 0.13, 6 × 2 × 4 | 1.745 | 3953 | 0.441 | 0.079(3) | 0.968(3) | 0.92(3) |
+| 16^4, plain 10 × 4 | 19.37 | 4646 | 4.17 | 0.588(22) | 0.787(14) | 1 |
+| 16^4, κ' = 0.14, 4 × 2 × 5 | 19.83 | 4424 | 4.48 | 0.455(17) | 0.825(11) | 1.11(3) |
+| 16^4, κ' = 0.13, 6 × 2 × 4 | 24.41 | 5402 | 4.52 | 0.328(21) | 0.858(17) | 1.06(4) |
+| 16^4, κ' = 0.14, 3 × 2 × 6 | 15.68 | 3453 | 4.54 | 1.024(46) | 0.640(21) | 0.94(3) |
+| 16^4, κ' = 0.14, 3 × 3 × 4 | 19.26 | 4293 | 4.49 | 0.970(41) | 0.637(21) | 0.78(2) |
+
+  At 16^4 the best setting (κ' = 0.14, 4 × 2 × 5) takes 2% more time per trajectory than the plain
+  term (19.83 against 19.37 s). It has a lower dH rms (0.455(17) against 0.588(22)) and a higher
+  acceptance (+0.038(18)). Brought to equal dH with dH rms ∝ h², it gains 1.11(3)× in time. That
+  model is optimistic here. With one ratio step fewer (3 × 2 × 6) dH rms grows 2.2×, where h²
+  predicts 1.8×. No integer step choice lies between the two settings. Interpolating the two
+  measured settings to the plain dH gives 1.02-1.05×. The time per accepted trajectory gives
+  1.02(2)×. So the loop gain (1.19(3)× at equal dH) now mostly reaches the wall time: a CG loop
+  costs 4.48 ms here, against 5.5-5.7 ms with the unfused terms and 4.17 ms for the plain term
+  (45 solves per trajectory against 22). The net time gain at 16^4 is at most about 10%, and
+  about 2% with the step choices that exist. At 8^4 fused Hasenbusch loses (0.89-0.92×). Four
+  ratio steps are the minimum. With three, dH is set by the ratio term: 3 × 3 × 4, with more
+  heavy steps, has the same dH as 3 × 2 × 6. In job 66246695 every CG iteration of both terms
+  went through `FusedCGStep` (step calls = loops). The driver path agrees (main_hmc at 8^4, 4
+  trajectories: plain 1.19 s/traj, 3072 loops; κ' = 0.13, 6 × 2 × 4: 1.78 s/traj, 3873 loops).
+- Limits: as for the plain fused term (Wilson N_f = 2, force and update kernels in complex128);
+  not in `QCDAction`, the REX drivers or the SNF layers.
 
 **Validation against openQCD 2.4.3** (Wilson N_f = 2, c_sw = 0, antiperiodic quarks; openQCD
 plaquette = 3 × ours, converted):

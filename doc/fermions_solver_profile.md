@@ -38,9 +38,9 @@ Every number is labelled. **[measured]** means it comes from the jobs listed in 
   - Chronological guesses: minimal-residual extrapolation (MRE) gains 6% over the production
     "last" guess at tolerance 1e-10, and it breaks reversibility.
   - Hasenbusch at κ = 0.153 gives nothing at 8^4: the best setting is 1.04(9)× at equal dH.
-    At 16^4 B16 it needs 1.22(11)-1.31(12)× fewer CG loops at equal dH, but the unfused
-    Hasenbusch path is slower per loop (§5.5). Worth revisiting at ≥ 16^4 after the two items
-    above.
+    At 16^4 B16 it needs 1.22(11)-1.31(12)× fewer CG loops at equal dH. With the fused
+    Hasenbusch terms this becomes at most 1.11(3)× in time (1.02(2)× per accepted trajectory,
+    §5.5).
   - Exact low-mode deflation: 2.35× fewer iterations with 64 modes at 8^4, but the modes change
     with U at every MD step, and at 16^4 the low modes are 16× denser.
   - Schwarz (SAP) with 4^4 blocks on one GPU: 2.5-3.4× more operator work than CG.
@@ -404,6 +404,12 @@ loops, dH 0.45(16), gain 1.07(25). κ' = 0.14, 4 × 2 × 5: 4122 loops, dH 0.57(
   does 45-65 solves per trajectory, against 22. It costs 5.5-5.7 ms per loop, against 4.17 ms in
   production. The Hasenbusch terms need the fused CG step and fused forces before the loop
   gain becomes time.
+- **With the fused terms** (`fused_hasenbusch`, jobs 66243708 and 66246695, doc/fermions.md
+  "Fused Hasenbusch") a loop costs 4.48 ms. At 16^4 B16, κ' = 0.14, 4 × 2 × 5 takes 19.83 s per
+  trajectory against 19.37 s, with dH rms 0.455(17) against 0.588(22). That is 1.11(3)× in time
+  at equal dH under dH ∝ h², and 1.02(2)× in time per accepted trajectory. A coarser step (3 × 2 × 6)
+  grows dH faster than h², so the gain reachable with integer steps is about 1.02-1.05×. At 8^4
+  B16 the fused path still loses (0.89-0.92×).
 - The rule h_i |F_i| = const underestimates the ratio steps needed by about 2×.
 - Mass preconditioning is known to pay at light quarks, where the infrared part of the force
   dominates (Hasenbusch hep-lat/0107019; Urbach et al. hep-lat/0506011). Here the condition
@@ -494,7 +500,7 @@ driver.
 | 4 | CUDA graphs over 10-iteration CG blocks (fewer launches) | ≤ 1.3× [e] | ≤ 1.3× [e] | ~1.0× [e] | medium (ctypes kernels on the capture stream) | exact (same arithmetic) |
 | 5 | fold CG reductions into the operator kernel | ≤ 1.1× [e] | ≤ 1.1× [e] | ≤ 1.15× [e] | medium | exact |
 | 6 | MRE chronological guess (mre3) | 1.06× over production at 1e-10 [m] | 1.05× [m] | n/a | small | reversible only to the tolerance; does not combine with 1 |
-| 7 | Hasenbusch, one κ' (0.13-0.14), ratio steps twice the force rule | 1.04(9)× in loops at equal dH [m, rescaled] | 1.07(25)× [m, rescaled] | 1.22(11)-1.31(12)× in loops [m, rescaled]; 0.9-1.0× in time with the unfused path | medium: fused CG step and fused forces for the ratio and heavy terms | exact |
+| 7 | Hasenbusch, one κ' (0.13-0.14), ratio steps twice the force rule | 1.04(9)× in loops at equal dH [m, rescaled] | 1.07(25)× [m, rescaled] | 1.22(11)-1.31(12)× in loops [m, rescaled]; 0.9-1.0× in time with the unfused path; 1.11(3)× in time with the fused path (`fused_hasenbusch`) [m, rescaled], 1.02(2)× per accepted trajectory [m] | medium: the terms are fused (`fused_hasenbusch`, main_hmc only); the REX drivers do not take Hasenbusch yet | exact |
 | 8 | low-mode deflation | ≤ 2.35× in iterations with exact modes [m]; < 1 with Lanczos per step [e] | ~1.1× [m] | n/a | large (inexact deflation or multigrid) | exact only if the subspace depends on U alone |
 | 9 | Schwarz (SAP + FGCR, 4^4 blocks) | ~0.33× in operator work [m] | ~0.4× [m] | n/a | large | exact (preconditioner) |
 
