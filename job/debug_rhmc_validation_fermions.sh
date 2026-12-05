@@ -36,6 +36,14 @@
 #         *_cont3, *_from_exact_cont, *_loose_cont); lane 3: the exact chain at MASS_B continued for
 #         EXACT_D_SECONDS (file exact4_*_exact_cont), then an RHMC chain from its last links
 #         (*_from_exact2), independent of the other starts.
+#   E     (further jobs) more statistics at MASS_B: each chain group named in E_LANES continued from its
+#         latest links into the next free file of its chain (<stem>, <stem>_cont, <stem>_cont2, ...), with
+#         a new seed (SEED_E + 100 k + group index, k = files already in the chain). Groups: cold,
+#         from_exact, from_exact2, loose (LOOSE_ARGS), exact (exact4_*_exact_cont<k>, EXACT_E_SECONDS), and
+#         warm (an RHMC chain with the default approximations started from the last links of the loose
+#         chain, independent of the other starts, then continued). E_LANES lists group:gpu pairs; groups
+#         may share a GPU. E_FROM (optional, read only): a directory of earlier outputs whose MASS_B files
+#         are copied into OUT first (existing files are kept).
 # UNITS (default: the RHMC tests and every test file that loads main_hmc.py; "none": no test) run
 # in the background through job/debug_tests_fermions.sh while the lanes run; their summary is
 # printed at the end. Then compare4 for both masses (Gamma method; a cold start and its continuations
@@ -47,11 +55,13 @@
 # N_STEPS_B (16), N_STEPS_EXACT (8), EXACT_SECONDS (1080), QUENCHED_SECONDS (90), RHMC_SECONDS (1320),
 # MD_SECONDS (300), EXACT_D_SECONDS (260), LOOSE_ARGS (--action-approx-tol 1e-6 --force-approx-tol 1e-4), TOTAL_SECONDS
 # (1560), OUT (output/rhmc_validation), START8 (the 8^4 N_f = 4 checkpoint of the staggered
-# validation, read only).
+# validation, read only), E_LANES ("cold:0 warm:0 exact:1 from_exact:2 from_exact2:3"), E_FROM (none),
+# EXACT_E_SECONDS (RHMC_SECONDS), SEED_E (5000).
 # Usage: sbatch --chdir=$PWD -J ferm-rhmc-valA job/debug_rhmc_validation_fermions.sh
 #        PARTS=B UNITS=none sbatch --chdir=$PWD -J ferm-rhmc-valB job/debug_rhmc_validation_fermions.sh
 #        PARTS=C UNITS=none sbatch --chdir=$PWD -J ferm-rhmc-valC job/debug_rhmc_validation_fermions.sh
 #        (parts B-D in a second worktree: OUT=<first worktree>/output/rhmc_validation)
+#        PARTS=E UNITS=none E_FROM=<earlier OUT> sbatch --chdir=$PWD -J ferm-rhmc-valE job/debug_rhmc_validation_fermions.sh
 
 set -uo pipefail
 
@@ -72,6 +82,8 @@ LOOSE_ARGS="${LOOSE_ARGS:---action-approx-tol 1e-6 --force-approx-tol 1e-4}"
 TOTAL_SECONDS="${TOTAL_SECONDS:-1560}"
 OUT="${OUT:-output/rhmc_validation}"
 START8="${START8:-/leonardo_work/INF26_sft/ecellini/ferm_runs/stag_d5/output/staggered_validation/s8_b5.2_m0.1_cold/checkpoint}"
+E_LANES="${E_LANES:-cold:0 warm:0 exact:1 from_exact:2 from_exact2:3}"; E_FROM="${E_FROM:-}"
+EXACT_E_SECONDS="${EXACT_E_SECONDS:-$RHMC_SECONDS}"; SEED_E="${SEED_E:-5000}"
 UNITS="${UNITS:-test_fermions_rhmc test_fermions_main_hmc_rhmc test_fermions_main_hmc test_fermions_main_hmc_dd test_fermions_main_hmc_start test_fermions_fused_hmc_main test_fermions_force_solve_options test_fermions_fused_hasenbusch test_fermions_fast test_fermions_ddhmc_fast test_fermions_ddhmc test_fermions_staggered_hmc}"
 mkdir -p "$OUT"
 TAG_A="b${BETA}_m${MASS_A}"; TAG_B="b${BETA}_m${MASS_B}"
@@ -516,8 +528,9 @@ def part_compare4(args):
     tau_int on short chains), and for all RHMC runs with the default approximations combined
     (inverse-variance weights on the conservative errors)."""
     out = Path(args.out)
-    groups = {"exact": [f"exact4_{args.tag}_exact", f"exact4_{args.tag}_exact_cont"],
-              "quenched": [f"exact4_{args.tag}_quenched"]}
+    exact = [f.stem for f in out.glob(f"exact4_{args.tag}_exact*.npz")
+             if re.fullmatch(rf"exact4_{re.escape(args.tag)}_exact(_cont\d*)?", f.stem)]
+    groups = {"exact": exact, "quenched": [f"exact4_{args.tag}_quenched"]}
     for f in sorted(out.glob(f"rhmc4_{args.tag}*.npz")):
         name = f.stem[len(f"rhmc4_{args.tag}"):]
         base = re.sub(r"_cont\d*$", "", name)
@@ -771,6 +784,43 @@ laneD() {  # fourth job: more statistics, mostly at MASS_B (each chain continued
   esac
   note_rc $? "lane $1 D"
 }
+chain_name() {  # chain_name <stem> <i>: file i of a chain (0: <stem>, 1: <stem>_cont, i > 1: <stem>_cont<i>)
+  case "$2" in 0) echo "$1" ;; 1) echo "${1}_cont" ;; *) echo "${1}_cont$2" ;; esac
+}
+chain_length() {  # chain_length <stem>: files of the chain with saved links in OUT
+  local i=0
+  while [[ -f "$OUT/$(chain_name "$1" "$i")_links.pt" ]]; do i=$(( i + 1 )); done
+  echo "$i"
+}
+laneE() {  # laneE <group> <gpu>: one more file of chain group <group> at MASS_B (part E)
+  local group="$1" lane="$2" part=rhmc4 prefix="rhmc4_${TAG_B}" base gi n src stem seed
+  local budget="$RHMC_SECONDS" n_steps="$N_STEPS_B" extra=()
+  case "$group" in
+    cold) base="$prefix"; gi=1 ;;
+    from_exact) base="${prefix}_from_exact"; gi=2 ;;
+    from_exact2) base="${prefix}_from_exact2"; gi=3 ;;
+    loose) base="${prefix}_loose"; gi=4; read -r -a extra <<< "$LOOSE_ARGS" ;;
+    warm) base="${prefix}_warm"; gi=5 ;;
+    exact) part=exact4; prefix="exact4_${TAG_B}_exact"; base="$prefix"; gi=6; budget="$EXACT_E_SECONDS"
+           n_steps="$N_STEPS_EXACT" ;;
+    *) echo "=== part E: unknown group $group"; note_rc 2 "part E $group"; return ;;
+  esac
+  n=$(chain_length "$base")
+  if (( n > 0 )); then
+    src="$OUT/$(chain_name "$base" $(( n - 1 )))_links.pt"
+  elif [[ "$group" == warm ]] && (( $(chain_length "${prefix}_loose") > 0 )); then
+    src="$OUT/$(chain_name "${prefix}_loose" $(( $(chain_length "${prefix}_loose") - 1 )))_links.pt"
+  else
+    echo "=== part E: nothing to continue for $group ($base)"; note_rc 2 "part E $group"; return
+  fi
+  stem=$(chain_name "$base" "$n")
+  seed=$(( SEED_E + 100 * n + gi ))
+  # [:·:]   a new seed for every file of every chain
+  echo "=== part E: $group from ${src##*/} into $stem, seed $seed, GPU $(gpu "$lane"), budget $budget s"
+  run_py "$lane" "E_${group}" "$LONG" "$part" "${PB[@]}" --n-steps "$n_steps" --budget "$budget" --seed "$seed" \
+    --start-links "$src" --suffix "${stem#"$prefix"}" "${extra[@]}"
+  note_rc $? "part E $group"
+}
 cost() {  # cost <lane>: seconds per trajectory against the N_f = 4 HMC at 4^4 and 8^4, the 8^4 driver run
   local lane="$1"
   [[ -f "$EX_A" ]] && run_py "$lane" time4 600 time "${PA[@]}" --links "$EX_A" --max-batch 64 --n-steps 16 \
@@ -793,6 +843,13 @@ cost() {  # cost <lane>: seconds per trajectory against the N_f = 4 HMC at 4^4 a
   fi
 }
 
+if has E && [[ -n "$E_FROM" ]]; then
+  for f in "$E_FROM"/rhmc4_"${TAG_B}"* "$E_FROM"/exact4_"${TAG_B}"_*; do
+    [[ -f "$f" ]] && cp -n "$f" "$OUT/"
+  done
+  echo "=== part E: the $TAG_B files of $E_FROM copied into $OUT (existing files kept)"
+fi
+
 LANE_PIDS=()
 for lane in 0 1 2 3; do
   {
@@ -803,10 +860,17 @@ for lane in 0 1 2 3; do
   } > "$OUT/lane${lane}_${JOB}.txt" 2>&1 &
   LANE_PIDS+=($!)
 done
+if has E; then
+  for entry in $E_LANES; do
+    laneE "${entry%%:*}" "${entry##*:}" > "$OUT/laneE_${entry%%:*}_${JOB}.txt" 2>&1 &
+    LANE_PIDS+=($!)
+  done
+fi
 wait "${LANE_PIDS[@]}"
 FAILED=0
 for lane in 0 1 2 3; do echo "=== lane $lane"; cat "$OUT/lane${lane}_${JOB}.txt"; done
-grep -q "rc [1-9]" "$OUT"/lane?_"${JOB}".txt && FAILED=1
+for f in "$OUT"/laneE_*_"${JOB}".txt; do [[ -f "$f" ]] && { echo "=== ${f##*/}"; cat "$f"; }; done
+grep -q "rc [1-9]" "$OUT"/lane*_"${JOB}".txt && FAILED=1
 
 for log in "$OUT"/log_*_"${JOB}".txt; do
   [[ -f "$log" ]] || continue
