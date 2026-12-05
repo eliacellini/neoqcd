@@ -49,7 +49,9 @@ This page describes the code as it is. The plan holds the motivation and the lit
 SU(3)), 2^3×4, 2^4 and 4^4 (the last only for operator-level dense checks). These checks cover
 Jarzynski against exact reweighting, HMC against the exact-determinant Metropolis, and REX
 against plain HMC. On an A100 the N_f = 2 Wilson HMC (c_sw = 0) is validated against openQCD 2.4.3
-at 4^4, β = 1.0, κ = 0.1 and at 8^4, β = 5.6, κ = 0.153 (§5b).
+at 4^4, β = 1.0, κ = 0.1 and at 8^4, β = 5.6, κ = 0.153 (§5b). The N_f = 4 staggered HMC (fast and
+reference paths) is validated on an A100 against an exact-determinant HMC at 4^4, β = 5.2,
+am = 0.1 and 0.05 (§5e).
 
 **Not done.**
 
@@ -1516,6 +1518,248 @@ quenched model is a leading-order model (one coupling shift). The floor estimate
 (lag 2n). `hmc_acceptance` covers only the last trajectory of an epoch. A fermion-trained field is
 still read by main/convert_cnf_to_smearing_flow.py as a pure-gauge field: the NEO-REX layer it
 builds samples the pure-gauge target.
+
+## 5e. Staggered N_f = 4 HMC: GPU validation (`job/debug_staggered_validation_fermions.sh`)
+
+**Verdict.** The staggered N_f = 4 HMC is validated, on both the fast and the reference path,
+against an exact-determinant HMC on 4^4 at β = 5.2 for am = 0.1 and am = 0.05:
+- P, log det M_ee and ⟨ψ̄ψ⟩ agree within 1.6σ, at a precision of 0.02-0.07% (P), 0.07-0.18%
+  (log det) and 0.16-0.43% (ψ̄ψ);
+- ⟨e^{−ΔH}⟩ = 1, dH ∝ h², and reversibility holds to rounding (CG from zero) or to the solver
+  tolerance (warm start);
+- at 8^4 the cold and disordered starts of `main_hmc.py` agree (⟨P⟩ = 0.50211(15) at am = 0.1).
+
+No literature value was used (see "Literature" below). Measured on 2026-12-05 on A100s (Leonardo,
+debug QOS), jobs 66244589, 66247884 and 66251556.
+
+**What is simulated.**
+- The operator is D = m + K of §2: ½ in the hop, η_μ phases, antiperiodic in time, periodic in
+  space. This is the unimproved Kogut-Susskind action in its standard normalisation (MILC writes
+  M = 2m + D̸ = 2D), so `--mass` is the bare am. There is no Naik term, no smearing and no tadpole
+  factor.
+- S = S_g + φ†M_ee⁻¹φ with one pseudofermion on the even sites, M_ee = m² − K_eo K_oe and
+  S_g = β Σ (1 − Re tr U_p/3). The pseudofermion integral gives det M_ee = det D, i.e. N_f = 4
+  tastes in 4D, with no rooting (N_f = 2 is the RHMC of `rhmc.py`, not validated here).
+- ⟨ψ̄ψ⟩ = Tr D⁻¹/V = 2m Tr M_ee⁻¹/V: one staggered field (all four tastes), colour traced, per
+  site. The odd block contributes as much as the even one because M_oo has the spectrum of M_ee.
+
+**The reference: an exact-determinant HMC (part `exact4`).**
+- On 4^4, M_ee is a dense 384 × 384 matrix (128 even sites × 3 colours). The chain uses the exact
+  action S_g − log det M_ee, with log det M_ee = 2 Σ_i log L_ii from the Cholesky factor of M_ee.
+  The force comes from autograd through the Cholesky factorisation:
+  G = ∂S/∂Re U + i ∂S/∂Im U, and F = the traceless hermitian part of i U G†.
+- The MD is the same two-level Omelyan scheme (fermion term outside, gauge term inside), followed
+  by a Metropolis step on the exact H. The MD map is reversible and volume preserving and H is
+  exact, so the chain samples e^{−S_g} det M_ee at any step size. It uses no pseudofermion, no CG
+  and no stochastic estimate.
+- The exact chain builds M_ee = m² + K_eo K_eo† from `assemble_staggered_hopping`. The
+  pseudofermion chains apply the sparse operator (reference path) or `HalfLatticeStaggered` (fast
+  path). The unit tests check that sparse and dense operators agree. The two kinds of chain share
+  the gauge action, the integrator and the definition of K, so an error in K itself (phases,
+  boundary) would pass this test. The free-spectrum and gauge-covariance tests in
+  `test_fermions_staggered` cover that case.
+- Exact observables of every configuration come from the same factor: log det M_ee and
+  Tr M_ee⁻¹ = ‖L⁻¹‖²_F (0.02 s for 128 configurations).
+- Checks of the dense tools, on rough 4^4 links exp(0.6 iX):
+  - dense M_ee against `assemble_staggered_even_odd`: 0;
+  - Cholesky log det against `slogdet`: 7.5e-14;
+  - Tr M⁻¹ against the inverse: 1.8e-15 (relative);
+  - exact force against a central difference (ε = 1e-5): 6.9e-8 (relative).
+
+**4^4, β = 5.2, am = 0.1** (A100; jobs 66244589 and 66247884, 2026-12-05).
+- Settings: τ = 1, Omelyan, 3 gauge substeps per outer step. The pseudofermion HMC uses 16 outer
+  steps and the exact HMC 8 (its force has no stochastic part).
+- Every chain records the exact log det M_ee and ⟨ψ̄ψ⟩ of each configuration.
+- Errors: Gamma method (S = 2) over all chains. The spread of the chain means gives errors within
+  about 30% of these.
+- Cuts: cold starts at 60 trajectories (see the slow mode below), continuations at 5.
+
+| run | start | chains × traj. | acc. | ⟨e^{−ΔH}⟩ | ⟨P⟩ | log det M_ee | ⟨ψ̄ψ⟩ | s/traj |
+|---|---|---|---|---|---|---|---|---|
+| exact-det. HMC | cold | 128 × 310 | 0.9955 | 0.99998(5) | 0.53345(14) | 124.280(97) | 0.49105(91) | 1.28 |
+| fast pf HMC | cold | 64 × 73 | 0.978 | 0.9995(8) | 0.53367(33) | 124.18(21) | 0.4930(19) | 2.49 |
+| fast pf HMC | exact chains' links | 64 × 192 | 0.978 | 1.0003(5) | 0.53361(21) | 124.37(14) | 0.4900(12) | 2.42 |
+| reference pf HMC | fast run's links | 64 × 100 | 0.981 | 0.9998(7) | 0.53330(27) | 124.41(16) | 0.4891(14) | 7.48 |
+| quenched HMC | cold | 128 × 509 | 0.920 | 0.9989(8) | 0.43153(11) | 60.72(5) | 1.1985(4) | 0.083 |
+
+- Pseudofermion minus exact, in σ, for P / log det / ψ̄ψ:
+  - fast, cold start: +0.59 / −0.45 / +0.93;
+  - fast, continuation: +0.63 / +0.51 / −0.68;
+  - reference, continuation: −0.50 / +0.69 / −1.14.
+- Precision of the test (error of the difference over the value): 0.05-0.07% for P, 0.14-0.18% for
+  log det and 0.31-0.43% for ψ̄ψ.
+- The fermions raise P by 0.102 over the quenched value (570σ), so the test pins the fermion
+  effect on P to about 0.3%. A wrong N_f or a wrong normalisation of S_pf would show up at once.
+- Per pseudofermion trajectory: 35 solves (33 force solves at a relative residual of 1e-10, two
+  action solves at 1e-12), 158 CG iterations per solve on both paths. No solve failed to converge (the fast path raises on one).
+
+**Slow mode after a cold start.** The reference cold-start run of job 66244589 had only 68
+trajectories. With the cut at 30 it was off by −6.5σ in P (−6.7σ in log det, +6.7σ in ψ̄ψ). The
+cause is slow thermalisation, not the code:
+- Take the fraction of configurations whose log det M_ee lies more than 12 below the equilibrium
+  median. It is about 5% in equilibrium, but 17-24% at trajectories 10-30 after a cold start, and
+  in that short run it stays at 11-13% up to trajectory 50.
+- With the cut at 60, the 8 remaining trajectories of that run agree with the exact HMC (−0.6σ in
+  P).
+- The continuation runs from thermalised links (table) were added for this reason, and compare4
+  now cuts cold starts at 60.
+- An analysis that cuts a cold 4^4 staggered run at 30 is biased.
+
+**4^4, β = 5.2, am = 0.05** (jobs 66247884 and 66251556).
+- Starts: the final links of the am = 0.1 exact HMC, and in the second job the final links of
+  the am = 0.05 chains.
+- Cuts: 30 trajectories, or 10 for the chains started in the second job from the exact chain's
+  links.
+- Errors: Gamma method on the concatenated chains (numpy, S = 2).
+
+| run | chains × traj. | acc. | ⟨e^{−ΔH}⟩ | ⟨P⟩ | log det M_ee | ⟨ψ̄ψ⟩ | s/traj |
+|---|---|---|---|---|---|---|---|
+| exact-det. HMC, 8 steps | 128 × 1350 | 0.9957 | 1.00001(2) | 0.53763(6) | 122.646(37) | 0.25259(19) | 1.28 |
+| fast pf HMC, 16 steps | 64 × 693 | 0.974 | 0.9989(5) | 0.53770(11) | 122.747(71) | 0.25194(36) | 2.40 |
+| fast pf HMC, 24 steps, from the exact links | 64 × 370 | 0.989 | 0.9998(2) | 0.53770(14) | 122.58(10) | 0.25321(57) | 3.62 |
+| reference pf HMC, 16 steps, from the exact links | 64 × 176 | 0.975 | 0.9985(11) | 0.53773(21) | 122.78(14) | 0.25182(67) | 7.41 |
+
+- Pseudofermion minus exact, in σ, for P / log det / ψ̄ψ:
+  - fast, 16 steps: +0.56 / +1.26 / −1.59;
+  - fast, 24 steps: +0.45 / −0.57 / +1.04;
+  - reference: +0.45 / +0.96 / −1.10.
+- Precision of the test: 0.02-0.04% for P, 0.07-0.12% for log det, 0.16-0.28% for ψ̄ψ.
+- An excursion, now resolved:
+  - Job 66247884 alone (exact 128 × 292, fast 64 × 119) gave +3.4σ in P (0.53829(22) against
+    0.53747(11)), +2.7σ in log det and −2.3σ in ψ̄ψ.
+  - Job 66251556 continued both chains. The fast chain came back to 0.53758(12) over the next 574
+    trajectories and the exact chain gave 0.53768(6) over 1058.
+  - Two new pseudofermion chains started from the exact chain's links (the reference path, and
+    the fast path at 24 steps) stayed at the exact value without drift.
+  - So the two short runs fluctuated in opposite directions: the 50-trajectory block means of the
+    exact chain alone have a standard deviation of about 3e-4. No code was changed.
+  - Comparisons from ~100 trajectories at this point are fragile.
+- At 16 steps the integrator is at its edge at am = 0.05:
+  - 0.14% of the trajectories have |dH| > 2 (up to 236, all rejected), several in a row on the same
+    chain; at 24 steps there are none (max 0.31).
+  - The 16-step value ⟨e^{−ΔH}⟩ = 0.9989(5) follows from this tail. If ΔH > 2 in a fraction f of
+    the trajectories, the identity puts weight f on ΔH < −2 events of probability ∝ e^{−|ΔH|},
+    which a finite sample does not contain. The expected sample value is then 1 − f = 0.9986.
+  - Use 24 outer steps at am = 0.05 on 4^4.
+
+**Molecular dynamics at 4^4** (part `md`, thermalised links, 64 chains, the same φ and P at every
+step size; τ = 1, 3 gauge substeps; dH rms with its error over the chains):
+
+| path | Omelyan n = 8 / 16 / 32 | ratio 16 → 32 | leapfrog n = 16 / 32 / 64 | ratios |
+|---|---|---|---|---|
+| fast | 7.0 (unstable) / 4.70(34)e-2 / 1.17(11)e-2 | 4.02 | 0.58(8) / 0.126(16) / 3.07(38)e-2 | 4.62, 4.11 |
+| reference | 22 (unstable) / 4.81(65)e-2 / 1.12(14)e-2 | 4.29 | 0.70(21) / 0.118(13) / 2.83(28)e-2 | 5.92, 4.16 |
+
+- In the stable range the ratios are 4 within errors: dH rms ∝ h², as expected for both
+  second-order schemes. The two paths agree.
+- Omelyan with 8 outer steps (h = 0.125) is unstable at this point: 14% of the chains of the fast
+  path have |dH| > 2, and the largest dH is 44 (fast) and 174 (reference). Use at least 16 outer steps per unit
+  of MD time at am = 0.1 on 4^4. The exact-determinant HMC is stable at 8 steps (acceptance
+  0.9955) because its force has no pseudofermion noise.
+- Reversibility (forward trajectory, momenta flipped, backward trajectory, same φ):
+  - CG from zero at tolerance 1e-13: max |U₂ − U| = 1.9e-14 and |dH_fwd + dH_back| = 4.4e-11
+    (fast and reference);
+  - warm-started CG (`reuse_guess`, the default) at 1e-10: max |U₂ − U| = 1.3e-10 (fast) and
+    2.4e-10 (reference), i.e. reversible to the solver tolerance (§6).
+
+**8^4, β = 5.2, am = 0.1: `main_hmc.py --fermions staggered --fast`.**
+- Settings: batch 16, τ = 1, Omelyan with 24 outer steps and 4 gauge substeps. Two runs, each over
+  two debug jobs (the second resumed from the checkpoint): a cold start, and a disordered start
+  with P = 0.40 (`--start-config`).
+- P per 10 trajectories:
+  - cold: 0.687, 0.531, 0.521, 0.515, … 0.502;
+  - disordered: 0.499, 0.514, 0.510, 0.507, … 0.502.
+  - Both reach the plateau by trajectory 60-80.
+- ⟨P⟩ over 323 trajectories × 16 replicas, cut at 60:
+  - cold 0.50233(24) (τ_int 8.0), disordered 0.50190(19) (τ_int 6.4): difference +1.4σ, combined
+    0.50211(15);
+  - cut at 100: 0.50209(22) and 0.50184(21), +0.8σ, combined 0.50196(14).
+- Acceptance 0.92-0.93, dH rms 0.19.
+- ⟨e^{−ΔH}⟩ = 0.997(3) (cold) and 1.008(3) (disordered), combined 1.0025(20). The disordered run
+  alone is 2.8σ from 1; the cold one is 1σ off on the other side.
+- Cost: 51 solves per trajectory, 225 CG iterations per solve, 8.7 s per trajectory (0.54 s per
+  configuration-trajectory).
+- MD (part `md8`; fast path, the 16 configurations of the cold run at trajectory 160, 4 gauge
+  substeps):
+  - Omelyan, n = 16 / 32 / 64: dH rms 0.31(5), 0.092(15), 0.024(4) (ratios 3.4 and 3.8);
+  - leapfrog, n = 24 / 48 / 96: 3.8(5), 0.63(11), 0.15(3) (ratios 6.1 and 4.1).
+- Reversibility: CG from zero at 1e-13 gives max |U₂ − U| = 3.0e-14 and
+  |dH_fwd + dH_back| = 3.8e-10 (with |dH| up to 0.48); the warm start at 1e-10 gives 5.0e-10.
+
+**Cost against Wilson** (part `cost`, A100, double precision; site-updates/s = V·B divided by
+the time of one application, so one M_ee application is one staggered CG iteration and one
+normal operator D̂†D̂ is one Wilson CG iteration):
+
+| 8^4, B = 16 | ms | site-updates/s |
+|---|---|---|
+| staggered M_ee, reference (sparse, full lattice) | 1.60 | 4.1e7 |
+| staggered M_ee, `HalfLatticeStaggered` (the fast path) | 0.306 | 2.1e8 |
+| staggered half-lattice hop | 0.146 | 4.5e8 |
+| Wilson D̂†D̂, `HalfLatticeWilson` | 2.39 | 2.7e7 |
+| Wilson D̂†D̂, fused CUDA kernel | 0.243 | 2.7e8 |
+| Wilson hop, fused CUDA kernel | 0.058 | 1.1e9 |
+
+- 16^4 with B = 1 gives the same rates. At 16^4 with B = 4 the staggered half-lattice M_ee takes
+  1.07 ms (2.5e8 site-updates/s) and the fused Wilson normal operator 0.79 ms (3.3e8).
+- Per site, the unfused staggered operator is already 8× faster than the unfused Wilson one. It
+  is only 1.26× slower than the fused Wilson operator, which does about 4× the work per site
+  (four spin components).
+
+**Time per trajectory at 8^4, B = 16** (part `time8`; both paths from the same links):
+- fast path 8.7 s, reference path 25.3 s;
+- per trajectory: 49 fermion-force and 385 gauge-force evaluations; 51 solves × 225.5 CG
+  iterations = 11500 applications of M_ee.
+
+Breakdown of the fast trajectory, from the parts measured separately:
+
+| part | time per trajectory | share |
+|---|---|---|
+| M_ee: 11500 × 0.306 ms | 3.5 s | 40% |
+| gauge force (`WilsonGaugeAction.force`): 385 × 7.5 ms | 2.9 s | 33% |
+| the rest: CG vector algebra, 49 fermion forces, link updates, refresh | 2.3 s | 27% |
+
+Wilson at the same volume and batch (doc/fermions_solver_profile.md §4: β = 5.6, κ = 0.153, fused
+operator and MD kernels):
+- 1.195 s per trajectory for 22 solves and 3190 CG loops (0.075 s per configuration-trajectory,
+  7× less than staggered here);
+- per CG loop, whole trajectory included: 0.37 ms for Wilson against about 0.76 ms for staggered;
+- gauge force: 0.34 ms per fused call, against 7.5 ms here.
+
+What fused kernels would buy (estimates, not measured):
+- The existing gauge-force and link-update MD kernels do not depend on the fermion. Allowing
+  them for staggered would cut the gauge force from 2.9 s to about 0.15 s, i.e. 8.7 s → ~6 s per
+  trajectory.
+- A fused M_ee at the bandwidth of the fused Wilson kernel would be about 3× faster than
+  `HalfLatticeStaggered`: the Wilson normal operator moves about 3.5× the data of M_ee and takes
+  0.243 ms. That brings the solves to ~1.5-2 s.
+- Both together: ~3 s per trajectory, about 3× faster than today.
+
+**Literature.** The plan's staggered section found no clean small-volume reference for the
+unimproved action:
+- Kennedy, hep-lat/0607038, is N_f = 2+1 RHMC (Binder cumulant of ψ̄ψ; the plaquette only in a
+  figure);
+- the R-versus-RHMC comparisons of Clark (hep-lat/0510004) and of Clark, Joó and Kennedy
+  (hep-lat/0209035) would need extraction from figures and are not N_f = 4 exact HMC;
+- the MILC test inputs use improved actions (asqtad/HISQ).
+
+I know of no published N_f = 4 unimproved staggered plaquette at 4^4 or 8^4 that I could quote
+with certainty, so no literature comparison is made. The plan's second reference, a Grid run
+(`NaiveStaggeredFermion`), has not been built. The exact-determinant HMC above is the reference.
+
+**Not validated for staggered.**
+- No fused staggered kernels exist. `--kernel` and `--md-kernels` are Wilson only, so the
+  staggered gauge force, fermion force and link update also run unfused.
+- RHMC N_f = 2 (`rhmc.py`): CPU unit tests only, no GPU run, no driver option.
+- REX, SNF and NE-MCMC with staggered fermions: CPU unit tests only (Jarzynski in mass against
+  exact determinants, a REX smoke test, the SNF action term against the reference); no GPU
+  physics run.
+- The plan's 8^4 exact-determinant check: not done. The dense M_ee is 6144 × 6144. With the dense
+  K_eo K_eo† product the exact force would take of order a second per configuration (estimate, not
+  measured).
+- Haar-random starts: at 8^4 (job 66243785, 10 outer steps) dH ≈ 900 and no trajectory was
+  accepted in 20. Hot starts here are disordered links exp(iεX) with P = 0.40 (part `mkstart`,
+  `--start-config`).
+- One (β, m) point at 8^4 and two masses at 4^4; no light-mass or large-volume run.
 
 ## 6. Known limitations and TODO
 
