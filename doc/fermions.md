@@ -949,7 +949,53 @@ plaquette = 3 × ours, converted):
 | Point | openQCD | neoqcd |
 |---|---|---|
 | 4^4, β = 1.0, κ = 0.1 | 0.060765(28) | 0.06084(19) fast (0.06091(19) reference) |
-| 8^4, β = 5.6, κ = 0.153 | 0.5661(5) | 0.56609(29) fast (16 replicas, trajectories 121-342); 0.56626(14) `--md-kernels all` (16 replicas, trajectories 150-499) |
+| 8^4, β = 5.6, κ = 0.153 | 0.5661(5) | 0.56609(29) fast (16 replicas, trajectories 121-342); 0.56626(14) `--md-kernels all` (16 replicas, trajectories 150-499; error 0.00018 from the chain means, below); 0.566053(54) long run, two force-solve settings combined (64 chains, below) |
+
+**Long plaquette run at 8^4** (5 December; jobs 66363321 + 66371240 fast, 66366714 production;
+`job/debug_plaquette_8x8_fermions.sh`).
+
+- Why: two earlier numbers at this point were 0.56626(14) (cold start, seed 1234, trajectories
+  150-499, job 65396507) and 0.56584(14) (the `production` row of the force-solve table above: from
+  the thermalised w8f configurations, seed 11, trajectories 0-499, no cut), 2.0σ apart. Both used the
+  same path: `--fast --kernel cuda --md-kernels all`, default solves (last guess, tolerance 1e-10,
+  double), B = 16, τ = 1, 10 × 4 Omelyan. They differ only in start, seed and cut.
+- Setup: per job, two `main_hmc.py` processes share one A100, 16 chains each, started from the two
+  thermalised ensembles (the fused w8f run and the cold `--md-kernels all` run, both at trajectory
+  500; 32 distinct configurations), with new seeds (52601/52602 fast, 52611/52612 production).
+  Every chain drops its first 100 trajectories. Two force-solve settings: production (the setting of
+  both earlier numbers) and fast (`--force-guess zero --force-tol 1e-7 --precision mixed`). The fast
+  run was extended by a second job with `--resume`, which reproduced trajectories 950-959 bitwise.
+  Analysis in the job: the Gamma method of `main_hmc` (`neoqcd.obs.Obs`, S = 2), all 32 chains as
+  replicas of one ensemble. "Chain-means error" is the error from the spread of the 32 independent
+  chain means, the `replica_means` fallback of `main_hmc`. χ² is that of the chain means around the
+  common mean, each with error² = 2τ_int var/n.
+
+  | solver | chains × trajectories | plaquette (Gamma) | τ_int (window) | chain-means error | χ² / dof | acceptance | ⟨e^{−ΔH}⟩ | rms ΔH |
+  |---|---|---|---|---|---|---|---|---|
+  | fast | 32 × 1805 (100-1904) | 0.566059(62) | 15.1(1.4) (137) | 0.000062 | 30.8 / 31 | 0.9482(9) | 0.9996(5) | 0.130 |
+  | production | 32 × 500-507 (100-606) | 0.566036(80) | 7.6(0.9) (64) | 0.000110 | 59.9 / 31 | 0.9495(17) | 1.0006(10) | 0.129 |
+  | fast, first job only | 32 × 860 (100-959) | 0.566000(77) | 11.4(1.3) (97) | 0.000105 | 59.0 / 31 | 0.9476(13) | 1.0000(8) | 0.130 |
+
+- The plaquette has a long autocorrelation tail. Over the 1805-trajectory chains ρ(40) = 0.13,
+  ρ(100) = 0.06 and ρ(200) = 0.02. Summed to a window of 200-300 trajectories, τ_int is 18-19. With
+  chains of 500-860 trajectories the S = 2 window stops at 64-97 trajectories and τ_int comes out
+  too small. The chain means then scatter more than the Gamma error allows (χ² 59-60 for 31 degrees
+  of freedom, p ≤ 0.002), and the chain-means error is 1.4× the Gamma error. With the 1805-trajectory
+  chains the window is 137, χ² is 30.8 / 31 and both errors are 0.000062. The plaquette does not
+  move with the cut: 0.566062(61) with no cut, 0.566046(63) from trajectory 200, 0.566111(66) from
+  trajectory 500.
+- Result: the two force-solve settings agree, fast − production = +0.00002(13) (with the
+  production chain-means error). Combined: P = 0.566053(54), 0.1σ from openQCD 0.5661(5).
+- The earlier numbers: the same tail makes their quoted errors too small. From the chain means they
+  are 0.56626(18) and 0.56584(19), 1.6σ apart. Against 0.566053(54) they lie at +1.1σ and −1.1σ.
+  Neither is the outlier: each is a 1σ fluctuation, in opposite directions. Nothing points to a bug.
+  The other two rows of the force-solve table, 0.56593 and 0.56601, are −0.7σ and −0.3σ from it
+  with their chain-means errors (0.00018 and 0.00014).
+- For the plaquette at this point use chains of at least ~1500 trajectories, or quote the error
+  from ≥ 30 independent chain means. Gamma errors from chains of a few hundred trajectories are
+  about 1.2-1.5× too small.
+- Two processes on one A100: fast, 1.61 s per trajectory each against 0.967 s alone (1.2×
+  throughput); production, 2.55-2.58 s against 1.232 s (no gain).
 
 **Where it is used.** The reference classes stay the default and the ground truth; the fast path
 is opt-in everywhere and tested for equality against them (`test_fermions_fast`,
@@ -1034,7 +1080,9 @@ through `QCDAction(fast=True, ...)`, the fused terms and `--force-guess zero --f
   | the same + `--precision mixed` | 0.967 (1.27×) | 0.9518(24) | 1.0021(15) | 0.56601(11) |
 
   The three runs agree (≤ 0.9σ); all start from the same configurations and sit 1.4-2.1σ below
-  the reference, production included. Trajectory timing in the profile harness (same job,
+  the reference, production included. Settled by the long run below the openQCD table: the
+  plaquette is 0.566053(54), the reference 0.56626 is 1.1σ high, and these errors are 1.3-1.5×
+  too small (autocorrelation tail). Trajectory timing in the profile harness (same job,
   `profile_solver_fermions.py --sections combo`, zero guess from outside = no freeze vs
   `--combo-native` = freeze): 8^4 B16 production 1.19 s, zero 1e-7 0.941 → 0.946 s, zero 1e-7
   mixed 0.842 → 0.884 s (the freeze costs 0.5% and 5%: with mixed precision it adds 4% inner
