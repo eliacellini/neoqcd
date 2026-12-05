@@ -862,6 +862,14 @@ addresses that.
   checks and bitwise resume. On the A100 (8^4, B = 16, κ' = 0.14) one trajectory with every
   kernel differs from the torch molecular dynamics by at most 4.5e-12 in dH (solves at 1e-12 from
   zero).
+- Mutation test (5 December, job 66270920): 52 single-point mutations of `fused_hasenbusch.py`,
+  the step hook of `fast_terms._run_cg`, the Hasenbusch branch of `main_hmc.py` and the fused kick;
+  39 killed by the unit. Added for the 11 real survivors: the light solves run and report the CG
+  step (action, the force after it, a fresh force, the kick; `force_calls`), the force kernel after
+  a torch hop, the owner of every kernel in each component alone, and the kernel options passed by
+  `build_hamiltonian`. Two survivors are equivalent: leaving the CG step installed after a solve
+  (every solve installs its own) and sharing the `soa` links without the dtype check (the heavy
+  operator always has the light operator's dtype and links).
 - Measured on the A100 (Leonardo debug nodes, `job/debug_hasenbusch_fused_fermions.sh`, jobs
   66243708 and 66246695, `profile_solver_fermions.py --sections hbfused`): the w8f configurations
   (β = 5.6, κ = 0.153, B = 16; 16^4 = the 8^4 replicas tiled 2^4), τ = 1, every MD kernel on,
@@ -918,6 +926,15 @@ is opt-in everywhere and tested for equality against them (`test_fermions_fast`,
   `--inner-tol`/`--max-outer` with mixed precision, and `--force-guess`/`--force-tol` when given),
   so a run resumes only with the settings it started with. Checkpoints from before 20 November take these settings from the run_meta.json
   written with them (else the defaults, i.e. the reference path), with one log line.
+- The resume keys also hold the CG settings that change the chain on every path
+  (`main_hmc.solve_key`, since 5 December): `--solver-tol`, the action tolerance in use
+  (`--action-tol`, or min(solver_tol, 1e-12) when it is not given) and `--no-reuse-guess`;
+  `main_hmc.py` as the entry "solves" (None with `--fermions none`), the SNF, REX and distributed
+  REX drivers as flat entries (the PG driver's configuration already held its whole solver block). Older checkpoints take them from the run_meta.json written with
+  them, else from the argument defaults, with one log line, and they are compared like the rest: an
+  old run resumes with its own settings only. A refused resume names every differing entry. Not in
+  the keys: `--max-iter` and `--on-unconverged` (they act only on a failing solve) and, in
+  `main_hmc.py`, the integrator (it may change between segments; the SNF and REX keys hold it).
 - `QCDAction(..., fast=True, precision=..., colour_product=..., check_every=..., inner_tol=...,
   max_outer=...)` (Wilson only; ValueError for staggered, and for fast-only options without
   `fast=True`): the fermion term is `ParametricFastTwoFlavourWilson` (`action.py`), the fast term
