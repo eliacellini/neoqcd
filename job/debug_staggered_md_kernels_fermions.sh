@@ -26,6 +26,9 @@
 #                   instrumented ones (bench_fermions.PartTimer: solve / fermion force / gauge force /
 #                   update / energy / refresh / other, the device synchronised around every call);
 #                   dH of both from the same seed (to rounding); the gauge force per call; then
+#           prec    one MD integration from the same (U, P, phi) with both paths, with the solver settings
+#                   of the timing (warm start, 1e-10) and with CG from zero at 1e-13: |U' diff|, |P' diff|,
+#                   |dH diff| (the kernels' rounding, separated from the solver tolerance); then
 #           bitwise main_hmc.py without --md-kernels at this commit against the base commit BASE (a git
 #                   archive): staggered reference and --fast on the CPU (2^3 x 4) and --fast on the GPU
 #                   (8^4, two trajectories): the observables bitwise and the final links equal.
@@ -41,7 +44,8 @@
 # Environment (defaults): UNITS (the units of the touched modules, below; "none" skips the tests),
 # BETA (5.2), MASS (0.1), N_STEPS (24), N_GAUGE (4), TIME_MASSES ("0.1 0.05"), TIME_WARMUP (1),
 # TIME_TRAJ (3), TIME_INSTR (2), CUT (60), BASE (0c876dd), TOTAL_SECONDS (1560), S5E (the section 5e
-# outputs, read only), OUT (output/staggered_md_kernels).
+# outputs, read only), OUT (output/staggered_md_kernels), LANE0 (the parts of lane 0 after the tests,
+# "time prec bitwise").
 # Usage: sbatch --chdir=$PWD -J ferm-stagk-md job/debug_staggered_md_kernels_fermions.sh
 
 set -uo pipefail
@@ -58,7 +62,7 @@ UNITS="${UNITS:-test_fermions_staggered* test_fermions_action* test_fermions_fus
   test_fermions_rex_kernels test_fermions_fused_hasenbusch test_fermions_snf_staggered test_fermions_main_snf_rex}"
 BETA="${BETA:-5.2}"; MASS="${MASS:-0.1}"; N_STEPS="${N_STEPS:-24}"; N_GAUGE="${N_GAUGE:-4}"
 TIME_MASSES="${TIME_MASSES:-0.1 0.05}"; TIME_WARMUP="${TIME_WARMUP:-1}"; TIME_TRAJ="${TIME_TRAJ:-3}"
-TIME_INSTR="${TIME_INSTR:-2}"; CUT="${CUT:-60}"; BASE="${BASE:-0c876dd}"
+TIME_INSTR="${TIME_INSTR:-2}"; CUT="${CUT:-60}"; BASE="${BASE:-0c876dd}"; LANE0="${LANE0:-time prec bitwise}"
 TOTAL_SECONDS="${TOTAL_SECONDS:-1560}"
 S5E="${S5E:-/leonardo_work/INF26_sft/ecellini/ferm_wt/stag_d5/output/staggered_validation}"
 OUT="${OUT:-output/staggered_md_kernels}"
@@ -141,9 +145,10 @@ def save_json(obj, path):
 
 
 # ---- time ---------------------------------------------------------------------------------------
-def make_hmc(args, geo, mass, fused):
-    ham = FastStaggeredHamiltonian(args.beta, mass, geo, n_gauge_substeps=args.n_gauge, solver_tol=1e-10,
-                                   max_iter=5000, on_unconverged="raise")
+def make_hmc(args, geo, mass, fused, **solver):
+    solver = dict(dict(solver_tol=1e-10, max_iter=5000), **solver)
+    ham = FastStaggeredHamiltonian(args.beta, mass, geo, n_gauge_substeps=args.n_gauge, on_unconverged="raise",
+                                   **solver)
     if not fused:  # the torch path: the "before" of this measurement
         # @_'-'
         return HMC(geo, ham, tau=1.0, n_steps=args.n_steps, integrator="omelyan")
@@ -229,7 +234,48 @@ def part_time(args, device):
     save_json(res, Path(args.out) / f"time_{args.label}.json")
 
 
-# ---- compare (bitwise, defaults) ----------------------------------------------------------------
+# ---- prec ---------------------------------------------------------------------------------------
+PREC_SOLVERS = {"production": {},  # make_hmc's defaults: force solves at 1e-10, warm start
+                "from_zero_1e-13": dict(solver_tol=1e-13, action_tol=1e-13, reuse_guess=False)}
+
+
+def part_prec(args, device):
+    """One MD integration from the same (U, P, phi) with the torch and the fused path, for each solver
+    setting of PREC_SOLVERS: how far apart the kernels and the torch code end (U', P', dH). With CG from
+    zero at a tight tolerance the difference is the rounding of the kernels; with the warm-started solves
+    at 1e-10 it includes the solver tolerance (two different but equally converged solves)."""
+    U0, meta, _ = load_state(args.links, device=device)
+    geo = Geometry(4, meta["geometry"]["T"], meta["geometry"]["L"], meta["geometry"]["N"])
+    res = {"links": args.links, "trajectory": meta["trajectory"], "masses": {}}
+    for mass in args.masses:
+        res["masses"][str(mass)] = {}
+        for label, solver in PREC_SOLVERS.items():
+            ends = {}
+            for variant in ("torch", "fused"):
+                hmc = make_hmc(args, geo, mass, variant == "fused", **solver)
+                ham = hmc.hamiltonian
+                gen = torch.Generator(device=device).manual_seed(args.seed)
+                ham.refresh(U0, gen)
+                P = random_momenta(U0.shape, generator=gen, dtype=U0.dtype, device=device)
+                U1, P1, evals = hmc.integrate(U0, P)
+                U1 = hmc_mod.unitarize(U1)
+                dH = ham.energy_difference(U0, P, U1, P1)
+                ends[variant] = (U1, P1, dH, list(evals), ham.fermion.stats["cg_iterations"])
+                del hmc, ham
+            (Ut, Pt, dHt, et, ct), (Uf, Pf, dHf, ef, cf) = ends["torch"], ends["fused"]
+            r = {"max_U_difference": (Ut - Uf).abs().max().item(), "max_P_difference": (Pt - Pf).abs().max().item(),
+                 "max_dH_difference": (dHt - dHf).abs().max().item(), "max_abs_dH": dHt.abs().max().item(),
+                 "force_evals": [et, ef], "cg_iterations": [ct, cf]}
+            res["masses"][str(mass)][label] = r
+            print(f"  prec m={mass} {label}: max |U' diff| {r['max_U_difference']:.1e}, max |P' diff| "
+                  f"{r['max_P_difference']:.1e}, max |dH diff| {r['max_dH_difference']:.1e} (|dH| up to "
+                  f"{r['max_abs_dH']:.3f}); CG iterations torch {ct} fused {cf}", flush=True)
+            del ends
+            torch.cuda.empty_cache()
+    save_json(res, Path(args.out) / f"prec_{args.label}.json")
+
+
+# ---- compare (bitwise, defaults)----------------------------------------------------------------
 DETERMINISTIC = ("traj", "replica", "therm", "plaquette", "dH", "accepted", "exp_mdH", "solves", "cg_iter",
                  "cg_iter_replica", "max_residual")
 
@@ -329,7 +375,7 @@ def part_analyse(args, device):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("part", choices=("time", "compare", "analyse"))
+    p.add_argument("part", choices=("time", "prec", "compare", "analyse"))
     p.add_argument("--out", required=True)
     p.add_argument("--label", default="run")
     p.add_argument("--links", default=None)
@@ -350,7 +396,8 @@ def main():
     p.add_argument("--ref-error", type=float, default=0.00015)
     args = p.parse_args()
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    rc = {"time": part_time, "compare": part_compare, "analyse": part_analyse}[args.part](args, device)
+    rc = {"time": part_time, "prec": part_prec, "compare": part_compare,
+          "analyse": part_analyse}[args.part](args, device)
     sys.exit(rc or 0)
 
 
@@ -381,10 +428,15 @@ lane0() {
     CUDA_VISIBLE_DEVICES=$(gpu 0) NPAR=12 bash job/debug_tests_fermions.sh "${units[@]}"
     note_rc $? "lane 0 tests"
   fi
-  CUDA_VISIBLE_DEVICES=$(gpu 0) timeout "$(left)" python "$PY" time --out "$OUT" --label "${TAG}_${JOB}" \
-    --links "$LINKS" --beta "$BETA" --masses $TIME_MASSES --n-steps "$N_STEPS" --n-gauge "$N_GAUGE" \
-    --warmup "$TIME_WARMUP" --n-traj "$TIME_TRAJ" --n-instr "$TIME_INSTR"
-  note_rc $? "lane 0 time"
+  local part
+  for part in time prec; do
+    [[ " $LANE0 " == *" $part "* ]] || continue
+    CUDA_VISIBLE_DEVICES=$(gpu 0) timeout "$(left)" python "$PY" "$part" --out "$OUT" --label "${TAG}_${JOB}" \
+      --links "$LINKS" --beta "$BETA" --masses $TIME_MASSES --n-steps "$N_STEPS" --n-gauge "$N_GAUGE" \
+      --warmup "$TIME_WARMUP" --n-traj "$TIME_TRAJ" --n-instr "$TIME_INSTR"
+    note_rc $? "lane 0 $part"
+  done
+  [[ " $LANE0 " == *" bitwise "* ]] || return 0
   # defaults unchanged: this commit against BASE without --md-kernels, bitwise (new2: the GPU run of
   # this commit twice, a control of the determinism of the GPU path)
   local here="$PWD"
