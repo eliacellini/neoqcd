@@ -479,6 +479,9 @@ def rhmc_key(args):
     return key
 
 
+# o---o---o   one colour vector per site, phases on the
+# |   |   |   links; the root is taken on the even sites
+# o---o---o
 def build_rooted_staggered(args, geometry):
     """RootedStaggeredHamiltonian of --staggered-flavours / --rhmc-* (fermion outside, gauge inside)."""
     full = 2 ** (geometry.D // 2)

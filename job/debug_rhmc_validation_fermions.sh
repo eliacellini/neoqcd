@@ -304,6 +304,7 @@ def load_links(path, device):
 
 def run_chain(args, geo, device, ham, seed, budget, label, n_steps, U0=None, start="cold"):
     """HMC chain with `ham` from a cold start (or U0); exact observables of every configuration."""
+    # ['·.]   one seed per chain group, 128 chains each
     gen = torch.Generator(device=device).manual_seed(seed)
     U = cold_links(geo, args.batch, device) if U0 is None else U0.contiguous()
     hmc = HMC(geo, ham, tau=args.tau, n_steps=n_steps, integrator="omelyan")

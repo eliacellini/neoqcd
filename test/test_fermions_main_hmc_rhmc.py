@@ -35,6 +35,9 @@ from neoqcd.fermions.lattice import Geometry  # noqa: E402
 from neoqcd.fermions.rhmc import RootedStaggeredHamiltonian, RootedStaggeredPseudofermion  # noqa: E402
 from neoqcd.fermions.staggered_pseudofermion import StaggeredHamiltonian  # noqa: E402
 
+#   (o<
+#   //\     2D, N_f = 1 of 2: the smallest rooted case
+#   V_/_
 COMMON = ["--D", "2", "--T", "4", "--L", "4", "--N", "3", "--beta", "2.0", "--batch", "2",
           "--tau", "0.5", "--n-steps", "3", "--n-gauge-substeps", "2", "--device", "cpu",
           "--seed", "7", "--start", "hot", "--quiet"]
