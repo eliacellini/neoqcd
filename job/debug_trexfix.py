@@ -9,6 +9,7 @@ Outputs: reports/<campaign>/<run> (run_meta.json, pt_metrics.csv) and reports/<c
 """
 import argparse
 import json
+import os
 import subprocess
 import sys
 import time
@@ -49,8 +50,9 @@ def main(argv=None) -> int:
         p["log"].parent.mkdir(parents=True, exist_ok=True)
         p["out"].mkdir(parents=True, exist_ok=True)
         sched.log(f"start {run['name']} on {','.join(mine)} ({minutes:.1f} min)")
-        procs[run["name"]] = (subprocess.Popen(cmd, cwd=bs.ROOT, stdout=open(p["log"], "w"), stderr=subprocess.STDOUT),
-                              p)
+        env = {**os.environ, **run.get("env", {})}  # e.g. DIAG_MAX_ITER for main/diag_residual_inverse.py
+        procs[run["name"]] = (subprocess.Popen(cmd, cwd=bs.ROOT, env=env, stdout=open(p["log"], "w"),
+                                               stderr=subprocess.STDOUT), p)
     codes = {name: proc.wait() for name, (proc, _) in procs.items()}
     # one line per run, from its run_meta.json
     #   (o<

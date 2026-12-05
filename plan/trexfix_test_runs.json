@@ -78,6 +78,21 @@
    "ladder": "ladders/30x4_Ld3_n4_pinn_reseta.json",
    "steps_target": 300,
    "s_per_step": 1.12
+  },
+  {
+   "name": "trex-res_n4_cap10000",
+   "method": "trex-res",
+   "n_rep": 4,
+   "K": 1,
+   "h": null,
+   "nodes": 1,
+   "gpus_per_node": 4,
+   "ladder": "ladders/30x4_Ld3_n4_pinn_reseta.json",
+   "steps_target": 300,
+   "s_per_step": 1.086,
+   "env": {
+    "DIAG_MAX_ITER": "10000"
+   }
   }
  ]
 }
