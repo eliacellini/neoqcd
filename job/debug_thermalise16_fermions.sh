@@ -28,6 +28,9 @@
 # inspect_final.json. Run as the command of job/debug_tests_fermions.sh (its DEADLINE is used):
 #   sbatch --chdir=$PWD -J ferm-orex16-therm job/debug_tests_fermions.sh test_fermions_tile_start \
 #       -- bash job/debug_thermalise16_fermions.sh
+# MODE=analyse (with OUT of a finished run) only analyses OUT/hmc/observables.csv: Gamma method of
+# main_hmc.gamma_summary (neoqcd.obs, S = 2, the chains as replicas) for the plaquette, the acceptance
+# and exp(-dH) after the cuts CUTS (default "0 25 50 75 100"), written to OUT/analysis.json.
 
 set -euo pipefail
 
@@ -51,6 +54,40 @@ SEED="${SEED:-16016}"
 RESERVE="${RESERVE:-150}"
 END="${DEADLINE:-$(( $(date +%s) + 28 * 60 ))}"
 mkdir -p "$OUT"
+
+if [[ "${MODE:-run}" == analyse ]]; then
+  echo "=== $(date -Is) analyse $OUT/hmc/observables.csv"
+  python - "$OUT/hmc/observables.csv" "$OUT/analysis.json" ${CUTS:-0 25 50 75 100} <<'EOF'
+import json
+import sys
+
+import numpy as np
+
+sys.path.insert(0, "main")
+from main_hmc import gamma_summary  # noqa: E402
+from neoqcd.fermions.io import read_observables  # noqa: E402
+
+cols = read_observables(sys.argv[1])
+B = int(cols["replica"].max()) + 1
+n = int(cols["traj"].max()) + 1
+order = np.lexsort((cols["replica"], cols["traj"]))
+data = {k: cols[k][order].reshape(n, B) for k in ("plaquette", "accepted", "exp_mdH", "dH")}
+out = {"trajectories": n, "chains": B, "cuts": {}}
+for cut in (int(c) for c in sys.argv[3:]):
+    if n - cut < 10:
+        continue
+    res = {k: gamma_summary(data[k][cut:]) for k in ("plaquette", "accepted", "exp_mdH")}
+    res["dH_rms"] = float(np.sqrt((data["dH"][cut:] ** 2).mean()))
+    out["cuts"][str(cut)] = res
+    p = res["plaquette"]
+    print(f"cut {cut}: {n - cut} trajectories x {B} chains: plaquette {p['value']:.6f}({p['error']:.6f}) "
+          f"tau_int {p['tau_int']} [{p['status']}], acceptance {res['accepted']['value']:.4f}"
+          f"({res['accepted']['error']:.4f}), <exp(-dH)> {res['exp_mdH']['value']:.4f}({res['exp_mdH']['error']:.4f}), "
+          f"rms dH {res['dH_rms']:.3f}")
+json.dump(out, open(sys.argv[2], "w"), indent=1)
+EOF
+  exit 0
+fi
 
 echo "=== $(date -Is) tile: $SOURCES -> $OUT/start"
 # shellcheck disable=SC2086
