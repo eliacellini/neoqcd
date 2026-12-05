@@ -49,6 +49,11 @@ weights, per-configuration bc included, go to the kernel); "update" is the integ
 (`FUSED_OPTIONS`) are those of main_hmc.py's `build_hamiltonian` and are refused without fast=True;
 actions, action differences and the bc jump are unchanged (the kernels only replace the hop, the
 forces, the CG algebra and the link updates, to rounding).
+Staggered fermions take only the MD kernels that do not depend on the fermion
+(`QCDAction(..., fermions="staggered", md_kernels=..., md_target=..., md_strict=...)`, no fast, no
+kernel: `STAGGERED_FUSED_OPTIONS`): "gauge_force" (the gauge term above) and "update" (the
+integrator's); "all" means these two, "fermion_force" and "cg" are refused (Wilson kernels), and so
+are the hop options. The staggered term, its solves and its force are unchanged.
 
 kappa updates: `ParametricTwoFlavourWilson` is a `TwoFlavourWilson` with `set_kappa`. Nothing is
 cached per kappa in TwoFlavourWilson (the Dirac operator is rebuilt from `self.kappa` at every
@@ -69,6 +74,7 @@ from neoqcd.fermions.pseudofermion import TwoFlavourWilson
 from neoqcd.fermions.staggered_pseudofermion import StaggeredPseudofermion
 
 __all__ = ["PARAMETER_NAMES", "STAGGERED_PARAMETER_NAMES", "FERMION_TYPES", "FAST_OPTIONS", "FUSED_OPTIONS",
+           "STAGGERED_FUSED_OPTIONS",
            "bc_link_couplings", "bc_plaquette_weights", "ParametricTwoFlavourWilson", "ParametricFastTwoFlavourWilson",
            "ParametricFusedTwoFlavourWilson", "ParametricStaggeredPseudofermion", "JointHamiltonian", "QCDAction"]
 
@@ -80,6 +86,8 @@ FAST_OPTIONS = ("precision", "check_every", "inner_tol", "max_outer", "colour_pr
                 "freeze")
 # fused kernels (module doc): hop kernel, its link layout and strictness, MD components and their target
 FUSED_OPTIONS = ("kernel", "link_layout", "strict", "md_kernels", "md_target", "md_strict")
+# those that staggered fermions take (no fused staggered hop; md_kernels: fused_hmc.GAUGE_MD_COMPONENTS)
+STAGGERED_FUSED_OPTIONS = ("md_kernels", "md_target", "md_strict")
 
 
 def _as_parameter(value):
@@ -287,6 +295,8 @@ class QCDAction:
             fermion term is `ParametricFusedTwoFlavourWilson` with that hop kernel, and the
             components of `md_kernels` (needs a kernel other than "loop") run on `md_target`
             ("cuda", "cpu" or None: the torch code, as `fused_hmc.FusedMDHamiltonian`).
+            Staggered: md_kernels, md_target, md_strict only, without fast and kernel; the
+            components gauge_force and update ("all" = both; module doc).
         Extra keyword arguments go to `TwoFlavourWilson` (time_sign, even_odd, solver_tol, ...,
         on_unconverged), `FastTwoFlavourWilson` (the same plus FAST_OPTIONS) or
         `StaggeredPseudofermion` (time_sign, solver_tol, action_tol, max_iter, reuse_guess).
@@ -320,13 +330,18 @@ class QCDAction:
         fused = {k: v for k, v in fused.items() if v is not None}  # None = not given
         kernel = fused.pop("kernel", None)
         kernel = None if kernel == "off" else kernel
-        self.md_kernels = parse_md_kernels(fused.get("md_kernels"))
-        if (kernel is not None or fused) and not fast:
+        self.md_kernels = parse_md_kernels(fused.get("md_kernels"), fermions=fermions)
+        if fermions == "staggered":  # no fused staggered operator: only the fermion-independent MD kernels
+            hop = sorted(k for k in fused if k not in STAGGERED_FUSED_OPTIONS) + (["kernel"] if kernel else [])
+            if hop:
+                raise ValueError(f"{hop}: the fused hop is Wilson only; staggered fermions take "
+                                 f"{list(STAGGERED_FUSED_OPTIONS)} (md_kernels gauge_force, update)")
+        elif (kernel is not None or fused) and not fast:
             raise ValueError(f"{sorted(fused) + (['kernel'] if kernel else [])} are options of the fused kernels: "
                              "pass fast=True and a kernel")
-        if kernel is None and fused:
+        elif kernel is None and fused:
             raise ValueError(f"{sorted(fused)} need a fused hop kernel (kernel='cuda', 'cpu', 'auto' or 'loop')")
-        if self.md_kernels and kernel == "loop":
+        elif self.md_kernels and kernel == "loop":
             raise ValueError("md_kernels need a compiled hop kernel ('cuda', 'cpu' or 'auto'), not 'loop'")
         self.fast = fast
         self.kernel = kernel
