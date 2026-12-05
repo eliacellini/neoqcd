@@ -23,7 +23,8 @@ This page describes the code as it is. The plan holds the motivation and the lit
   small determinant det A_oo, clover Hamiltonian, exact-determinant Metropolis. It runs in
   `main_hmc.py --csw` on the reference path only (§5f).
 - RHMC for rooted staggered fermions (`rhmc.py`, `rational.py`): multishift CG, Zolotarev and
-  Remez rational approximations, N_f = 2 in 4D, also at light masses.
+  Remez rational approximations, N_f = 2 in 4D, also at light masses. In `main_hmc.py` with
+  `--staggered-flavours` (opt-in); compared on GPU at 4^4 with an exact-determinant HMC (§5g).
 - An opt-in fast path for N_f = 2 Wilson (`fast.py`, `--fast` in `main_hmc.py`, the SNF and both
   REX drivers; `QCDAction(..., fast=True)`): half-lattice even-odd operator, lean and
   mixed-precision CG (§5b).
@@ -54,6 +55,9 @@ at 4^4, β = 1.0, κ = 0.1 and at 8^4, β = 5.6, κ = 0.153 (§5b). The N_f = 4 
 reference paths) is validated on an A100 against an exact-determinant HMC at 4^4, β = 5.2,
 am = 0.1 and 0.05 (§5e). The N_f = 2 clover HMC (reference path, `main_hmc.py --csw`) is validated
 on an A100 against an exact-determinant HMC on 4 × 2^3 at β = 5.6, κ = 0.13, c_sw = 1 and 2 (§5f).
+The N_f = 2 rooted staggered RHMC (`main_hmc.py --staggered-flavours 2`) is compared on an A100
+with an exact-determinant HMC of det(M_ee)^{1/2} at 4^4, β = 5.2: validated at am = 0.1, at
+−2.0σ (open) at am = 0.05 (§5g).
 
 **Not done.**
 
@@ -276,6 +280,8 @@ Hasenbusch and staggered-action files (their times not yet measured), all passin
 | `main_hmc` | Wilson outputs and bitwise resume, rows past the checkpoint dropped, quenched and staggered runs, argument checks | 3s |
 | `clover` | T hermitian with traceless chiral blocks, the four leaves, gauge covariance, no dependence on the boundary sign, c_sw = 0 is Wilson, dense = sparse and γ5-hermiticity, tree-level continuum limit, det D = det A_oo det D̂ and the Schur solve, forces against finite differences and dense autograd (and an independent 4^4 implementation), ⟨e^{−ΔS_pf}⟩ = exact det ratio, reversibility, ΔH ∝ ε², HMC against an exact sampler on 2^4 (`NEOQCD_SLOW=1`), CUDA = CPU (operators, actions, forces, one trajectory; skipped without CUDA) | – |
 | `main_hmc_clover` | `--csw` refusals, `--csw 0` = Wilson bitwise, a clover run = `CloverHamiltonian` by hand, c_sw in the resume key, `--exact-logdet` on 2^4 | – |
+| `rhmc` | multishift CG against CG and dense solves, certified rational approximations (Zolotarev, Remez, small masses), r(M)φ against the dense matrix function, γ = 1 against the unrooted term, refresh distribution, ⟨e^{−ΔS_pf}⟩ = (det ratio)^γ, force against finite differences and autograd (rational and exact x^{−g}), reversibility, ΔH ∝ ε², RHMC against `ExactRootedMetropolis` (2D), the `_solve` hook and `approximation_info`; CUDA twins (multishift, heat bath, action, force, trajectory) | – |
+| `main_hmc_rhmc` | `--staggered-flavours` (2D, N_f = 1): outputs and run.rhmc, first trajectory = library RHMC, bitwise resume, resume key, argument checks (`--md-kernels` refused), unrooted run unchanged, CUDA run | – |
 | `main_snf_rex` | NE-MCMC in κ, SNF in bc with training and resume, interrupted SNF resumes identically, residual layers, REX outputs and resume (outputs only, not physics) | 7s |
 | `snf_residual` | residual layers: options and conditioning; SU(3) output, dlogJ = dense Haar log-Jacobian (static/hyper × n_pt 0, 1, 2 × mod 2, 4 in 2D, n_pt 1 in 4D 2^4), exact identity at zero step; dS_pf/dθ vs FD and dense solve, nonzero gradient at the identity; bookkeeping (κ, β, bc), identity layers = NE-MCMC, Jarzynski in κ; driver training, resume, architecture check of `--load-flow` | 50s |
 | `snf_function` | `PseudofermionAction` dispatch by exact type (every supported and refused term class, the fast Hasenbusch ratio term refused), fast staggered value and gradient against the reference (weights, (B,) mass, through a signed layer), `create_graph=True` raises, the forward solve at action_tol (not solver_tol) | 2s |
@@ -309,6 +315,14 @@ anything longer. Sync code via git; submit with `sbatch` from `/leonardo_work/IN
   above (`--fast` runs both DD terms on the half lattice, `--kernel` the fused hop). Blocks and
   translation are in the resume key and the translation sequence in the checkpoint;
   run_meta.json `run.dd` has the active-link fraction and the Schur/block cost split.
+- Rooted staggered RHMC (§5g): `--fermions staggered --staggered-flavours N_f` with N_f below
+  2^{D/2} (N_f = 2 in 4D) runs `RootedStaggeredHamiltonian` (reference operator, multishift CG
+  from zero), with `--rhmc-n-pf`, `--rhmc-action-approx-tol` (action and heat bath, default
+  1e-12), `--rhmc-force-approx-tol` (default 1e-7), `--rhmc-{action,heatbath,force}-degree`,
+  `--rhmc-margin` (default 0.01); `--solver-tol` and `--action-tol` set the multishift
+  tolerances. Without the option, or with N_f = 2^{D/2}, the unrooted run is bitwise as before.
+  Not with `--fast` or `--md-kernels`. The settings are in the resume key (`extra.rhmc`);
+  run_meta.json `run.rhmc` has the degrees, the certified errors and the bias bound.
 - Run length: `--batch --start cold|hot --therm --n-traj --meas-every --checkpoint-every`.
 - Start from saved configurations: `--start-config PATH` (instead of `--start`; PATH a run directory
   or its checkpoint prefix / .pt / .json, from any `main_hmc.py` run, plain, Hasenbusch or DD) loads
@@ -1576,7 +1590,7 @@ debug QOS), jobs 66244589, 66247884 and 66251556.
   factor.
 - S = S_g + φ†M_ee⁻¹φ with one pseudofermion on the even sites, M_ee = m² − K_eo K_oe and
   S_g = β Σ (1 − Re tr U_p/3). The pseudofermion integral gives det M_ee = det D, i.e. N_f = 4
-  tastes in 4D, with no rooting (N_f = 2 is the RHMC of `rhmc.py`, not validated here).
+  tastes in 4D, with no rooting (N_f = 2 is the RHMC of `rhmc.py`, §5g).
 - ⟨ψ̄ψ⟩ = Tr D⁻¹/V = 2m Tr M_ee⁻¹/V: one staggered field (all four tastes), colour traced, per
   site. The odd block contributes as much as the even one because M_oo has the spectrum of M_ee.
 
@@ -1855,7 +1869,8 @@ with certainty, so no literature comparison is made. The plan's second reference
 **Not validated for staggered.**
 - No fused staggered operator exists: the hop (`--kernel`), the fermion force and the CG step run
   in torch. `--md-kernels` takes only the fermion-independent `gauge_force,update` (above).
-- RHMC N_f = 2 (`rhmc.py`): CPU unit tests only, no GPU run, no driver option.
+- RHMC N_f = 2 (`rhmc.py`): compared on GPU at 4^4 in §5g (`main_hmc.py --staggered-flavours 2`,
+  torch MD; `--md-kernels` is refused for the RHMC): validated at am = 0.1, −2.0σ at am = 0.05.
 - REX, SNF and NE-MCMC with staggered fermions: CPU unit tests only (Jarzynski in mass against
   exact determinants, a REX smoke test, the SNF action term against the reference); no GPU
   physics run.
@@ -2110,8 +2125,242 @@ of the 14 November Wilson comparison, used read-only).
   from the literature (e.g. Jansen and Sommer, hep-lat/9803017, for N_f = 2 with the Wilson gauge
   action) and would need κ_c at that point.
 
+## 5g. Rooted staggered RHMC, N_f = 2: GPU validation (`main_hmc.py --staggered-flavours 2`, `job/debug_rhmc_validation_fermions.sh`)
+
+**Verdict.** The rooted staggered RHMC (N_f = 2, `rhmc.py` through `main_hmc.py
+--staggered-flavours 2`) was compared with an exact-determinant HMC of det(M_ee)^{1/2} on 4^4 at
+β = 5.2, conservative errors:
+- am = 0.1: validated. P, log det M_ee and ψ̄ψ agree within 0.6σ, at a precision of 0.065%
+  (P), 0.21% (log det) and 0.15% (ψ̄ψ).
+- am = 0.05: not a clean pass. All four RHMC chain groups lie below the exact plaquette.
+  Combined, P differs by −7.2(3.6)e-4 (−2.0σ, precision 0.08%); log det by −1.7σ and ψ̄ψ by
+  +1.6σ, the same fluctuation seen in three correlated observables. That is below 3σ, and the
+  exact chain alone has excursions of this size over 150 trajectories, so no code was changed.
+  This point needs about 4× the RHMC statistics (open, §6).
+- Diagnostics: ⟨e^{−ΔH}⟩ = 1 within 1.5e-4, dH rms ∝ h² for Omelyan and leapfrog, and
+  reversibility to rounding (the multishift CG starts from zero).
+- Approximation accuracy: degrees cut to about half (errors 1e-7 instead of 1e-12) give no
+  visible bias.
+- Plaquette ladder: N_f = 4, N_f = 2 and quenched are separated by more than 150σ at both masses.
+- Cost: the RHMC costs 1.4-1.5× the N_f = 4 reference HMC.
+
+No bug was found in `rhmc.py` or `rational.py`. Measured on 2026-12-05 on A100s (Leonardo, debug
+QOS), jobs 66271444, 66274469, 66277082 and 66280929.
+
+**What is simulated** (`rhmc.py`, `rational.py`, `solver.multishift_cg`).
+- The weight is det(M_ee)^γ with γ = N_f/2^{D/2}: γ = 1/2 for N_f = 2 in 4D. M_ee = m² − K_eo K_oe =
+  m² + K_eo K_eo† is the even-site operator of §5e (det M_ee = det D, four tastes), so the RHMC
+  takes the square root of the N_f = 4 weight of §5e. Same D = m + K, phases, boundary
+  conditions and gauge action; `--mass` is the bare am.
+- One pseudofermion φ on the even sites (n_pf = 1 by default; n_pf fields carry det^{γ/n_pf}
+  each) with three rational functions on the spectral interval [λ_lo, λ_hi] of M_ee, in
+  partial fractions r(x) = a_0 + Σ_k a_k/(x + b_k):
+  - action and Metropolis: S_pf = φ† r_S(M_ee) φ, r_S ≈ x^{−1/2};
+  - heat bath: φ = r_H(M_ee) η with η complex Gaussian (density e^{−η†η}), r_H ≈ x^{+1/4}, so φ has
+    covariance r_H² ≈ M^{1/2}, the distribution e^{−φ†M^{−1/2}φ};
+  - MD force: the exact gradient of S_F = φ† r_F(M_ee) φ, r_F ≈ x^{−1/2} with a looser tolerance.
+- All shifted solves of one field come from one multishift CG, always started from zero, so the
+  force is a deterministic function of the links. Force solves use `--solver-tol` (default
+  1e-10), the action and heat-bath solves `--action-tol` (default min(solver tol, 1e-12)). Every
+  solve checks the true residual of every shift against 10·max(tol, 1e3 ε) and raises otherwise.
+- Approximations. x^{±1/2} uses Zolotarev's optimal approximation (coefficients in 40-digit
+  arithmetic), x^{1/4} the rational Remez algorithm in multiprecision. The degree is the lowest
+  whose certified maximal relative error on the interval is below the tolerance
+  (`--rhmc-action-approx-tol` for r_S and r_H, default 1e-12; `--rhmc-force-approx-tol` for r_F,
+  default 1e-7), or is given (`--rhmc-*-degree`). The certificate is a dense compensated-arithmetic
+  scan plus an allowance for rounding (`rational.py` docstring). At β = 5.2 (built in 4-6 s):
+
+  | am | interval [λ_lo, λ_hi] | r_S: degree, error | r_H: degree, error | r_F: degree, error |
+  |---|---|---|---|---|
+  | 0.1 | [0.0099010, 16.170] | 15, 3.75e-13 | 15, 2.73e-13 | 9, 3.93e-8 |
+  | 0.05 | [0.0024752, 16.163] | 17, 4.51e-13 | 17, 3.28e-13 | 10, 6.50e-8 |
+
+- Spectral bounds. The default interval is [m²/(1 + margin), (m² + D²)(1 + margin)], margin
+  0.01 (`--rhmc-margin`). Both ends are rigorous for any gauge field: K_eo K_eo† ≥ 0 gives λ ≥ m²,
+  and ‖K‖ ≤ D (K = Σ_μ η_μ(V_μ − V_μ†)/2 with V_μ unitary) gives λ ≤ m² + D². So the spectrum cannot
+  leave the interval, and nothing needs checking at run time. The upper end is about 2× the
+  measured λ_max of rough fields (≈ m² + 7.3 in 4D), which costs about one pole. The library
+  accepts a narrower interval only with `unsafe_bounds=True`, and then an optional power
+  iteration (`spectrum_check_iterations`) raises when the estimate of λ_max (a lower bound on it)
+  exceeds the interval; the lower end is not checked. The driver does not expose narrower bounds.
+- Exactness. The MD integrates S_F exactly (reversible, area preserving), and the Metropolis
+  step uses H with r_S, so the chain samples e^{−S_g} det r_S(M_ee)^{−1} whatever r_F is. Two
+  approximations remain:
+  - det r_S^{−1} differs from det M^{1/2} by Π_i (1 + ε_i)^{−1}, |ε_i| ≤ δ_S, over the
+    n_c = V N/2 eigenvalues. The log of the ratio of the exact to the simulated weight is
+    bounded by b = n_pf n_c |log(1 − δ_S)| on every configuration, so an expectation value of a
+    positive observable is biased by a relative amount of at most e^{2b} − 1 ≈ 2b. On 4^4:
+    b = 1.44e-10 (am = 0.1) and 1.73e-10 (am = 0.05); on 8^4 2.30e-9. It grows with the volume
+    (32^4: about 6e-7 at the same δ_S).
+  - the heat bath draws φ with covariance r_H², not r_S^{−1}: relative error ≤ 2δ_H + δ_S per
+    eigenvalue, plus the solver error times the cancellation of the x^{+1/4} partial fractions
+    (37 at am = 0.1, 53 at am = 0.05; `rational.py`, Guarantee).
+
+  No reweighting is implemented. `approximation_info()` (run_meta.json `run.rhmc`) records the
+  degrees, the certified errors, the cancellation factors and b.
+
+**The reference: exact-determinant HMC of det(M_ee)^{1/2}** (part `exact4`).
+- The HMC of §5e with S = S_g − ½ log det M_ee: dense Cholesky of the 384 × 384 M_ee, force by
+  autograd. No pseudofermion, no rational function, no CG.
+- Checks on rough links: |S + ½ slogdet| = 3.7e-14 (am = 0.1) and 6.4e-14 (am = 0.05); the force
+  against a central difference agrees to 6.9e-8 and 4.3e-8 (relative).
+- Omelyan, τ = 1, 8 outer steps, 3 gauge substeps, 128 chains from a cold start.
+- 801 trajectories at am = 0.1, and 832 + 199 at am = 0.05 (continued in the fourth job). 1.3 s
+  per trajectory, acceptance 0.997 and 0.995, dH rms 0.008 and 0.011.
+
+**Runs** (β = 5.2, 4^4; every run has 128 independent chains, τ = 1, Omelyan with 3 gauge
+substeps).
+- The RHMC is the driver's Hamiltonian (`main_hmc.parse_args` and `build_hamiltonian` with
+  `--staggered-flavours 2`): 12 outer steps at am = 0.1 and 16 at am = 0.05, acceptance 0.991
+  and 0.992, dH rms 0.025 and 0.022.
+- The observables of every configuration are exact, as in §5e: the dense log det M_ee, and
+  ψ̄ψ = 2m Tr M_ee⁻¹/V.
+- RHMC chain groups:
+  - cold: a cold start continued over the jobs, cut at 100 trajectories. The exact chain at
+    am = 0.05 reaches its plateau after about 80 trajectories; a cut at 60 is given as a check.
+  - from exact: from the last links of the exact chain, cut at 10.
+  - from exact 2 (am = 0.05 only): from the exact chain continued for 199 trajectories (about
+    20 τ_int), so its start is independent of the others. Cut at 10.
+  - loose: from the exact links, with `--rhmc-action-approx-tol 1e-6
+    --rhmc-force-approx-tol 1e-4`.
+
+**Errors.**
+- Each group gets a Gamma-method error (S = 2). On the RHMC chains of 40-250 trajectories the
+  Gamma method finds τ_int(P) ≈ 1.5-5, against 5.6 (am = 0.1) and 8.8 (am = 0.05) on the exact
+  chains of 700-930 trajectories, and its errors are up to 2.7× smaller than the spread of the 128
+  chain means.
+- So the numbers below use the conservative error: the larger of the Gamma error and the error
+  from the spread of the chain means. The latter matches the spread of the exact chain's own
+  window means of the same length (4.0e-4 against 4.3e-4 for 153 trajectories at am = 0.05).
+- "RHMC" is the inverse-variance mean of the groups with the default approximations.
+
+**RHMC against the exact HMC:**
+
+| am | observable | exact HMC | RHMC | difference | precision of the test |
+|---|---|---|---|---|---|
+| 0.1 | P | 0.45874(15) | 0.45881(26) | +0.2σ | 0.065% |
+| 0.1 | log det M_ee | 73.858(75) | 73.92(13) | +0.4σ | 0.21% |
+| 0.1 | ψ̄ψ | 1.0679(8) | 1.0669(14) | −0.6σ | 0.15% |
+| 0.05 | P | 0.46516(19) | 0.46444(30) | −2.0σ | 0.077% |
+| 0.05 | log det M_ee | 65.03(13) | 64.61(20) | −1.7σ | 0.37% |
+| 0.05 | ψ̄ψ | 0.9293(17) | 0.9345(26) | +1.6σ | 0.34% |
+
+Per group (differences in P, log det, ψ̄ψ):
+- am = 0.1:
+  - cold (219 trajectories, 119 after the cut): +0.8σ, +0.9σ, −1.0σ;
+  - from exact (108): −0.6σ, −0.4σ, +0.2σ.
+- am = 0.05:
+  - cold (253, 153 after the cut): −2.2σ, −2.0σ, +2.0σ;
+  - from exact (122): −0.9σ, −0.6σ, +0.4σ;
+  - from exact 2 (48): −0.3σ, −0.3σ, +0.3σ.
+- With the cold cut at 60, the combined differences are +0.5σ, +0.8σ, −1.0σ (am = 0.1) and
+  −1.6σ, −1.2σ, +1.0σ (am = 0.05).
+
+The history at am = 0.05:
+- The exact chain alone has 40-trajectory excursions of ±2e-3 in P. The standard deviation of
+  its 150-trajectory window means is 4e-4.
+- The cold RHMC chain ran at about 0.4627 for 40 trajectories (its trajectories 150-190). This
+  is the main source of the −2.2σ.
+- As in §5e at the same mass, comparisons from about 100 trajectories are fragile here.
+
+**Plaquette ladder** (same β, lattice and action):
+
+| am | N_f = 4 (§5e) | N_f = 2, exact HMC | N_f = 2, RHMC | quenched |
+|---|---|---|---|---|
+| 0.1 | 0.53345(14) | 0.45874(15) | 0.45881(26) | 0.43142(11) |
+| 0.05 | 0.53763(6) | 0.46516(19) | 0.46444(30) | 0.43142(11) |
+
+The quenched value comes from 861 trajectories here (0.43153(11) in §5e). N_f = 2 lies 370-400σ
+below N_f = 4 and 150-165σ above the quenched value.
+
+**Approximation accuracy** (runs "loose": `--rhmc-action-approx-tol 1e-6
+--rhmc-force-approx-tol 1e-4`):
+
+| am | degrees r_S / r_H / r_F | errors | bias bound b | P − exact | P − default RHMC |
+|---|---|---|---|---|---|
+| 0.1 | 8 / 8 / 5 (default 15 / 15 / 9) | 2.7e-7 / 1.9e-7 / 9.3e-5 | 1.05e-4 | +0.0σ | −0.1σ |
+| 0.05 | 9 / 9 / 6 (default 17 / 17 / 10) | 3.6e-7 / 2.5e-7 / 6.0e-5 | 1.38e-4 | −2.3σ | −0.8σ |
+
+- With b ≈ 1.4e-4 the bias of P is below 1.3e-4, under the errors. The loose runs agree with
+  the default ones (log det and ψ̄ψ likewise), so the default tolerances (1e-12 / 1e-7) are far
+  from limiting at this volume.
+- They also cost little: halving the degrees saves 2-7% of the time per trajectory (11.3 against
+  12.2 s at am = 0.1). The CG iterations, set by the smallest shift, dominate.
+
+**⟨e^{−ΔH}⟩.**
+- Exact HMC: 1.00002(3) (am = 0.1) and 1.00000(3) (am = 0.05).
+- RHMC, default approximations, all groups: 1.00006(15) and 1.00005(12).
+- Loose: 0.99986(21) and 0.99967(19).
+- After the second job the am = 0.05 RHMC value was 1.00059(18) on 112 trajectories. It came
+  back to 1 with three times the data; nothing was changed.
+
+**Molecular dynamics** (part `md`; 64 configurations from the cold RHMC chain at trajectory 111
+(am = 0.1) and 68 (am = 0.05); the same φ and P at every step size; dH rms with its error over
+the chains):
+
+| am | Omelyan n = 8 / 16 / 32 | ratios | leapfrog n = 16 / 32 / 64 | ratios |
+|---|---|---|---|---|
+| 0.1 | 7.03(69)e-2 / 1.61(15)e-2 / 4.09(38)e-3 | 4.37, 3.93 | 0.212(20) / 5.19(48)e-2 / 1.29(12)e-2 | 4.09, 4.02 |
+| 0.05 | 0.271(34) / 2.82(26)e-2 / 7.42(68)e-3 | 9.62, 3.80 | 0.313(31) / 7.44(75)e-2 / 1.84(19)e-2 | 4.20, 4.04 |
+
+- In the stable range the ratios are 4 within errors: dH rms ∝ h² for both second-order schemes.
+- Omelyan with 8 steps is stable at am = 0.1 (max dH 0.21), unlike the N_f = 4 HMC of §5e, whose
+  fermion force is about twice as large. At am = 0.05 it is at its edge (dH rms 0.27, ratio 9.6 to
+  16 steps); 16 steps (the production setting here) give dH rms 0.028.
+- Reversibility (forward trajectory, momenta flipped, backward trajectory, same φ; the multishift
+  CG always starts from zero):
+  - at the default tolerance 1e-10: max |U₂ − U| = 4.2e-12 (am = 0.1) and 4.3e-12 (am = 0.05),
+    |dH_fwd + dH_back| = 5.0e-10 and 3.3e-10;
+  - at 1e-13: max |U₂ − U| = 1.2e-14 and 1.7e-14, |dH_fwd + dH_back| = 1.8e-11 and 3.9e-11.
+
+**Cost** (parts `time4` and `time8`; the RHMC and the N_f = 4 HMC of §5e, reference and fast
+path, from the same links with the same integrator; am = 0.1; A100, double precision):
+
+| | RHMC N_f = 2 | N_f = 4 reference | N_f = 4 fast |
+|---|---|---|---|
+| 4^4, B = 64, 16 steps: s per trajectory | 16.2 | 10.7 | 3.3 |
+| solves per trajectory × CG iterations per solve | 36 × 242 | 35 × 222 | 35 × 222 |
+| whole trajectory per CG iteration | 1.86 ms | 1.38 ms | 0.44 ms |
+| 8^4, B = 16, 24 steps, 4 gauge substeps: s per trajectory | 35.3 | 25.6 | 8.8 |
+| solves per trajectory × CG iterations per solve | 52 × 249 | 51 × 225 | 51 × 225 |
+| whole trajectory per CG iteration | 2.73 ms | 2.23 ms | 0.77 ms |
+
+- The RHMC costs 1.5× (4^4) and 1.4× (8^4) the N_f = 4 reference path. It needs about 10% more CG
+  iterations per solve (the multishift CG runs until its smallest shift converges) and carries
+  9-17 shifted vectors per iteration.
+- There is no fast (half-lattice) RHMC term, so the RHMC is 4-5× slower than the fast N_f = 4 HMC.
+- Validation runs at batch 128: 12.1 s per trajectory at am = 0.1 (12 steps, 28 solves × 239 CG
+  iterations) and 20.9 s at am = 0.05 (16 steps, 36 solves × 330); the exact HMC takes 1.3 s.
+
+**The driver at 8^4** (job 66274469). `main_hmc.py --fermions staggered --staggered-flavours 2
+--beta 5.2 --mass 0.1 --batch 16 --n-steps 24 --n-gauge-substeps 4 --start-config <the 8^4 N_f = 4
+checkpoint of §5e>`: two trajectories, then `--resume` to four. 35.4 s per trajectory, 52 solves ×
+249.5 CG iterations, acceptance 0.98. P goes from 0.496 to 0.484 in four trajectories, away from the
+N_f = 4 value 0.502 towards a smaller N_f = 2 value. run_meta.json has n_flavours 2, two segments
+and `run.rhmc` (degrees 15 / 15 / 9, bias bound b = 2.30e-9).
+
+**Not validated.**
+- Wilson RHMC (N_f = 1 or 2+1 Wilson): not implemented; `rhmc.py` is staggered only.
+- REX, SNF, NE-MCMC and DD-HMC with rooted staggered fermions: not wired. `QCDAction` and the
+  SNF/REX drivers use the unrooted `StaggeredPseudofermion`; `--staggered-flavours` exists in
+  `main_hmc.py` only.
+- No fast path and no fused kernels for the RHMC (`--fast` is refused, `--kernel` and
+  `--md-kernels` are Wilson only): reference operator, 1.4-1.5× the cost of the N_f = 4 reference
+  path.
+- am = 0.05 at −2.0σ (see the verdict): open until more statistics.
+- On GPU only N_f = 2 with n_pf = 1 at 4^4, am ≥ 0.05. n_pf > 1 and N_f = 1 (γ = 1/4) are tested
+  only in the CPU unit tests. At 8^4 there are only four trajectories (a driver check, no
+  physics). Narrower spectral bounds (`unsafe_bounds`) are a library option only.
+- `--md-kernels` (the staggered gauge-force and update kernels) is refused with
+  `--staggered-flavours`; the RHMC runs the torch MD.
+
 ## 6. Known limitations and TODO
 
+- **RHMC at am = 0.05 (§5g).** On 4^4 the RHMC plaquette is 7.2(3.6)e-4 below the exact HMC
+  (−2.0σ, all four chain groups low; log det −1.7σ, ψ̄ψ +1.6σ), while am = 0.1 agrees within 0.6σ.
+  To settle it, run about 4× the RHMC statistics, i.e. about 1000 more trajectories of 128 chains
+  at 21 s each. Part D of `job/debug_rhmc_validation_fermions.sh` continues the chains (rename its
+  suffixes for each further job).
 - **Exact comparison and determinant normalisation.** The HMC against `ExactMetropolis` test
   (`hmc_fermions`, κ = 0.22 on 2D 4×4) does not resolve N_f = 2 against N_f = 1 by itself. An HMC
   with S_pf and its force halved passes it at this statistics. The normalisation is pinned
