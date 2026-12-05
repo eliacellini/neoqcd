@@ -1,6 +1,6 @@
 {
- "job_hours": 24.0,
- "nodes": 88,
+ "job_hours": 12.0,
+ "nodes": 65,
  "equil_first": 2000,
  "equil_first_rex": 2000,
  "equil_inherited": 200,
@@ -5035,7 +5035,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n3_K2",
@@ -5055,7 +5056,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n3_K4",
@@ -5075,7 +5077,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n3_K8",
@@ -5095,7 +5098,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n3_K16",
@@ -5115,7 +5119,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n3_K32",
@@ -5135,7 +5140,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n3_K64",
@@ -5155,7 +5161,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n3_K128",
@@ -5175,7 +5182,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n3_K256",
@@ -5195,7 +5203,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n3_K512",
@@ -5215,7 +5224,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "rex_Ld4_n4_K1",
@@ -5235,7 +5245,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n4_K2",
@@ -5255,7 +5266,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n4_K4",
@@ -5275,7 +5287,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n4_K8",
@@ -5295,7 +5308,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n4_K16",
@@ -5315,7 +5329,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n4_K32",
@@ -5335,7 +5350,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n4_K64",
@@ -5355,7 +5371,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n4_K128",
@@ -5375,7 +5392,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n4_K256",
@@ -5395,7 +5413,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n4_K512",
@@ -5415,7 +5434,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "rex_Ld4_n6_K1",
@@ -5435,7 +5455,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n6_K2",
@@ -5455,7 +5476,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n6_K4",
@@ -5475,7 +5497,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n6_K8",
@@ -5495,7 +5518,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n6_K16",
@@ -5515,7 +5539,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n6_K32",
@@ -5535,7 +5560,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n6_K64",
@@ -5555,7 +5581,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n6_K128",
@@ -5575,7 +5602,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n6_K256",
@@ -5595,7 +5623,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n6_K512",
@@ -5615,7 +5644,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "rex_Ld4_n8_K1",
@@ -5635,7 +5665,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n8_K2",
@@ -5655,7 +5686,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n8_K4",
@@ -5675,7 +5707,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n8_K8",
@@ -5695,7 +5728,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n8_K16",
@@ -5715,7 +5749,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n8_K32",
@@ -5735,7 +5770,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n8_K64",
@@ -5755,7 +5791,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n8_K128",
@@ -5775,7 +5812,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n8_K256",
@@ -5795,7 +5833,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n8_K512",
@@ -5815,7 +5854,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "rex_Ld4_n12_K1",
@@ -5835,7 +5875,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n12_K2",
@@ -5855,7 +5896,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n12_K4",
@@ -5875,7 +5917,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n12_K8",
@@ -5895,7 +5938,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n12_K16",
@@ -5915,7 +5959,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n12_K32",
@@ -5935,7 +5980,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n12_K64",
@@ -5955,7 +6001,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n12_K128",
@@ -5975,7 +6022,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n12_K256",
@@ -5995,7 +6043,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n12_K512",
@@ -6015,7 +6064,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "rex_Ld4_n16_K1",
@@ -6035,7 +6085,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n16_K2",
@@ -6055,7 +6106,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n16_K4",
@@ -6075,7 +6127,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n16_K8",
@@ -6095,7 +6148,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n16_K16",
@@ -6115,7 +6169,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n16_K32",
@@ -6135,7 +6190,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n16_K64",
@@ -6155,7 +6211,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n16_K128",
@@ -6175,7 +6232,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n16_K256",
@@ -6195,7 +6253,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "rex_Ld4_n24_K1",
@@ -6215,7 +6274,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n24_K2",
@@ -6235,7 +6295,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n24_K4",
@@ -6255,7 +6316,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n24_K8",
@@ -6275,7 +6337,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n24_K16",
@@ -6295,7 +6358,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n24_K32",
@@ -6315,7 +6379,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n24_K64",
@@ -6335,7 +6400,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld4_n24_K128",
@@ -6355,7 +6421,8 @@
     "defect_size": 4,
     "time_slice": 15,
     "space_slice": 13
-   }
+   },
+   "leftover": true
   },
   {
    "name": "class_Ld4_n3_K2",
@@ -6376,7 +6443,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n3_K4",
@@ -6397,7 +6465,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n3_K8",
@@ -6418,7 +6487,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n3_K16",
@@ -6439,7 +6509,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n3_K32",
@@ -6460,7 +6531,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n3_K64",
@@ -6481,7 +6553,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n3_K128",
@@ -6502,7 +6575,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n3_K256",
@@ -6523,7 +6597,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n3_K512",
@@ -6544,7 +6619,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n4_K2",
@@ -6565,7 +6641,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n4_K4",
@@ -6586,7 +6663,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n4_K8",
@@ -6607,7 +6685,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n4_K16",
@@ -6628,7 +6707,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n4_K32",
@@ -6649,7 +6729,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n4_K64",
@@ -6670,7 +6751,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n4_K128",
@@ -6691,7 +6773,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n4_K256",
@@ -6712,7 +6795,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n4_K512",
@@ -6733,7 +6817,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n6_K2",
@@ -6754,7 +6839,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n6_K4",
@@ -6775,7 +6861,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n6_K8",
@@ -6796,7 +6883,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n6_K16",
@@ -6817,7 +6905,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n6_K32",
@@ -6838,7 +6927,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n6_K64",
@@ -6859,7 +6949,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n6_K128",
@@ -6880,7 +6971,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n6_K256",
@@ -6901,7 +6993,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n6_K512",
@@ -6922,7 +7015,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n8_K2",
@@ -6943,7 +7037,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n8_K4",
@@ -6964,7 +7059,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n8_K8",
@@ -6985,7 +7081,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n8_K16",
@@ -7006,7 +7103,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n8_K32",
@@ -7027,7 +7125,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n8_K64",
@@ -7048,7 +7147,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n8_K128",
@@ -7069,7 +7169,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n8_K256",
@@ -7090,7 +7191,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n8_K512",
@@ -7111,7 +7213,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n12_K2",
@@ -7132,7 +7235,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n12_K4",
@@ -7153,7 +7257,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n12_K8",
@@ -7174,7 +7279,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n12_K16",
@@ -7195,7 +7301,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n12_K32",
@@ -7216,7 +7323,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n12_K64",
@@ -7237,7 +7345,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n12_K128",
@@ -7258,7 +7367,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n12_K256",
@@ -7279,7 +7389,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n16_K2",
@@ -7300,7 +7411,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n16_K4",
@@ -7321,7 +7433,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n16_K8",
@@ -7342,7 +7455,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n16_K16",
@@ -7363,7 +7477,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n16_K32",
@@ -7384,7 +7499,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n16_K64",
@@ -7405,7 +7521,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n16_K128",
@@ -7426,7 +7543,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n24_K2",
@@ -7447,7 +7565,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n24_K4",
@@ -7468,7 +7587,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n24_K8",
@@ -7489,7 +7609,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n24_K16",
@@ -7510,7 +7631,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld4_n24_K32",
@@ -7531,7 +7653,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/class_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n3_K2",
@@ -7552,7 +7675,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n3_K4",
@@ -7573,7 +7697,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n3_K8",
@@ -7594,7 +7719,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n3_K16",
@@ -7615,7 +7741,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n3_K32",
@@ -7636,7 +7763,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n3_K64",
@@ -7657,7 +7785,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n3_K128",
@@ -7678,7 +7807,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n3_K256",
@@ -7699,7 +7829,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n3_K512",
@@ -7720,7 +7851,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n4_K2",
@@ -7741,7 +7873,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n4_K4",
@@ -7762,7 +7895,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n4_K8",
@@ -7783,7 +7917,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n4_K16",
@@ -7804,7 +7939,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n4_K32",
@@ -7825,7 +7961,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n4_K64",
@@ -7846,7 +7983,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n4_K128",
@@ -7867,7 +8005,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n4_K256",
@@ -7888,7 +8027,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n4_K512",
@@ -7909,7 +8049,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "trex-res_Ld4_n6_K1",
@@ -7930,7 +8071,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n6_K2",
@@ -7951,7 +8093,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n6_K4",
@@ -7972,7 +8115,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n6_K8",
@@ -7993,7 +8137,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n6_K16",
@@ -8014,7 +8159,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n6_K32",
@@ -8035,7 +8181,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n6_K64",
@@ -8056,7 +8203,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n6_K128",
@@ -8077,7 +8225,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n6_K256",
@@ -8098,7 +8247,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n6_K512",
@@ -8119,7 +8269,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "trex-res_Ld4_n8_K1",
@@ -8140,7 +8291,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n8_K2",
@@ -8161,7 +8313,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n8_K4",
@@ -8182,7 +8335,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n8_K8",
@@ -8203,7 +8357,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n8_K16",
@@ -8224,7 +8379,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n8_K32",
@@ -8245,7 +8401,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n8_K64",
@@ -8266,7 +8423,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n8_K128",
@@ -8287,7 +8445,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n8_K256",
@@ -8308,7 +8467,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "trex-res_Ld4_n12_K1",
@@ -8329,7 +8489,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n12_K2",
@@ -8350,7 +8511,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n12_K4",
@@ -8371,7 +8533,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n12_K8",
@@ -8392,7 +8555,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n12_K16",
@@ -8413,7 +8577,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n12_K32",
@@ -8434,7 +8599,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n12_K64",
@@ -8455,7 +8621,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n12_K128",
@@ -8476,7 +8643,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "trex-res_Ld4_n16_K1",
@@ -8497,7 +8665,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n16_K2",
@@ -8518,7 +8687,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n16_K4",
@@ -8539,7 +8709,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n16_K8",
@@ -8560,7 +8731,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n16_K16",
@@ -8581,7 +8753,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n16_K32",
@@ -8602,7 +8775,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n16_K64",
@@ -8623,7 +8797,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "trex-res_Ld4_n24_K1",
@@ -8644,7 +8819,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n24_K2",
@@ -8665,7 +8841,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n24_K4",
@@ -8686,7 +8863,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n24_K8",
@@ -8707,7 +8885,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld4_n24_K16",
@@ -8728,7 +8907,8 @@
     "time_slice": 15,
     "space_slice": 13
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld4_b6p4/residual_pg66255914/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "rex_Ld5_n3_K1",
@@ -8748,7 +8928,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n3_K2",
@@ -8768,7 +8949,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n3_K4",
@@ -8788,7 +8970,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n3_K8",
@@ -8808,7 +8991,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n3_K16",
@@ -8828,7 +9012,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n3_K32",
@@ -8848,7 +9033,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n3_K64",
@@ -8868,7 +9054,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n3_K128",
@@ -8888,7 +9075,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n3_K256",
@@ -8908,7 +9096,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n3_K512",
@@ -8928,7 +9117,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "rex_Ld5_n4_K1",
@@ -8948,7 +9138,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n4_K2",
@@ -8968,7 +9159,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n4_K4",
@@ -8988,7 +9180,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n4_K8",
@@ -9008,7 +9201,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n4_K16",
@@ -9028,7 +9222,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n4_K32",
@@ -9048,7 +9243,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n4_K64",
@@ -9068,7 +9264,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n4_K128",
@@ -9088,7 +9285,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n4_K256",
@@ -9108,7 +9306,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n4_K512",
@@ -9128,7 +9327,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "rex_Ld5_n6_K1",
@@ -9148,7 +9348,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n6_K2",
@@ -9168,7 +9369,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n6_K4",
@@ -9188,7 +9390,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n6_K8",
@@ -9208,7 +9411,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n6_K16",
@@ -9228,7 +9432,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n6_K32",
@@ -9248,7 +9453,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n6_K64",
@@ -9268,7 +9474,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n6_K128",
@@ -9288,7 +9495,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n6_K256",
@@ -9308,7 +9516,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n6_K512",
@@ -9328,7 +9537,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "rex_Ld5_n8_K1",
@@ -9348,7 +9558,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n8_K2",
@@ -9368,7 +9579,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n8_K4",
@@ -9388,7 +9600,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n8_K8",
@@ -9408,7 +9621,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n8_K16",
@@ -9428,7 +9642,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n8_K32",
@@ -9448,7 +9663,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n8_K64",
@@ -9468,7 +9684,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n8_K128",
@@ -9488,7 +9705,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n8_K256",
@@ -9508,7 +9726,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n8_K512",
@@ -9528,7 +9747,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "rex_Ld5_n12_K1",
@@ -9548,7 +9768,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n12_K2",
@@ -9568,7 +9789,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n12_K4",
@@ -9588,7 +9810,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n12_K8",
@@ -9608,7 +9831,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n12_K16",
@@ -9628,7 +9852,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n12_K32",
@@ -9648,7 +9873,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n12_K64",
@@ -9668,7 +9894,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n12_K128",
@@ -9688,7 +9915,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n12_K256",
@@ -9708,7 +9936,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n12_K512",
@@ -9728,7 +9957,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "rex_Ld5_n16_K1",
@@ -9748,7 +9978,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n16_K2",
@@ -9768,7 +9999,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n16_K4",
@@ -9788,7 +10020,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n16_K8",
@@ -9808,7 +10041,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n16_K16",
@@ -9828,7 +10062,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n16_K32",
@@ -9848,7 +10083,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n16_K64",
@@ -9868,7 +10104,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n16_K128",
@@ -9888,7 +10125,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n16_K256",
@@ -9908,7 +10146,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n16_K512",
@@ -9928,7 +10167,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "rex_Ld5_n24_K1",
@@ -9948,7 +10188,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n24_K2",
@@ -9968,7 +10209,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n24_K4",
@@ -9988,7 +10230,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n24_K8",
@@ -10008,7 +10251,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n24_K16",
@@ -10028,7 +10272,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n24_K32",
@@ -10048,7 +10293,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n24_K64",
@@ -10068,7 +10314,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n24_K128",
@@ -10088,7 +10335,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "orex_Ld5_n24_K256",
@@ -10108,7 +10356,8 @@
     "defect_size": 5,
     "time_slice": 15,
     "space_slice": 12
-   }
+   },
+   "leftover": true
   },
   {
    "name": "class_Ld5_n3_K2",
@@ -10129,7 +10378,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n3_K4",
@@ -10150,7 +10400,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n3_K8",
@@ -10171,7 +10422,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n3_K16",
@@ -10192,7 +10444,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n3_K32",
@@ -10213,7 +10466,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n3_K64",
@@ -10234,7 +10488,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n3_K128",
@@ -10255,7 +10510,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n3_K256",
@@ -10276,7 +10532,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n3_K512",
@@ -10297,7 +10554,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n4_K2",
@@ -10318,7 +10576,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n4_K4",
@@ -10339,7 +10598,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n4_K8",
@@ -10360,7 +10620,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n4_K16",
@@ -10381,7 +10642,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n4_K32",
@@ -10402,7 +10664,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n4_K64",
@@ -10423,7 +10686,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n4_K128",
@@ -10444,7 +10708,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n4_K256",
@@ -10465,7 +10730,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n4_K512",
@@ -10486,7 +10752,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n6_K2",
@@ -10507,7 +10774,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n6_K4",
@@ -10528,7 +10796,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n6_K8",
@@ -10549,7 +10818,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n6_K16",
@@ -10570,7 +10840,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n6_K32",
@@ -10591,7 +10862,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n6_K64",
@@ -10612,7 +10884,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n6_K128",
@@ -10633,7 +10906,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n6_K256",
@@ -10654,7 +10928,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n6_K512",
@@ -10675,7 +10950,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n8_K2",
@@ -10696,7 +10972,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n8_K4",
@@ -10717,7 +10994,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n8_K8",
@@ -10738,7 +11016,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n8_K16",
@@ -10759,7 +11038,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n8_K32",
@@ -10780,7 +11060,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n8_K64",
@@ -10801,7 +11082,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n8_K128",
@@ -10822,7 +11104,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n8_K256",
@@ -10843,7 +11126,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n8_K512",
@@ -10864,7 +11148,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n12_K2",
@@ -10885,7 +11170,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n12_K4",
@@ -10906,7 +11192,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n12_K8",
@@ -10927,7 +11214,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n12_K16",
@@ -10948,7 +11236,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n12_K32",
@@ -10969,7 +11258,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n12_K64",
@@ -10990,7 +11280,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n12_K128",
@@ -11011,7 +11302,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n12_K256",
@@ -11032,7 +11324,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n12_K512",
@@ -11053,7 +11346,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n16_K2",
@@ -11074,7 +11368,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n16_K4",
@@ -11095,7 +11390,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n16_K8",
@@ -11116,7 +11412,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n16_K16",
@@ -11137,7 +11434,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n16_K32",
@@ -11158,7 +11456,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n16_K64",
@@ -11179,7 +11478,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n16_K128",
@@ -11200,7 +11500,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n16_K256",
@@ -11221,7 +11522,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n24_K2",
@@ -11242,7 +11544,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n24_K4",
@@ -11263,7 +11566,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n24_K8",
@@ -11284,7 +11588,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n24_K16",
@@ -11305,7 +11610,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n24_K32",
@@ -11326,7 +11632,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "class_Ld5_n24_K64",
@@ -11347,7 +11654,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/class_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n3_K2",
@@ -11368,7 +11676,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n3_K4",
@@ -11389,7 +11698,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n3_K8",
@@ -11410,7 +11720,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n3_K16",
@@ -11431,7 +11742,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n3_K32",
@@ -11452,7 +11764,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n3_K64",
@@ -11473,7 +11786,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n3_K128",
@@ -11494,7 +11808,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n3_K256",
@@ -11515,7 +11830,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n3_K512",
@@ -11536,7 +11852,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n4_K2",
@@ -11557,7 +11874,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n4_K4",
@@ -11578,7 +11896,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n4_K8",
@@ -11599,7 +11918,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n4_K16",
@@ -11620,7 +11940,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n4_K32",
@@ -11641,7 +11962,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n4_K64",
@@ -11662,7 +11984,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n4_K128",
@@ -11683,7 +12006,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n4_K256",
@@ -11704,7 +12028,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n4_K512",
@@ -11725,7 +12050,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "trex-res_Ld5_n6_K1",
@@ -11746,7 +12072,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n6_K2",
@@ -11767,7 +12094,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n6_K4",
@@ -11788,7 +12116,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n6_K8",
@@ -11809,7 +12138,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n6_K16",
@@ -11830,7 +12160,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n6_K32",
@@ -11851,7 +12182,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n6_K64",
@@ -11872,7 +12204,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n6_K128",
@@ -11893,7 +12226,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n6_K256",
@@ -11914,7 +12248,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n6_K512",
@@ -11935,7 +12270,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "trex-res_Ld5_n8_K1",
@@ -11956,7 +12292,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n8_K2",
@@ -11977,7 +12314,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n8_K4",
@@ -11998,7 +12336,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n8_K8",
@@ -12019,7 +12358,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n8_K16",
@@ -12040,7 +12380,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n8_K32",
@@ -12061,7 +12402,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n8_K64",
@@ -12082,7 +12424,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n8_K128",
@@ -12103,7 +12446,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n8_K256",
@@ -12124,7 +12468,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n8_K512",
@@ -12145,7 +12490,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "trex-res_Ld5_n12_K1",
@@ -12166,7 +12512,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n12_K2",
@@ -12187,7 +12534,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n12_K4",
@@ -12208,7 +12556,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n12_K8",
@@ -12229,7 +12578,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n12_K16",
@@ -12250,7 +12600,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n12_K32",
@@ -12271,7 +12622,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n12_K64",
@@ -12292,7 +12644,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n12_K128",
@@ -12313,7 +12666,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n12_K256",
@@ -12334,7 +12688,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "trex-res_Ld5_n16_K1",
@@ -12355,7 +12710,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n16_K2",
@@ -12376,7 +12732,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n16_K4",
@@ -12397,7 +12754,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n16_K8",
@@ -12418,7 +12776,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n16_K16",
@@ -12439,7 +12798,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n16_K32",
@@ -12460,7 +12820,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n16_K64",
@@ -12481,7 +12842,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n16_K128",
@@ -12502,7 +12864,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "trex-res_Ld5_n24_K1",
@@ -12523,7 +12886,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n24_K2",
@@ -12544,7 +12908,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n24_K4",
@@ -12565,7 +12930,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n24_K8",
@@ -12586,7 +12952,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n24_K16",
@@ -12607,7 +12974,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n24_K32",
@@ -12628,7 +12996,8 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
    "name": "res_Ld5_n24_K64",
@@ -12649,17 +13018,18 @@
     "time_slice": 15,
     "space_slice": 12
    },
-   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt"
+   "field": "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld5_b6p4/residual_pg66258520/cnf_checkpoint.pt",
+   "leftover": true
   },
   {
-   "name": "orex_n4_K77_h1_ext2",
+   "name": "orex_n4_K77_h1_ext3",
    "method": "orex",
    "n_rep": 4,
    "K": 77,
    "h": 1,
    "nodes": 1,
    "ladder": "ladders/30x4_Ld3_n4.json",
-   "init_from": "phaseC_30x4/exports/orex_n4_K77_h1_ext1",
+   "init_from": "scaling_30x4/exports/orex_n4_K77_h1_ext2",
    "equil": 0,
    "thermal": 0,
    "s_per_step": 1.47,
@@ -12668,14 +13038,14 @@
    "steps_target": 10000000
   },
   {
-   "name": "class_n4_K24_h1_ext2",
+   "name": "class_n4_K24_h1_ext3",
    "method": "class",
    "n_rep": 4,
    "K": 24,
    "h": 1,
    "nodes": 1,
    "ladder": "ladders/30x4_Ld3_n4_pinn_class.json",
-   "init_from": "phaseC_30x4/exports/class_n4_K24_h1_ext1",
+   "init_from": "scaling_30x4/exports/class_n4_K24_h1_ext2",
    "equil": 0,
    "thermal": 0,
    "s_per_step": 1.51,
@@ -12684,14 +13054,14 @@
    "steps_target": 10000000
   },
   {
-   "name": "res_n4_K13_h1_ext2",
+   "name": "res_n4_K13_h1_ext3",
    "method": "res",
    "n_rep": 4,
    "K": 13,
    "h": 1,
    "nodes": 1,
    "ladder": "ladders/30x4_Ld3_n4_pinn_reseta.json",
-   "init_from": "phaseC_30x4/exports/res_n4_K13_h1_ext1",
+   "init_from": "scaling_30x4/exports/res_n4_K13_h1_ext2",
    "equil": 0,
    "thermal": 0,
    "s_per_step": 1.32,
@@ -12711,27 +13081,29 @@
    "s_per_step": 1.0,
    "A_pred": 0.506,
    "fallback": {
-    "name": "rex_n24_restart",
-    "init_from": "phaseC_30x4/exports/rex_n20",
-    "equil": 1000
+    "name": "rex_n24_restart_ext1",
+    "init_from": "scaling_30x4/exports/rex_n24_restart",
+    "equil": 0,
+    "thermal": 0
    },
    "until_deadline": true,
    "steps_target": 10000000
   },
   {
-   "name": "trex-res_n11",
+   "name": "trex-res_n11_ext1",
    "method": "trex-res",
    "n_rep": 11,
    "K": 1,
    "h": null,
    "nodes": 3,
    "ladder": "ladders/30x4_Ld3_n11_pinn_reseta.json",
-   "init_from": "phaseC_30x4/exports/trex-res_n12",
-   "equil": 1000,
+   "init_from": "scaling_30x4/exports/trex-res_n11",
+   "equil": 0,
    "s_per_step": 1.05,
    "A_pred": 0.51,
    "until_deadline": true,
-   "steps_target": 10000000
+   "steps_target": 10000000,
+   "thermal": 0
   }
  ]
 }

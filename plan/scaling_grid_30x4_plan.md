@@ -4,7 +4,7 @@ Goal: the scaling of the work W and of the swap acceptance A of O-REX and NEO-RE
 class) with the protocol length K, the number of replicas n and the defect size L_d, at 30^4, beta 6.4,
 patch h1. No tau_int in the grid: a usable tau needs tens of thousands of steps per point, out of reach for
 ~610 points. The tau comparison is made at a fixed acceptance A = 0.50 by the five chains of the section
-"Tau chains at A = 0.50", in the same job.
+"Tau chains at A = 0.50", in the same two jobs.
 
 Phase C cannot answer this: its K scan is only at n4 (4 values over a factor 4), its n scan only at the central
 K, and 63 of its 112 runs repeat h2-h4, which have the same W as h1 within 4%.
@@ -55,8 +55,8 @@ REX Lambda at L_d = 2, 3 from the REX swaps of the PG trainings, at L_d = 4, 5 f
 
 ## Points per L_d (model)
 
-`plan/scaling_grid_30x4.py` (numpy, seconds) gives the lists below and the run list
-`plan/scaling_grid_30x4_runs.json` (`--json`).
+`plan/scaling_grid_30x4.py` (numpy, seconds) gives the lists below and the run lists of the two jobs
+`plan/scaling_grid_30x4_runs_{a,b}.json` (`--split --json`, Budget).
 
 L_d = 2: 112 points
 
@@ -94,8 +94,8 @@ L_d = 5: 190 points
 
 ## One point
 
-- **Steps**: the same number of measured steps for every point, the largest that fits the budget: 1200-1400 on
-  76 nodes in 22 h, depending on the time per step at L_d = 2, 4, 5 (Budget). Precision from the blocked errors of W in phase C (relative error per sqrt(step)
+- **Steps**: the same number of measured steps for every point: 1400 (Budget; what fitted 76 nodes in 22 h with
+  the time per step of L_d = 3, 1200 with the K term scaled by the patch volume). Precision from the blocked errors of W in phase C (relative error per sqrt(step)
   0.34-0.72 for O-REX/NEO-REX at A 0.2-0.7, 1.15 for residual n8 K8): ~1-2% on W at A <= 0.7, ~3% near
   A = 0.9.
 - **Start**: the first run of each chain piece from cold links with 2000 thermalization steps; every next run
@@ -112,43 +112,54 @@ L_d = 5: 190 points
   (Before the job, 3): today n4 K6 runs at 1.84 s, n4 K9 at 2.09 s.
 - Nodes per point: one replica per GPU, ceil(n / 4) nodes (n3, n4: 1; n6, n8: 2; n12: 3; n16: 4; n24: 6).
 
-## Budget: one 88-node job in Roberto's queue (24 h)
+## Budget: two 65-node jobs in sequence in Roberto's queue
+
+Roberto's queue takes at most 65 nodes per job, and the second job starts only when the first ends
+(`sbatch --dependency=afterany`). Both in the campaign `scaling_30x4`:
+
+| job | time | 12 nodes | 53 nodes | grid ends (dry run) |
+|---|---|---|---|---|
+| A, `job/bprod_scaling_a.sh` | 24 h | the five tau chains, until the deadline | grid at L_d = 4, 5 (370 points, 963 node-h) | 19.8 h |
+| B, `job/bprod_scaling_b.sh` | 12 h | the tau chains again, from the exports of A | grid at L_d = 2, 3 (243 points, 393 node-h), then whatever A left | 8.3 h |
 
 - **Chains.** One chain per (L_d, method, n) on a fixed node set: its K list in increasing order, the first run
   from cold with the long thermalization, every next run from the export of the previous one. A chain longer
-  than half the target is split in two at the K that balances the halves (94 pieces), each half with its own
-  long thermalization.
-- **Same number of steps for every point**, no extensions. The common number is the largest whose schedule ends
-  in **22 h** (2 h margin under the 24 h for wrong time estimates).
-- The scheduler starts the longest pieces first; a run starts only if its predicted time fits before the
-  deadline, so no point is cut short: it either has all its steps or is left for the next job.
-- 12 of the 88 nodes go to the tau chains at A = 0.50 for the whole job (next section): the grid runs on 76.
+  than 11 h is split in two at the K that balances the halves (94 pieces), each half with its own long
+  thermalization. The scheduler starts the longest pieces first; a run starts only if its predicted time fits
+  before the deadline, so no point is cut short.
+- **Same number of steps for every point**, no extensions: **1400**, the number of the one-job plan (76 nodes,
+  22 h); the grid runs are the same 613 as there, split by L_d (`plan/scaling_grid_30x4.py --steps 1400 --split
+  --json plan/scaling_grid_30x4_runs.json` writes `_runs_a.json`, `_runs_b.json`).
+- **Why this split.** The tau chains hold their job until the deadline, so the job with them (both, here) should
+  carry as much grid as fits: A takes the heavy L_d = 4, 5. B is short (12 h): its own grid ends at ~8.5 h (the
+  longest piece, class L_d = 2 n3) and its tau chains stop with the job.
+- **What A leaves goes to B.** The list of B carries the grid runs of A (`leftover`): B skips those A completed
+  (or completed as `<run>_r2`), resumes a run A stopped at the deadline, starts the ones A had no time for, each
+  chain from the last export A left. With the time per step of L_d = 3 nothing is left; with the K term
+  scaled by the patch volume ((L_d + 4)/7)^3 the grid of A would need 25.2 h (longest piece class L_d = 5 n3,
+  half, 16.5 h): the last ~2 h of it move to B, which has the room (53 nodes from ~8.5 h to 11.3 h, and the
+  nodes its own chains leave free).
+- Cost: 65 x 24 + 65 x 12 = 2340 node-h (the one 88-node job: 2112).
 
-One job, 76 nodes for the grid, 22 h:
-
-| time per step at L_d = 2, 4, 5 | steps per point | node-h L_d = 2, 3, 4, 5 | node-h of the grid | schedule ends | use | longest piece |
-|---|---|---|---|---|---|---|
-| as L_d = 3 | **1400** | 155, 238, 439, 524 | 1356 | 21.1 h | 85% | class L_d = 2 n3, 8.5 h |
-| K term scaled with the patch volume ((L_d + 4)/7)^3 | **1200** | 124, 188, 442, 613 | 1367 | 20.9 h | 86% | class L_d = 5 n3 (half), 14.9 h |
-
-The check run decides between the two (Before the job, 5). The first estimate of ~4000 steps per point assumed
-~140 points per L_d at L_d = 4, 5; the PG trainings put the n windows there up to n24 (6 nodes per point) with K
-up to 512 for most n.
-
-## Tau chains at A = 0.50 (same job, 12 nodes)
+## Tau chains at A = 0.50 (both jobs, 12 nodes)
 
 Goal: C x 2 tau_int(Q^2) of the five methods at h1 at the same acceptance, A = 0.50 (the comparison is made at
-fixed A), with the errors brought from 9-15% to ~6-8%. A = 0.50 is the only acceptance where all five sit at
+fixed A), with the errors brought from 9-15% to ~5-6%. A = 0.50 is the only acceptance where all five sit at
 the same A (0.505-0.51); at 20-30% the class flow repeats its inverse eagerly at every step (n4 K6, K9, n3 K15:
 v_NF 3-7e-2 instead of 3.4e-3) and TREX, which moves A only through n, has no n at the target.
 
-| run | A | measured now | C x 2 tau now | start | nodes | s/step | measured in 22 h | total | error after |
+| run | A | measured now | C x 2 tau now | start in A | nodes | s/step | measured in A + B (~34 h) | total | error after |
 |---|---|---|---|---|---|---|---|---|---|
-| orex_n4_K77_h1 | 0.507 | 30.1k | 863 +- 96 | export of `_ext1` | 1 | 1.47 | ~53k | ~84k | ~6.7% |
-| class_n4_K24_h1 | 0.509 | 29.2k | 968 +- 110 | export of `_ext1` | 1 | 1.51 | ~52k | ~81k | ~6.8% |
-| res_n4_K13_h1 | 0.505 | 26.3k | 652 +- 78 | export of `_ext1` | 1 | 1.32 | ~60k | ~86k | ~6.6% |
-| rex_n24 | 0.506 | 43.5k | 1341 +- 125 | resume checkpoint, else export of rex_n20 + 1000 equilibration steps | 6 | 1.00 | ~77k | ~121k | ~5.6% |
-| trex-res_n11 | ~0.51 (model) | - | - | export of trex-res_n12, 1000 equilibration steps | 3 | ~1.03 | ~75k | ~75k | ~7.5% |
+| orex_n4_K77_h1 | 0.507 | 30.1k | 863 +- 96 | export of `_ext1` | 1 | 1.47 | ~83k | ~113k | ~5.7% |
+| class_n4_K24_h1 | 0.509 | 29.2k | 968 +- 110 | export of `_ext1` | 1 | 1.51 | ~81k | ~110k | ~5.8% |
+| res_n4_K13_h1 | 0.505 | 26.3k | 652 +- 78 | export of `_ext1` | 1 | 1.32 | ~93k | ~119k | ~5.6% |
+| rex_n24 | 0.506 | 43.5k | 1341 +- 125 | resume checkpoint, else export of rex_n20 + 1000 equilibration steps | 6 | 1.00 | ~122k | ~166k | ~4.8% |
+| trex-res_n11 | ~0.51 (model) | - | - | export of trex-res_n12, 1000 equilibration steps | 3 | ~1.05 | ~116k | ~116k | ~6.0% |
+
+- Job A: until its deadline (~23 h of running); job B: each chain goes on from the export it left in A
+  (`<run>_ext3` for the n4 runs, `trex-res_n11_ext1`), without equilibration; rex_n24 resumes again from its
+  checkpoint (or, if A had to restart it, continues `rex_n24_restart` as `rex_n24_restart_ext1`); ~11 h. A
+  chain whose export is missing in B is not started (logged).
 
 - s/step from the phase-C log (steps over hours of each run, start-up included). Errors scaled as
   1/sqrt(steps) from the phase-C errors (Gamma method, tau at window 1500); TREX n11 from trex-res_n12 (15% at
@@ -188,8 +199,11 @@ v_NF 3-7e-2 instead of 3.4e-3) and TREX, which moves A only through n, has no n 
    the run list; a run of a chain (`chain`, `order`) starts after the one before it, on its nodes, from its
    export; `until_deadline` runs for the tau chains (from phase-C exports, or the resume of rex_n24); replicas
    spread evenly over the nodes (n11 -> 4 + 4 + 3 GPUs); a failed run is tried once more on other nodes; plan
-   keys priority, start_only_if_fits, extensions. Job `job/bprod_scaling.sh`. Dry run: all 618 runs start, the
-   grid ends at ~20 h.
+   keys priority, start_only_if_fits, extensions. Two jobs in sequence: `leftover` runs (skipped if done, also
+   as `_r2`; resumed if stopped; the chain from the last export), a run whose `init_from` export is missing is
+   not started (checked on fake campaign files). Jobs `job/bprod_scaling_a.sh`, `job/bprod_scaling_b.sh`. Dry
+   runs: all 375 runs of A start, its grid ends at 19.8 h; all 248 of B (leftovers taken as done), grid at
+   8.3 h.
 5. **Debug rehearsal of the scheduler** (job 66306685, 8 nodes, cold runs of 30 steps): rex L_d = 2 n3 K1 ->
    orex K2 and residual L_d = 4 n4 K2 -> K4 (chains: the second run from the export of the first, on the same
    node), class L_d = 3 n4 K2, TREX residual n11 on 3 nodes with 4 + 4 + 3 GPUs (swap acceptance ~0.5 in its
@@ -200,7 +214,7 @@ v_NF 3-7e-2 instead of 3.4e-3) and TREX, which moves A only through n, has no n 
    (`neoqcd_fields/30x4_Ld{2,4,5}_b6p4/{class,residual}_pg*`), checked for a+rX before the job. Code, ladders,
    plan and run list go through git (main).
 7. **Instructions for Roberto**: `plan/scaling_grid_30x4_README.md` (pull, checks on his exports and the rex_n24
-   resume checkpoint, permissions, submission, outputs). The scheduler keeps only the last export of each chain
+   resume checkpoint, permissions, submission of A and of B after A, outputs). The scheduler keeps only the last export of each chain
    (~6 TB at the end instead of ~38 TB).
 8. **Tau chains** (done in the run list): PINN ladder n11 (`neoqcd.ladder.optimal_ladder` on the stored
    profile, which gives the n3-n12 files exactly); in the scheduler, the extension of a phase-C run from its export until the

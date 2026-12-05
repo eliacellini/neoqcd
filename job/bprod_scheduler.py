@@ -27,6 +27,11 @@ campaign (`resume_campaign`, in its own output directory; `fallback` if it has n
 starts only if its predicted time fits before the deadline), "extensions": false. A run that fails is tried
 once more on other nodes (`<run>_r2`).
 
+Jobs in sequence on one campaign (scaling grid: A, then B): a run of A in the list of B carries `leftover`;
+B skips it if A completed it (or its retry `<run>_r2`), resumes it if A stopped it at the deadline, starts it
+otherwise, and its chain goes on from the last export A left. A run whose `init_from` export is missing is not
+started (its `fallback`, if any, instead). A dry run takes the leftovers as done.
+
 Each run stops by itself before the end of the job (--max-run-minutes) and keeps a resume checkpoint
 (--save-resume). Run again with the same --campaign: finished runs are skipped, stopped ones continue with
 --resume, the others start as above. The resume checkpoint of a run that completed all its steps is removed
@@ -129,7 +134,8 @@ class Scheduler:
         self.port = 21000
         self.job = os.environ.get("SLURM_JOB_ID", "dry")
         only = set(args.only.split(",")) if args.only else None
-        self.pending = [r for r in plan["runs"] if only is None or r["name"] in only]
+        self.pending = [r for r in plan["runs"] if (only is None or r["name"] in only)
+                        and not (args.dry_run and r.get("leftover"))]
         for i, r in enumerate(self.pending):
             if args.rehearsal:  # tests: no exports or resumes of other campaigns, no runs until the deadline
                 r = {k: v for k, v in r.items() if k not in ("init_from", "resume_campaign", "until_deadline",
@@ -218,7 +224,18 @@ class Scheduler:
                 "meta": self.campaign_dir / name / "bprod_run.json"}
 
     def status(self, run: dict) -> tuple[str, dict]:
-        """done, stopped (resume checkpoint, steps left) or new."""
+        """done, stopped (resume checkpoint, steps left) or new; a run that an earlier job completed as its retry
+        (<run>_r2) is done. For a done run, saved["export"] is the export it left."""
+        state, saved = self.state_of(run)
+        if state != "done" and not run.get("retry_of"):
+            retry = dict(run, name=f"{run['name']}_r2", retry_of=run["name"])
+            if self.state_of(retry)[0] == "done":
+                return "done", {"export": str(self.paths(retry)["export"])}
+        if state == "done":
+            saved = {**saved, "export": str(self.paths(run)["export"])}
+        return state, saved
+
+    def state_of(self, run: dict) -> tuple[str, dict]:
         p = self.paths(run)
         saved = json.loads(p["meta"].read_text()) if p["meta"].is_file() else None
         if saved is None:
@@ -323,14 +340,19 @@ class Scheduler:
             fallback.update(run.get("fallback", {}))
             self.log(f"{run['name']}: no resume checkpoint in {p['resume']}, starts as {fallback['name']}")
             run = fallback
+        if run.get("init_from") and not self.args.dry_run \
+                and not (Path(self.external(run["init_from"])) / "DONE").is_file():
+            self.log(f"{run['name']}: no export in {self.external(run['init_from'])}, not started")
+            self.skipped = getattr(self, "skipped", []) + [run["name"]]
+            return True   # handled: off the list
         return self.start(run)
 
     def start(self, run: dict, resume: bool = False) -> bool:
         state, saved = ("stopped", {"equil_steps": 0}) if resume else self.status(run)
         if state == "done":
             self.log(f"skip {run['name']}: done")
-            if run.get("chain") and (self.paths(run)["export"] / "DONE").is_file():
-                self.chain_export[run["chain"]] = str(self.paths(run)["export"])
+            if run.get("chain") and (Path(saved["export"]) / "DONE").is_file():
+                self.chain_export[run["chain"]] = saved["export"]
                 self.chain_started.add(run["chain"])
             return True
         nodes, init = self.choose(run)
@@ -575,11 +597,11 @@ def main(argv=None) -> int:
                         help="once every run has started, free nodes continue completed runs if this much time is left")
     parser.add_argument("--dry-run", action="store_true", help="simulate the runs with their predicted times")
     parser.add_argument("--dry-run-nodes", type=int, default=None, help="nodes of a dry run (default: the plan's)")
-    parser.add_argument("--dry-run-hours", type=float, default=24.0)
+    parser.add_argument("--dry-run-hours", type=float, default=None, help="default: job_hours of the run list")
     args = parser.parse_args(argv)
     plan = json.loads((ROOT / args.runs).read_text())
     nodes = _job_nodes(args.dry_run, args.dry_run_nodes or plan["nodes"])
-    deadline = _job_deadline(args.margin_minutes, args.dry_run, args.dry_run_hours)
+    deadline = _job_deadline(args.margin_minutes, args.dry_run, args.dry_run_hours or plan.get("job_hours", 24.0))
     return Scheduler(args, plan, nodes, deadline).run()
 
 

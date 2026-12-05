@@ -11,8 +11,13 @@ Time per step: phase-C fits at h1, L_d = 3, the same for every L_d (the PG train
 for L_d = 2-5); --ld-volume scales the K term with the patch volume: at h1 the patch is (L_d + 4)^3 x 4 sites
 ((L_d + 2 + 2h)^3 (2h + 2), which gives the counted v of h0-h4 at L_d = 3), a factor ((L_d + 4) / 7)^3.
 
+Two jobs of 65 nodes in sequence (--split, with --steps 1400 as the one-job plan): job A (24 h) runs the tau
+chains on 12 nodes and the grid at L_d = 4, 5 on 53; job B (12 h, starts when A ends) continues the tau chains
+from the exports of A, runs the grid at L_d = 2, 3 and whatever A left (runs marked `leftover`).
+
 Usage: python plan/scaling_grid_30x4.py [--nodes 76] [--hours 22] [--ladders DIR] [--json OUT] [--ld-volume]
-numpy only, seconds on the Mac.
+           [--steps N] [--split]
+numpy only, seconds on the Mac. With --split, --json OUT writes OUT_a.json and OUT_b.json.
 """
 from __future__ import annotations
 
@@ -61,6 +66,28 @@ TAU_RUNS = [
 ]
 for _run in TAU_RUNS:
     _run.update(until_deadline=True, steps_target=10_000_000)
+# Roberto's queue takes at most 65 nodes per job: two jobs, B after the end of A (sbatch --dependency=afterany)
+CAMPAIGN = "scaling_30x4"
+JOB_NODES, TAU_NODES = 65, 12
+SPLIT = {"a": {"lds": (4, 5), "job_hours": 24.0}, "b": {"lds": (2, 3), "job_hours": 12.0}}
+
+
+def tau_runs_b() -> list:
+    """The tau chains in job B: each goes on from the export it left in job A (same campaign), without
+    equilibration; rex_n24 resumes again from its checkpoint (kept: the run never completes), or continues the
+    restart from rex_n20 if A had to start it that way."""
+    out = []
+    for run in TAU_RUNS:
+        run = dict(run)
+        if run.get("resume_campaign"):
+            run["fallback"] = {"name": "rex_n24_restart_ext1", "init_from": f"{CAMPAIGN}/exports/rex_n24_restart",
+                               "equil": 0, "thermal": 0}
+        else:
+            stem, _, k = run["name"].rpartition("_ext")
+            name = f"{stem}_ext{int(k) + 1}" if stem else f"{run['name']}_ext1"
+            run.update(name=name, init_from=f"{CAMPAIGN}/exports/{run['name']}", equil=0, thermal=0)
+        out.append(run)
+    return out
 
 
 def acceptance(w: float) -> float:
@@ -192,8 +219,8 @@ def largest_steps(chains: list, nodes: int, target_s: float) -> tuple[int, list,
     return lo, items, end, used
 
 
-def run_list(items: list, steps: int) -> dict:
-    """The run list of job/bprod_scheduler.py: the grid in chains, then the tau chains."""
+def grid_runs(items: list, steps: int) -> list:
+    """The grid runs of job/bprod_scheduler.py, in chains."""
     runs = []
     for p in items:
         ld, m, n = p["ld"], p["method"], p["n"]
@@ -208,7 +235,40 @@ def run_list(items: list, steps: int) -> dict:
             if m != "orex":
                 run["field"] = f"{FIELDS}/30x4_Ld{ld}_b6p4/{FIELD[ld][m == 'res']}/cnf_checkpoint.pt"
             runs.append(run)
-    return {**PLAN, "runs": runs + [dict(r) for r in TAU_RUNS]}
+    return runs
+
+
+def run_list(items: list, steps: int) -> dict:
+    """The run list of the one-job plan: the grid in chains, then the tau chains."""
+    return {**PLAN, "runs": grid_runs(items, steps) + [dict(r) for r in TAU_RUNS]}
+
+
+def split_lists(items: list, steps: int) -> tuple[dict, dict]:
+    """The run lists of jobs A and B. B carries the grid runs of A as `leftover`: the scheduler skips those
+    that A completed and runs the others (not started, or stopped at the deadline: resumed)."""
+    plans = {}
+    for job, spec in SPLIT.items():
+        own = grid_runs([p for p in items if p["ld"] in spec["lds"]], steps)
+        plans[job] = {**PLAN, "nodes": JOB_NODES, "job_hours": spec["job_hours"], "runs": own}
+    #   ,_,
+    #  (O,O)   job B: what job A left, then its own chains
+    #  (   )
+    #  -"-"-
+    leftover = [dict(r, leftover=True) for r in plans["a"]["runs"]]
+    plans["a"]["runs"] = plans["a"]["runs"] + [dict(r) for r in TAU_RUNS]
+    plans["b"]["runs"] = plans["b"]["runs"] + leftover + tau_runs_b()
+    return plans["a"], plans["b"]
+
+
+def split_summary(items: list) -> None:
+    for job, spec in SPLIT.items():
+        part = [p for p in items if p["ld"] in spec["lds"]]
+        end, used = makespan(part, JOB_NODES - TAU_NODES)
+        longest = max(part, key=lambda p: p["seconds"])
+        print(f"job {job} ({JOB_NODES} nodes, {spec['job_hours']:.0f} h): tau chains on {TAU_NODES} nodes, grid L_d "
+              f"{', '.join(map(str, spec['lds']))} on {JOB_NODES - TAU_NODES}: ends at {end / 3600:.1f} h, "
+              f"{used / 3600:.0f} node-h, longest piece {longest['method']} L_d {longest['ld']} n{longest['n']} "
+              f"({longest['seconds'] / 3600:.1f} h)")
 
 
 def main(argv=None) -> int:
@@ -218,10 +278,16 @@ def main(argv=None) -> int:
     ap.add_argument("--ladders", default=str(Path(__file__).resolve().parents[1] / "ladders"))
     ap.add_argument("--json", default=None, help="write the run list here")
     ap.add_argument("--ld-volume", action="store_true", help="K term of s/step scaled with the patch volume")
+    ap.add_argument("--steps", type=int, default=None, help="measured steps per point (default: the largest that fits)")
+    ap.add_argument("--split", action="store_true", help="two jobs of 65 nodes in sequence (A, then B)")
     args = ap.parse_args(argv)
     target = 3600.0 * args.hours
     chains, dropped = build(Path(args.ladders), args.ld_volume)
-    steps, items, end, used = largest_steps(chains, args.nodes, target)
+    if args.steps:
+        steps, items = args.steps, pieces(chains, args.steps, target)
+        end, used = makespan(items, args.nodes)
+    else:
+        steps, items, end, used = largest_steps(chains, args.nodes, target)
 
     lam = lambda_eff(Path(args.ladders))
     print("Lambda_eff (O-REX, class, residual):")
@@ -252,7 +318,15 @@ def main(argv=None) -> int:
           f"{args.nodes} nodes; {used / 3600:.0f} node-h used of {args.nodes * end / 3600:.0f} "
           f"({100 * used / (args.nodes * end):.0f}%); longest piece {longest['method']} L_d {longest['ld']} "
           f"n{longest['n']} ({longest['seconds'] / 3600:.1f} h)")
-    if args.json:
+    if args.split:
+        split_summary(items)
+    if args.json and args.split:
+        out = Path(args.json)
+        for job, plan in zip("ab", split_lists(items, steps)):
+            path = out.with_name(f"{out.stem}_{job}{out.suffix}")
+            path.write_text(json.dumps(plan, indent=1) + "\n")
+            print(f"run list of job {job}: {path} ({len(plan['runs'])} runs)")
+    elif args.json:
         Path(args.json).write_text(json.dumps(run_list(items, steps), indent=1) + "\n")
         print(f"run list: {args.json}")
     return 0
