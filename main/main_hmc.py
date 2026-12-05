@@ -110,6 +110,17 @@ block extents and the translation are part of the resume key (older checkpoints 
 HMC); the checkpoint stores the state of the "luscher"/"odometer" sequence (extra.dd_state), so a
 resumed run is bitwise the uninterrupted one.
 
+Clover (Wilson): --csw C (default 0: plain Wilson, the run is bitwise as before) adds the
+Sheikholeslami-Wohlert term with coefficient c_sw (neoqcd.fermions.clover, openQCD's traditional
+SW term, isw = 0; D = 1 + T - kappa H with T = i kappa c_sw sum_{mu<nu} sigma_{mu nu} Fhat_{mu nu}):
+CloverHamiltonian, the even-odd pseudofermion phi^dagger (D_hat^dagger D_hat)^-1 phi with
+D_hat = A_ee - kappa^2 H_eo A_oo^-1 H_oe on the outer level, and the small determinant
+S_det = -2 log|det A_oo| (local, no solve) on the gauge level with the gauge action. Reference
+torch path only: --fast, --kernel, --md-kernels, --kappa-heavy and --dd-blocks are refused (the
+half-lattice operator and the fused kernels are c_sw = 0 only). --exact-logdet measures the clover
+log det(D^dagger D). c_sw is part of the resume key (checkpoints without it count as c_sw = 0) and
+of run_meta.json ("run"."clover"); the default --out name gets _csw<C>.
+
 Convergence (Wilson, and staggered with --fast): every solve is checked on its true relative residual
 (neoqcd.fermions.pseudofermion, convergence policy); --on-unconverged raise (default) | warn |
 ignore. `max_residual` is the largest true relative residual of the solves of the trajectory
@@ -243,6 +254,9 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--fermions", choices=("wilson", "staggered", "none"), default="wilson")
     p.add_argument("--time-sign", type=float, default=-1.0, choices=(-1.0, 1.0),
                    help="Fermion boundary phase in time: -1 antiperiodic, +1 periodic.")
+    p.add_argument("--csw", type=float, default=0.0,
+                   help="Wilson: Sheikholeslami-Wohlert coefficient c_sw (openQCD convention; default 0 = plain "
+                        "Wilson). Reference path only (module doc, Clover).")
     p.add_argument("--batch", type=int, default=1, help="Independent chains B, run as one batch.")
     p.add_argument("--tau", type=float, default=1.0, help="Trajectory length.")
     p.add_argument("--n-steps", type=int, default=10, help="Outer integrator steps per trajectory.")
@@ -385,6 +399,7 @@ def validate_args(args):
             raise SystemExit("--kappa is for --fermions wilson")
     elif args.kappa is not None or args.mass is not None:
         raise SystemExit("--fermions none takes neither --kappa nor --mass")
+    validate_clover(args)
     for name in ("D", "T", "L", "N", "batch", "n_steps", "n_gauge_substeps", "meas_every", "max_iter"):
         if getattr(args, name) < 1:
             raise SystemExit(f"--{name.replace('_', '-')} must be >= 1")
@@ -476,6 +491,35 @@ def validate_args(args):
     if len(integrator) != levels or any(s not in INTEGRATORS for s in integrator):
         raise SystemExit(f"--integrator: {levels} level(s), each one of {INTEGRATORS}")
     args.integrator_levels = integrator
+
+
+def validate_clover(args):
+    """--csw (module doc, Clover): c_sw = 0 is plain Wilson and accepted everywhere; c_sw > 0 needs
+    --fermions wilson on the reference path. Called before the solver-path checks, so that a clover
+    run asking for a fast or fused path gets this message and not another one."""
+    csw = float(args.csw)
+    if not math.isfinite(csw) or csw < 0:
+        raise SystemExit(f"--csw must be finite and >= 0, got {args.csw}")
+    if csw == 0:
+        return
+    if args.fermions != "wilson":
+        raise SystemExit("--csw is for --fermions wilson (the clover term of Wilson quarks)")
+    refused = [("--kernel", args.kernel != "off"), ("--md-kernels", args.md_kernels not in (None, "", "none")),
+               ("--fast", args.fast), ("--kappa-heavy", args.kappa_heavy is not None),
+               ("--dd-blocks", args.dd_blocks is not None)]
+    given = [name for name, on in refused if on]
+    if given:
+        raise SystemExit(f"--csw {csw:g} runs on the reference torch path only: {', '.join(given)} "
+                         "(half-lattice operator, fused kernels, Hasenbusch, DD-HMC) are Wilson c_sw = 0 only")
+
+
+def clover_info(args, ham):
+    """run_meta.json "run"."clover" (None without --csw)."""
+    if not getattr(args, "csw", 0.0):
+        return None
+    return {"csw": float(args.csw), "convention": "openQCD traditional SW term (isw = 0), Fhat with its trace "
+                                                  "(neoqcd.fermions.clover, traceless=False)",
+            "levels": [[[type(t).__name__ for t in terms], n] for terms, n in ham.levels]}
 
 
 def validate_start(args):
@@ -657,6 +701,7 @@ def dd_run_info(args, ham, hmc):
 def default_name(args):
     if args.fermions == "wilson":
         f = f"wilson_k{args.kappa:g}" + ("" if args.kappa_heavy is None else f"_hb{args.kappa_heavy:g}")
+        f += f"_csw{args.csw:g}" if args.csw else ""
     elif args.fermions == "staggered":
         f = f"staggered_m{args.mass:g}"
     else:
@@ -679,6 +724,7 @@ def physics_key(args):
         "kappa": None if args.kappa is None else float(args.kappa),
         "mass": None if args.mass is None else float(args.mass),
         "time_sign": float(args.time_sign),
+        "csw": float(args.csw),
         "kappa_heavy": None if args.kappa_heavy is None else float(args.kappa_heavy),
         "hasenbusch_layout": args.hasenbusch_layout,
         "kernel": args.kernel, "link_layout": args.link_layout,
@@ -962,6 +1008,11 @@ def build_hamiltonian(args, geometry, device=None, md_target=None):
               max_iter=args.max_iter, reuse_guess=args.reuse_guess)
     fast_kw = dict(precision=args.precision, check_every=args.check_every, colour_product=args.colour_product,
                    inner_tol=args.inner_tol, max_outer=args.max_outer)
+    if args.fermions == "wilson" and args.csw:  # reference path only (validate_clover)
+        from neoqcd.fermions.clover import CloverHamiltonian
+        ham = CloverHamiltonian(args.beta, args.kappa, args.csw, geometry, n_gauge_substeps=args.n_gauge_substeps,
+                                on_unconverged=args.on_unconverged, **kw)
+        return ham, ham.fermion
     if args.fermions == "wilson" and args.kappa_heavy is not None:
         sub = {"n_ratio_substeps": args.n_ratio_substeps, "n_gauge_substeps": args.n_gauge_substeps}
         if args.hasenbusch_layout == "nested":
@@ -1030,6 +1081,9 @@ def exact_dimension(args, geometry):
 
 def exact_logdet(args, geometry, U):
     """(B,) exact log det of the fermion weight (module doc of OBS_FIELDS)."""
+    if args.fermions == "wilson" and args.csw:
+        from neoqcd.fermions.clover import log_det_clover_two_flavour
+        return log_det_clover_two_flavour(U, args.kappa, args.csw, geometry, args.time_sign, method="assembled")
     if args.fermions == "wilson":
         from neoqcd.fermions.exact import log_det_two_flavour
         return log_det_two_flavour(U, args.kappa, geometry, args.time_sign, method="assembled")
@@ -1228,6 +1282,7 @@ def main(argv=None):
             raise SystemExit(f"--resume: no checkpoint in {out}")
         U, meta, rng_state = load_state(state_prefix, device=device)
         stored = {k: meta[k] for k in ("geometry", "batch", "beta", "fermions", "kappa", "mass", "time_sign")}
+        stored["csw"] = float(meta.get("extra", {}).get("csw", 0.0))  # older checkpoints: plain Wilson
         stored.update({k: meta.get("extra", {}).get(k) for k in ("kappa_heavy", "hasenbusch_layout", "link_layout",
                                                                   "dd", "start")})  # older: plain HMC, cold/hot
         start_origin = meta.get("extra", {}).get("start_origin")
@@ -1350,6 +1405,7 @@ def main(argv=None):
                        {"kappa_heavy": args.kappa_heavy, "layout": args.hasenbusch_layout,
                         "levels": [[[type(t).__name__ for t in terms], n] for terms, n in ham.levels]}),
         "on_unconverged": args.on_unconverged,
+        "clover": clover_info(args, ham),
         "force_solves": force_solve_info(fermion),
         "start": start_origin,
         "dd": None if args.dd_blocks is None else dd_run_info(args, ham, hmc),
@@ -1366,6 +1422,8 @@ def main(argv=None):
                  "solves": None if args.fermions == "none" else solve_key(vars(args))}
         if args.md_kernels:  # runs without --md-kernels keep the checkpoint they always had
             extra["md_kernels"] = list(args.md_kernels)
+        if args.csw:  # c_sw = 0 runs keep the checkpoint they always had
+            extra["csw"] = float(args.csw)
         if args.kernel != "off" or args.md_kernels:  # what "auto" (or the device) resolved to: compared on --resume
             extra["resolved_kernels"] = kernels
         if args.start == "checkpoint":  # cold / hot runs keep the checkpoint they always had
@@ -1388,7 +1446,8 @@ def main(argv=None):
         return summary
 
     _log(args, f"HMC {args.fermions} N_f={n_flavours(args.fermions, args.D)} lattice {geometry.lattice} SU({args.N}) "
-               f"beta={args.beta} kappa={args.kappa} mass={args.mass} B={args.batch} device={device} -> {out}")
+               f"beta={args.beta} kappa={args.kappa} mass={args.mass}" + (f" csw={args.csw}" if args.csw else "")
+               + f" B={args.batch} device={device} -> {out}")
     if args.dd_blocks is not None:
         dd = run_info["dd"]
         _log(args, f"DD-HMC blocks {dd['blocks']} ({dd['n_blocks']} per direction), translation {dd['translation']}, "
