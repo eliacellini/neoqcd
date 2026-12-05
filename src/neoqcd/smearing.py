@@ -657,6 +657,16 @@ def _as_batched_parameter(value, batch_size, dtype, device, default=0.0):
     return out
 
 
+# Iteration cap of the residual-flow inverse. Each masked update is undone by the fixed point U = X(U)^dagger U' per
+# link, which converges linearly at a rate rho that grows with the step delta of the layer. One TREX layer over a
+# whole link of the ladder is a large step: phase-C trex-res_n6 (delta 0.42) stopped at residual 1.2e-10 after 100
+# iterations (rho ~ 0.8 for its slowest link) and died. The tolerance stays 1e-12 on max_ij |X(U) U - U'| (entries
+# O(1): ~5e3 double eps, the precision of the forward map) and the cap goes up. Every link stops at its own first
+# iteration below tol, so links that converge fast cost the same, and 1000 iterations reach tol from an O(1)
+# residual up to rho ~ 0.97. A link with rho >= 1 does not converge at any cap and still raises.
+RESIDUAL_INVERSE_MAX_ITER = 1000
+
+
 class ResidualNormalizingFlows(torch.nn.Module):
     """
     Gradient-based residual SU(3) coupling flow.
@@ -1172,8 +1182,8 @@ class ResidualNormalizingFlows(torch.nn.Module):
         expQ = generate_expQ(Q, Q2, eye, f0, f1, f2)
         return C, expQ, (Q, Q2, B1, B2, f1, f2, eye, oidid, oidQ)
 
-    def _update_mask(self, cfgs, mu, lin, quad, delta_v, step, current_mask, inverse=False, tol=1e-12, max_iter=100,
-                     eta=None):
+    def _update_mask(self, cfgs, mu, lin, quad, delta_v, step, current_mask, inverse=False, tol=1e-12,
+                     max_iter=RESIDUAL_INVERSE_MAX_ITER, eta=None):
         """Update (or undo) the links of current_mask in direction mu; returns (cfgs, logdet per chain).
 
         Staples hold only links the mask leaves fixed: they are built once, and the per-link
@@ -1430,7 +1440,8 @@ class ResidualNormalizingFlows(torch.nn.Module):
                     dlogJ = dlogJ + logdet
         return cfgs, 0, dlogJ
 
-    def inverse(self, cfgs, mask, dmasking=False, dmask=None, beta=None, delta_beta=None, tol=1e-12, max_iter=100):
+    def inverse(self, cfgs, mask, dmasking=False, dmask=None, beta=None, delta_beta=None, tol=1e-12,
+                max_iter=RESIDUAL_INVERSE_MAX_ITER):
         """
         Inverse of forward with the same arguments: the masked updates are undone in reverse
         order. The generator of a mask depends on the updated link only through the link itself
