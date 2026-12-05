@@ -437,7 +437,15 @@ class Scheduler:
                 self.export_of[n] = str(p["export"])
             self.pool.append(str(p["export"]))
             if run.get("chain"):
+                previous = self.chain_export.get(run["chain"])
                 self.chain_export[run["chain"]] = str(p["export"])
+                if previous and previous != str(p["export"]) and not self.args.dry_run \
+                        and Path(previous).is_relative_to(self.scratch_dir):
+                    # the chain goes on from this export: the one before it (n_rep x 7.5 GB) is not needed
+                    # any more (all of them would take ~38 TB for the scaling grid, the last of each ~6 TB)
+                    shutil.rmtree(previous, ignore_errors=True)
+                    self.pool = [e for e in self.pool if e != previous]
+                    self.export_of = {n: e for n, e in self.export_of.items() if e != previous}
         if run.get("chain"):
             self.chain_busy.discard(run["chain"])
         complete = code == 0 and exported and steps >= rec["equil"] + run["steps_target"]

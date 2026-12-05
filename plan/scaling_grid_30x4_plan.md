@@ -199,8 +199,9 @@ v_NF 3-7e-2 instead of 3.4e-3) and TREX, which moves A only through n, has no n 
    (Roberto is not in INF26_sft), readable by all as for L_d = 3: the PG fields of L_d = 2, 4, 5
    (`neoqcd_fields/30x4_Ld{2,4,5}_b6p4/{class,residual}_pg*`), checked for a+rX before the job. Code, ladders,
    plan and run list go through git (main).
-7. **Message to Roberto** with what to pull, the job script, the checks on his exports and the rex_n24 resume
-   checkpoint, and what to send back.
+7. **Instructions for Roberto**: `plan/scaling_grid_30x4_README.md` (pull, checks on his exports and the rex_n24
+   resume checkpoint, permissions, submission, outputs). The scheduler keeps only the last export of each chain
+   (~6 TB at the end instead of ~38 TB).
 8. **Tau chains** (done in the run list): PINN ladder n11 (`neoqcd.ladder.optimal_ladder` on the stored
    profile, which gives the n3-n12 files exactly); in the scheduler, the extension of a phase-C run from its export until the
    deadline, the resume of rex_n24 (or its start from the export of rex_n20) and the start of trex-res_n11 from
