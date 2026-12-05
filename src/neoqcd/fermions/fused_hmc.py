@@ -7,7 +7,7 @@ keyed on source, compiler and GPU architecture, atomic writes, a bad cached file
 
     component      class / function                what runs in the kernel
     gauge_force    FusedWilsonGaugeAction          staple sum with the plaquette weights of the
-                                                   gauge-only defect, Omega = U A, projection;
+                   (staggered: fuse_gauge_force)   gauge-only defect, Omega = U A, projection;
                                                    optionally the kick P - c F (F never stored) and
                                                    the move exp(i h P') U in the same pass
     update         FusedHMC (_FusedMDState)        P' = P - c F and U' = exp(i h P') U per link
@@ -19,7 +19,17 @@ keyed on source, compiler and GPU architecture, atomic writes, a bad cached file
                                                    passes per iteration (FusedCGStep)
 
 `FusedMDHamiltonian` is the fused-hop Hamiltonian of `fused.py` with a set of components on;
-`main_hmc.py --kernel cuda|cpu|auto --md-kernels all|none|<list>` selects them. The torch code stays
+`main_hmc.py --kernel cuda|cpu|auto --md-kernels all|none|<list>` selects them.
+
+Staggered fermions: "gauge_force" and "update" do not depend on the fermion (GAUGE_MD_COMPONENTS);
+"fermion_force" and "cg" are Wilson kernels (spinor fields, the fused hop). For a Hamiltonian whose
+fermion term has no kernel (the staggered ones: fermion term outside, gauge term inside, the
+layout of `FusedMDHamiltonian`), `fuse_gauge_force(ham, target)` swaps its `WilsonGaugeAction` for a
+`FusedWilsonGaugeAction` and `FusedHMC(target=...)` runs the kicks and moves; the fermion force is
+then computed by its torch code and kicked by the update kernel, and every gauge kick runs in the
+force kernel (a kick before a move together with the move), as for Wilson with "fermion_force" off.
+`parse_md_kernels(spec, fermions="staggered")` resolves "all" to GAUGE_MD_COMPONENTS and refuses
+the Wilson-only components (`main_hmc.py --fermions staggered --md-kernels ...`). The torch code stays
 the ground truth: the kernels agree with it to rounding (test/test_fermions_fused_hmc*.py), never
 bitwise, so a run with them is a different, equally valid chain from the same seed. Nothing here
 runs unless asked for; with every component off the classes are their parents exactly.
@@ -94,7 +104,10 @@ __all__ = [
     "MD_KERNEL_SOURCE",
     "MD_TARGETS",
     "MD_COMPONENTS",
+    "GAUGE_MD_COMPONENTS",
+    "MD_COMPONENTS_BY_FERMIONS",
     "parse_md_kernels",
+    "fuse_gauge_force",
     "FusedMDHamiltonian",
     "md_backend_status",
     "load_md_backend",
@@ -110,6 +123,10 @@ __all__ = [
 MD_TARGETS = ("cuda", "cpu")
 # the components that can run through the kernels (main_hmc.py --md-kernels)
 MD_COMPONENTS = ("gauge_force", "update", "fermion_force", "cg")
+# the components that do not depend on the fermion (pure gauge force; kicks and link moves)
+GAUGE_MD_COMPONENTS = ("gauge_force", "update")
+# the components available per fermion type ("fermion_force" and "cg" are Wilson kernels)
+MD_COMPONENTS_BY_FERMIONS = {"wilson": MD_COMPONENTS, "staggered": GAUGE_MD_COMPONENTS}
 _SUPPORTED_D = (2, 4)
 _SUPPORTED_N = (2, 3)
 _MAX_D = 4
@@ -1727,9 +1744,14 @@ class FusedHMC(HMC):
 
 
 # ---- Hamiltonian ----------------------------------------------------------------------------------
-def parse_md_kernels(spec):
+def parse_md_kernels(spec, fermions="wilson"):
     """--md-kernels value -> sorted tuple of MD_COMPONENTS: "none" (or "", None) is (), "all" every
-    component, else a comma-separated list (ValueError on an unknown name)."""
+    component available for `fermions` (MD_COMPONENTS_BY_FERMIONS: Wilson all four, staggered
+    GAUGE_MD_COMPONENTS), else a comma-separated list (ValueError on an unknown name, and on a
+    component that `fermions` does not have)."""
+    if fermions not in MD_COMPONENTS_BY_FERMIONS:
+        raise ValueError(f"md kernels: fermions must be one of {tuple(MD_COMPONENTS_BY_FERMIONS)}, got {fermions!r}")
+    available = MD_COMPONENTS_BY_FERMIONS[fermions]
     if spec is None:
         return ()
     if isinstance(spec, (list, tuple, set, frozenset)):
@@ -1740,11 +1762,40 @@ def parse_md_kernels(spec):
     if "all" in names:
         if len(names) > 1:
             raise ValueError(f"md kernels: 'all' combined with {names}")
-        return tuple(MD_COMPONENTS)
+        return tuple(available)
     bad = [x for x in names if x not in MD_COMPONENTS]
     if bad:
-        raise ValueError(f"md kernels: unknown component(s) {bad}; choose from {MD_COMPONENTS}, 'all' or 'none'")
+        raise ValueError(f"md kernels: unknown component(s) {bad}; choose from {available}, 'all' or 'none'")
+    other = [x for x in MD_COMPONENTS if x in names and x not in available]
+    if other:
+        raise ValueError(f"md kernels: {other} not available for {fermions} fermions (the fermion-force and CG "
+                         f"kernels are Wilson only: spinor fields and the fused Wilson hop); choose from {available}, "
+                         "'all' or 'none'")
     return tuple(sorted(set(names), key=MD_COMPONENTS.index))
+
+
+def fuse_gauge_force(hamiltonian, target, strict=False):
+    """Swap the gauge term `hamiltonian.gauge` (a `WilsonGaugeAction` held once in the levels) for a
+    `FusedWilsonGaugeAction` on `target` with the same beta, geometry and plaquette weights (the same
+    objects); in place, the Hamiltonian is returned. `target` None leaves it unchanged.
+
+    For the Hamiltonians whose fermion term has no fused kernel (the staggered ones: module
+    docstring): the levels, the fermion term and the action are unchanged, only the gauge force
+    (and under `FusedHMC` the gauge kicks, fused with the last kick of each move) runs in the kernel."""
+    if target is None:
+        return hamiltonian
+    old = getattr(hamiltonian, "gauge", None)
+    if type(old) is not WilsonGaugeAction:
+        raise TypeError(f"fuse_gauge_force needs a Hamiltonian whose `gauge` is a WilsonGaugeAction, got "
+                        f"{type(old).__name__}")
+    where = [(i, j) for i, (terms, _) in enumerate(hamiltonian.levels) for j, t in enumerate(terms) if t is old]
+    if len(where) != 1:
+        raise ValueError(f"fuse_gauge_force: the gauge term must be held once in the levels, found {len(where)}")
+    new = FusedWilsonGaugeAction(old.beta, old.geometry, old.plaquette_weights, target=target, strict=strict)
+    (i, j), = where
+    hamiltonian.levels[i][0][j] = new
+    hamiltonian.gauge = new
+    return hamiltonian
 
 
 class FusedMDHamiltonian(Hamiltonian):
