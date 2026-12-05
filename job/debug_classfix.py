@@ -69,7 +69,7 @@ def blocked(values, block):
 def work_stats(npz_path, skip):
     """W and the acceptance estimate mean(min(1, exp(-W))) over the links, after the first `skip` rows (steps)."""
     data = np.load(npz_path)
-    links = sorted((k for k in data.files if k.startswith("link_")), key=lambda k: int(k.split("_")[1]))
+    links = sorted((k for k in data.files if re.fullmatch(r"link_\d+", k)), key=lambda k: int(k.split("_")[1]))
     rows = min(data[k].shape[0] for k in links)
     W = np.concatenate([data[k][skip:rows] for k in links], axis=1)  # steps x (links * chains)
     A = np.minimum(1.0, np.exp(-W))
