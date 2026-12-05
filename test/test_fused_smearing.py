@@ -10,8 +10,8 @@ they agree to float64 rounding:
 - the coefficients of order 2 (exp_coefficients) to TOL_COEFF relative to the largest of each kind;
 - the inverse (stout_links_inverse against inverse_smearing_step(fixed_iterations=10)): U, log|det| and
   residual, and inverse(forward) = identity for small rho; with a tolerance, the links still above it after
-  the fixed count go on to it in the kernel (identity to 1e-11 at rho 0.03 and 0.1, bitwise the fixed-count U
-  on the links converged within it);
+  the fixed count go on to it in the kernel (identity to 1e-11 at rho 0.1, bitwise the fixed-count U on the
+  links converged within it);
 - whole NEO-REX defect smearing layers (main_pt_obc.DefectSNFProtocolLayer, hyper smearing in class mode, 1 and
   2 smearing steps) and a whole-lattice hyper smearing layer, with Smearing.use_fused_kernels on and off: maps
   and log J per configuration, forward and fixed-iteration inverse, to TOL_LAYER; grad mode with an input that
@@ -251,19 +251,22 @@ class StoutStepTest(unittest.TestCase):
         """With a tolerance the links still above it after the fixed count go on in the kernel, each to its own
         convergence (at most max_iter): residual <= tol on every link, inverse(forward) = identity and the
         log|det| of the two maps cancel; the links converged within the fixed count keep bitwise the U of the
-        fixed count. Rho = 0.03, 0.1 on Haar links needs up to ~40 iterations (test_inverse_step)."""
+        fixed count. Haar links at rho = 0.1 (every link needs more than 10 iterations, 11-24) and half at rho =
+        0.03 (within 10), half at 0.1."""
         for device in DEVICES:
             g = torch.Generator().manual_seed(7)
-            for rho in (0.03, 0.1):
+            for rho in ("0.1", "0.03 and 0.1"):
                 with self.subTest(device=device, rho=rho):
-                    U, C = _random_su3(256, g, device), _staple_sum(256, rho, g, device)
+                    U = _random_su3(256, g, device)
+                    C = (_staple_sum(256, 0.1, g, device) if rho == "0.1" else
+                         torch.cat((_staple_sum(128, 0.03, g, device), _staple_sum(128, 0.1, g, device))))
                     Up, logdet = sj.smearing_step(U, C)
                     U10, ld10, res10 = fs.stout_links_inverse(Up, C, 10)
                     U1, ld1, res1, its = fs.stout_links_inverse(Up, C, 10, tol=1e-12, max_iter=100,
                                                                 with_iterations=True)
                     back, inv = (U1 - U).abs().max().item(), (ld1 + logdet).abs().max().item()
                     res1_links = (sun.SUN_mul(sj.StepQuantities(U1, C).X, U1) - Up).abs().amax((-2, -1))
-                    _report(f"inverse step to tol, rho {rho:g} ({device}): {int((res10 > 1e-12).sum())} of 256 links "
+                    _report(f"inverse step to tol, rho {rho} ({device}): {int((res10 > 1e-12).sum())} of 256 links "
                             f"above 1e-12 after 10 iterations, iterations {int(its.min())}-{int(its.max())}, "
                             f"largest residual {res1.max().item():.1e}; inverse(forward) - 1 {back:.1e}, "
                             f"log|det| sum {inv:.1e}")
@@ -276,6 +279,7 @@ class StoutStepTest(unittest.TestCase):
                     self.assertLessEqual(back, 1e-11)
                     self.assertLessEqual(inv, 1e-11)
                     same = its == 10
+                    self.assertEqual(bool(same.any()), rho != "0.1")
                     self.assertTrue(torch.equal(same, res10 <= 1e-12))
                     self.assertTrue(torch.equal(U1[same], U10[same]) and torch.equal(ld1[same], ld10[same]))
                     # the adaptive torch inverse (whole batch, residual tested every iteration): the same
@@ -459,10 +463,11 @@ class LayerTest(unittest.TestCase):
         flow at large protocol steps, phase C n4 K6): with the kernels the captured inverse (_run_blocks under
         DeferredChecks, as _graphed checks it) passes its residual check, the layer's inverse stands on its first
         pass (no adaptive torch repeat), inverse(forward) = identity to 1e-11, the log-Jacobians cancel, and
-        the result agrees with the adaptive torch inverse."""
-        layer = _neorex_layer(0.1, 0.02, seed=1)
+        the result agrees with the adaptive torch inverse. |rho| ~ 0.1 on Haar links (rho_init 0.1 gives |rho| ~
+        0.025, which converges within 10 iterations; phase C n4 K6 has |rho| up to 0.09 on thermalized links)."""
+        layer = _neorex_layer(0.4, 0.05, seed=1)
         smearing = layer.layer.smearing
-        x = _smooth_links((2, 4, 4, 6, 6, 6), 0.3, seed=2)
+        x = sun.SUN_haar((2, 4, 4, 6, 6, 6, 3), dtype=torch.cdouble, generator=torch.Generator().manual_seed(2))
         buffer = layer.flow_pars.patch_buffer
         with torch.no_grad():
             y, ld = layer(x, self.bc, self.delta)
@@ -683,8 +688,8 @@ class CudaGraph(unittest.TestCase):
         if not ok:
             self.skipTest(f"no CUDA build of the smearing kernels: {why}")
         device = torch.device("cuda")
-        graphed = _neorex_layer(0.1, 0.02, seed=1, device="cuda")
-        eager = _neorex_layer(0.1, 0.02, seed=1, device="cuda")
+        graphed = _neorex_layer(0.4, 0.05, seed=1, device="cuda")  # |rho| ~ 0.1 (test_neorex_defect_layer_large_step_inverse)
+        eager = _neorex_layer(0.4, 0.05, seed=1, device="cuda")
         eager.load_state_dict(graphed.state_dict())
         graphed.use_cuda_graphs = True
         graphed.layer.smearing.use_fused_kernels = True
@@ -701,7 +706,8 @@ class CudaGraph(unittest.TestCase):
         delta = torch.tensor([0.5, -0.5], dtype=torch.double, device=device)
         with torch.no_grad():
             for seed in (2, 3):  # the second replay must see the new inputs
-                x = _smooth_links((2, 4, 4, 6, 6, 6), 0.3, seed=seed).to(device)
+                x = sun.SUN_haar((2, 4, 4, 6, 6, 6, 3), dtype=torch.cdouble,
+                                 generator=torch.Generator().manual_seed(seed)).to(device)
                 y, ld = eager(x, bc, delta)
                 small = eager.flow_pars.defect.cut_defect(y, buffer=eager.flow_pars.patch_buffer)
                 with sj.DeferredChecks() as fixed_checks:  # the torch step, 10 iterations
