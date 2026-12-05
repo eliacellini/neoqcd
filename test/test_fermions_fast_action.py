@@ -593,7 +593,8 @@ class DistributedDriverFastTest(unittest.TestCase):
             self.assertEqual(a["plaquette"].size, 4 * 3)
             with self.assertRaises(DriverExit) as cm:
                 run_distributed(common + ["--steps", "5", "--out", str(ref), "--resume", "--fast"], tmp / "res_x")
-            self.assertIn("'fast': True", str(cm.exception))
+            # the refusal names each differing setting (resume_key_differences, 5 December)
+            self.assertIn("fast: '<absent>' -> True", str(cm.exception))
 
 
 if __name__ == "__main__":
