@@ -14,7 +14,7 @@
 # Solver profile of the N_f = 2 Wilson HMC (main/profile_solver_fermions.py; doc/fermions_solver_profile.md)
 # on one A100, in a test worktree (submit with sbatch --chdir=$PWD from it; reports/ must exist).
 # Configurations: the thermalised w8f ensemble (8^4, beta 5.6, kappa 0.153, trajectory 500), read
-# only from CONFIG (default: the copy of the w8f checkpoint in ferm_wt/dd3).
+# only from CONFIG (default: the copy of the w8f checkpoint in ferm_runs/dd3).
 # RUNS (space-separated, in order; default "tiny4 tiny8 tiny16 b16"):
 #   tiny4   rough 4^4 start, batch 2, every section with tiny settings (validation of the script);
 #   tiny8   the same from CONFIG, batch 2;
@@ -42,7 +42,7 @@ export NEOQCD_KERNEL_CACHE="${NEOQCD_KERNEL_CACHE:-$HOME/.cache/neoqcd/kernels}"
 mkdir -p reports
 echo "=== worktree $PWD commit $(git rev-parse HEAD)"
 
-CONFIG="${CONFIG:-/leonardo_work/INF26_sft/ecellini/ferm_wt/dd3/output/start_sources/wilson_8x8_b5.6_k0.153_fused}"
+CONFIG="${CONFIG:-/leonardo_work/INF26_sft/ecellini/ferm_runs/dd3/output/start_sources/wilson_8x8_b5.6_k0.153_fused}"
 out="output/profile_solver_fermions/${SLURM_JOB_ID:-manual}"
 mkdir -p "$out"
 TINY=(--hop-lattices 4^4 --hop-batches 1 2 --fixed-iters 20 --traj-repeats 1 --guesses zero last poly2 mre3

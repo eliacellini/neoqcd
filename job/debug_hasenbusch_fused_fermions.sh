@@ -38,7 +38,7 @@ export NEOQCD_KERNEL_CACHE="${NEOQCD_KERNEL_CACHE:-$HOME/.cache/neoqcd/kernels}"
 mkdir -p reports
 echo "=== worktree $PWD commit $(git rev-parse HEAD)"
 
-CONFIG="${CONFIG:-/leonardo_work/INF26_sft/ecellini/ferm_wt/dd3/output/start_sources/wilson_8x8_b5.6_k0.153_fused}"
+CONFIG="${CONFIG:-/leonardo_work/INF26_sft/ecellini/ferm_runs/dd3/output/start_sources/wilson_8x8_b5.6_k0.153_fused}"
 out="output/hasenbusch_fused/${SLURM_JOB_ID:-manual}"
 mkdir -p "$out"
 read -r -a HB <<< "${HB_STEPS:-0.14:4x2x5 0.13:6x2x4}"

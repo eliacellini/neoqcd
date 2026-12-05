@@ -109,3 +109,14 @@ Every agent works in its own git worktree, but worktrees share the stash stack o
 `git stash` in one worktree can be popped by another (it happened on 5 December, at a rebase asked
 of two agents at the same time). Never use `git stash`: before a rebase commit the uncommitted work
 to a temporary local branch, and reset it afterwards.
+
+## Worktrees are temporary, run outputs are kept elsewhere
+
+A worktree under `ferm_wt/` is a throwaway copy of the code for one shipped state: remove it once
+its jobs are read (`git -C neoqcd_test worktree remove --force ../ferm_wt/<tag>`), otherwise they
+pile up (43 of them, 4.2 GB, by 5 December). Run outputs worth keeping (thermalised
+configurations, validation runs that will be extended) are moved first to
+`/leonardo_work/INF26_sft/ecellini/ferm_runs/<tag>/output/...`, with the same relative path they
+had in the worktree; the job scripts' default start configurations point there (e.g. the 8^4
+Wilson ensemble at beta 5.6, kappa 0.153 in `ferm_runs/dd3/output/start_sources/` and
+`ferm_runs/infra3/output/hmc_fermions/`).

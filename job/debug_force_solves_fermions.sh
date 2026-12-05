@@ -48,7 +48,7 @@ export NEOQCD_KERNEL_CACHE="${NEOQCD_KERNEL_CACHE:-$HOME/.cache/neoqcd/kernels}"
 mkdir -p reports
 echo "=== worktree $PWD commit $(git rev-parse HEAD)"
 
-CONFIG="${CONFIG:-/leonardo_work/INF26_sft/ecellini/ferm_wt/dd3/output/start_sources/wilson_8x8_b5.6_k0.153_fused}"
+CONFIG="${CONFIG:-/leonardo_work/INF26_sft/ecellini/ferm_runs/dd3/output/start_sources/wilson_8x8_b5.6_k0.153_fused}"
 N_TRAJ="${N_TRAJ:-250}"
 FORCE_TOL="${FORCE_TOL:-1e-7}"
 out="${OUT:-output/force_solves_fermions/${SLURM_JOB_ID:-manual}}"

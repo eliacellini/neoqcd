@@ -80,7 +80,7 @@ N_STEPS_PF="${N_STEPS_PF:-12}"; N_STEPS_EXACT="${N_STEPS_EXACT:-8}"; N_GAUGE="${
 EXACT_SECONDS="${EXACT_SECONDS:-540}"; EXACT0_SECONDS="${EXACT0_SECONDS:-300}"; QUENCHED_SECONDS="${QUENCHED_SECONDS:-40}"
 PF_SECONDS="${PF_SECONDS:-900}"; CONT_SECONDS="${CONT_SECONDS:-1200}"; RUN_SECONDS="${RUN_SECONDS:-1300}"
 KSCAN="${KSCAN:-0.125 0.13 0.135 0.14 0.145}"
-LINKS8="${LINKS8:-/leonardo_work/INF26_sft/ecellini/ferm_wt/infra3/output/hmc_fermions/wilson_8x8_b5.6_k0.153_fusedmd/checkpoint}"
+LINKS8="${LINKS8:-/leonardo_work/INF26_sft/ecellini/ferm_runs/infra3/output/hmc_fermions/wilson_8x8_b5.6_k0.153_fusedmd/checkpoint}"
 KAPPA8="${KAPPA8:-0.135}"; CSW8="${CSW8:-1.0}"; B8="${B8:-16}"; N_STEPS8="${N_STEPS8:-10}"; N_STEPS4="${N_STEPS4:-10}"
 RUN4_SECONDS="${RUN4_SECONDS:-$RUN_SECONDS}"
 CUT_COLD="${CUT_COLD:-60}"

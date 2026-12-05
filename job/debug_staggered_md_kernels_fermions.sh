@@ -67,7 +67,7 @@ TIME_MASSES="${TIME_MASSES:-0.1 0.05}"; TIME_WARMUP="${TIME_WARMUP:-1}"; TIME_TR
 TIME_INSTR="${TIME_INSTR:-2}"; CUT="${CUT:-60}"; BASE="${BASE:-0c876dd}"; LANE0="${LANE0:-time prec bitwise}"
 START_MASS="${START_MASS:-}"
 TOTAL_SECONDS="${TOTAL_SECONDS:-1560}"
-S5E="${S5E:-/leonardo_work/INF26_sft/ecellini/ferm_wt/stag_d5/output/staggered_validation}"
+S5E="${S5E:-/leonardo_work/INF26_sft/ecellini/ferm_runs/stag_d5/output/staggered_validation}"
 OUT="${OUT:-output/staggered_md_kernels}"
 mkdir -p "$OUT"
 TAG="b${BETA}_m${MASS}"

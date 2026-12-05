@@ -71,7 +71,7 @@ RHMC_SECONDS="${RHMC_SECONDS:-1320}"; MD_SECONDS="${MD_SECONDS:-300}"; EXACT_D_S
 LOOSE_ARGS="${LOOSE_ARGS:---action-approx-tol 1e-6 --force-approx-tol 1e-4}"
 TOTAL_SECONDS="${TOTAL_SECONDS:-1560}"
 OUT="${OUT:-output/rhmc_validation}"
-START8="${START8:-/leonardo_work/INF26_sft/ecellini/ferm_wt/stag_d5/output/staggered_validation/s8_b5.2_m0.1_cold/checkpoint}"
+START8="${START8:-/leonardo_work/INF26_sft/ecellini/ferm_runs/stag_d5/output/staggered_validation/s8_b5.2_m0.1_cold/checkpoint}"
 UNITS="${UNITS:-test_fermions_rhmc test_fermions_main_hmc_rhmc test_fermions_main_hmc test_fermions_main_hmc_dd test_fermions_main_hmc_start test_fermions_fused_hmc_main test_fermions_force_solve_options test_fermions_fused_hasenbusch test_fermions_fast test_fermions_ddhmc_fast test_fermions_ddhmc test_fermions_staggered_hmc}"
 mkdir -p "$OUT"
 TAG_A="b${BETA}_m${MASS_A}"; TAG_B="b${BETA}_m${MASS_B}"

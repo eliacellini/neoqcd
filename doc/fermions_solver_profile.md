@@ -66,7 +66,7 @@ Every number is labelled. **[measured]** means it comes from the jobs listed in 
   - "Hop" is one application of H_eo or H_oe (fused CUDA kernel, `soa` link layout).
   - One CG iteration costs one application of M, which is four hops.
 - **Configurations.** The thermalised w8f ensemble: 8^4, trajectory 500, a checkpoint copy in
-  `ferm_wt/dd3/output/start_sources/wilson_8x8_b5.6_k0.153_fused`.
+  `ferm_runs/dd3/output/start_sources/wilson_8x8_b5.6_k0.153_fused`.
   - B16 = replicas 0-15 and B1 = replica 0.
   - **16^4 is the 8^4 configuration tiled 2^4** (a periodic repeat of the links, `--tile 2`).
     A tiled 16^4 configuration has the spectrum of the 8^4 one with all 16 twisted boundary
