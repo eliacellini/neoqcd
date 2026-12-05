@@ -17,7 +17,7 @@
 #
 # GPU validation of the N_f = 2 rooted staggered RHMC (neoqcd.fermions.rhmc, built through
 # main/main_hmc.py --staggered-flavours 2) against an exact-determinant HMC of det(M_ee)^(1/2)
-# (doc/fermions.md, section 5f; the N_f = 4 analogue is job/debug_staggered_validation_fermions.sh,
+# (doc/fermions.md, section 5g; the N_f = 4 analogue is job/debug_staggered_validation_fermions.sh,
 # whose exact HMC, observables and analysis are reused here). Measurement only.
 # PARTS selects what runs (several lanes, lane k on GPU k mod the number of GPUs):
 #   A     (first job) lane 0: exact4 at MASS_A (exact-determinant HMC of det^(1/2), batch 128, cold,
@@ -33,7 +33,9 @@
 #         exact links at MASS_B (files *_loose); lane 1: the same at MASS_A; lane 2: RHMC at MASS_A from
 #         the exact links; lane 3: the cold RHMC chain at MASS_B continued again (files *_cont2).
 #   D     (fourth job) lanes 0-2: the cold, from-exact and loose RHMC chains at MASS_B continued (files
-#         *_cont3, *_from_exact_cont, *_loose_cont); lane 3: the from-exact chain at MASS_A continued.
+#         *_cont3, *_from_exact_cont, *_loose_cont); lane 3: the exact chain at MASS_B continued for
+#         EXACT_D_SECONDS (file exact4_*_exact_cont), then an RHMC chain from its last links
+#         (*_from_exact2), independent of the other starts.
 # UNITS (default: the RHMC tests and every test file that loads main_hmc.py; "none": no test) run
 # in the background through job/debug_tests_fermions.sh while the lanes run; their summary is
 # printed at the end. Then compare4 for both masses (Gamma method; a cold start and its continuations
@@ -43,7 +45,7 @@
 #
 # Environment (defaults): PARTS (A), BETA (5.2), MASS_A (0.1), MASS_B (0.05), N_STEPS_A (12),
 # N_STEPS_B (16), N_STEPS_EXACT (8), EXACT_SECONDS (1080), QUENCHED_SECONDS (90), RHMC_SECONDS (1320),
-# MD_SECONDS (300), LOOSE_ARGS (--action-approx-tol 1e-6 --force-approx-tol 1e-4), TOTAL_SECONDS
+# MD_SECONDS (300), EXACT_D_SECONDS (260), LOOSE_ARGS (--action-approx-tol 1e-6 --force-approx-tol 1e-4), TOTAL_SECONDS
 # (1560), OUT (output/rhmc_validation), START8 (the 8^4 N_f = 4 checkpoint of the staggered
 # validation, read only).
 # Usage: sbatch --chdir=$PWD -J ferm-rhmc-valA job/debug_rhmc_validation_fermions.sh
@@ -65,7 +67,7 @@ PARTS=" ${PARTS:-A} "
 BETA="${BETA:-5.2}"; MASS_A="${MASS_A:-0.1}"; MASS_B="${MASS_B:-0.05}"
 N_STEPS_A="${N_STEPS_A:-12}"; N_STEPS_B="${N_STEPS_B:-16}"; N_STEPS_EXACT="${N_STEPS_EXACT:-8}"
 EXACT_SECONDS="${EXACT_SECONDS:-1080}"; QUENCHED_SECONDS="${QUENCHED_SECONDS:-90}"
-RHMC_SECONDS="${RHMC_SECONDS:-1320}"; MD_SECONDS="${MD_SECONDS:-300}"
+RHMC_SECONDS="${RHMC_SECONDS:-1320}"; MD_SECONDS="${MD_SECONDS:-300}"; EXACT_D_SECONDS="${EXACT_D_SECONDS:-260}"
 LOOSE_ARGS="${LOOSE_ARGS:---action-approx-tol 1e-6 --force-approx-tol 1e-4}"
 TOTAL_SECONDS="${TOTAL_SECONDS:-1560}"
 OUT="${OUT:-output/rhmc_validation}"
@@ -757,8 +759,14 @@ laneD() {  # fourth job: more statistics, mostly at MASS_B (each chain continued
     2) # shellcheck disable=SC2086
        src="$OUT/rhmc4_${TAG_B}_loose_links.pt"; [[ -f "$src" ]] && run_py 2 looseB_cont "$LONG" rhmc4 "${PB[@]}" \
          --n-steps "$N_STEPS_B" --budget "$RHMC_SECONDS" --seed 3436 --start-links "$src" --suffix _loose_cont $LOOSE_ARGS ;;
-    3) src="$OUT/rhmc4_${TAG_A}_from_exact_links.pt"; [[ -f "$src" ]] && run_py 3 rhmcA_eq_cont "$LONG" rhmc4 "${PA[@]}" \
-         --n-steps "$N_STEPS_A" --budget "$RHMC_SECONDS" --seed 3437 --start-links "$src" --suffix _from_exact_cont ;;
+    3) # the exact chain at MASS_B continued for EXACT_D_SECONDS (about 20 tau_int), then an RHMC chain from its last
+       # links: a start independent of the other runs from the exact links
+       [[ -f "$EX_B" ]] && run_py 3 exactB_cont "$LONG" exact4 "${PB[@]}" --n-steps "$N_STEPS_EXACT" \
+         --budget "$EXACT_D_SECONDS" --seed 2225 --start-links "$EX_B" --suffix _cont
+       note_rc $? "lane 3 D exact"
+       src="$OUT/exact4_${TAG_B}_exact_cont_links.pt"; [[ -f "$src" ]] && run_py 3 rhmcB_eq2 "$LONG" rhmc4 "${PB[@]}" \
+         --n-steps "$N_STEPS_B" --budget "$(( RHMC_SECONDS - EXACT_D_SECONDS - 30 ))" --seed 3438 --start-links "$src" \
+         --suffix _from_exact2 ;;
   esac
   note_rc $? "lane $1 D"
 }
