@@ -52,6 +52,11 @@ included; FusedMDHasenbuschHamiltonian). Same physics: agreement with the torch 
 not bitwise (a different chain from the same seed). With "auto" falling back to the --fast operator the MD kernels run the torch code too (in
 the same WARNING line). The components are in the resume key (older checkpoints: none) and in
 run_meta.json ("run"."md_kernels": requested, target, backend status).
+With --fermions staggered (reference or --fast; no --kernel: there is no staggered hop kernel)
+--md-kernels takes the two components that do not depend on the fermion, gauge_force and update
+("all" = both, recorded and keyed as that list; fermion_force and cg are refused). Their target is
+the device's ("cuda", or "cpu" = the host build) and an unavailable library is an error; the
+staggered solves and fermion force stay the torch code (fused_hmc.fuse_gauge_force, FusedHMC).
 
 Force solves (Wilson --fast, plain HMC: not with --kappa-heavy or --dd-blocks; opt-in, defaults
 as before): --force-guess last (default: the last solution) | zero, and --force-tol T (default:
@@ -281,7 +286,8 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--md-kernels", default=None,
                    help="With --kernel cuda|cpu|auto: fused kernels for the rest of the trajectory "
                         "(neoqcd.fermions.fused_hmc): none (default), all, or a comma list of "
-                        f"{', '.join(fused_hmc_mod.MD_COMPONENTS)}.")
+                        f"{', '.join(fused_hmc_mod.MD_COMPONENTS)}. With --fermions staggered (no --kernel): "
+                        f"{', '.join(fused_hmc_mod.GAUGE_MD_COMPONENTS)} (= all), on the device's target.")
     p.add_argument("--check-every", type=int, default=None,
                    help="With --fast: host convergence check of the CG every k iterations (default 10).")
     p.add_argument("--inner-tol", type=float, default=None,
@@ -423,11 +429,16 @@ def validate_args(args):
         args.link_layout = fused_mod.DEFAULT_LINK_LAYOUT if args.link_layout is None else args.link_layout
     elif args.link_layout is not None:
         raise SystemExit("--link-layout needs --kernel")
-    try:
-        md = fused_hmc_mod.parse_md_kernels(args.md_kernels)
+    try:  # staggered: "all" = the fermion-independent components; fermion_force / cg refused
+        md = fused_hmc_mod.parse_md_kernels(args.md_kernels,
+                                            fermions="staggered" if args.fermions == "staggered" else "wilson")
     except ValueError as exc:
         raise SystemExit(f"--md-kernels: {exc}")
-    if md:
+    if md and args.fermions == "staggered":  # no hop kernel: the target is the device's (resolve_md_kernels)
+        reason = fused_hmc_mod.kernel_supports(Geometry(args.D, args.T, args.L, args.N))
+        if reason is not None:
+            raise SystemExit(f"--md-kernels: {reason}")
+    elif md:
         if args.kernel == "off":
             raise SystemExit("--md-kernels needs --kernel cuda, cpu or auto (and --fast)")
         if args.kernel == "loop":
@@ -820,9 +831,18 @@ def resolve_md_kernels(args, fused_info, device):
     """run_meta record of --md-kernels (None without it): the compiled target is the resolved hop
     kernel's ("cuda" or "cpu"); with the hop resolved to "fast" ("auto" without a usable compiled
     kernel) the MD kernels run the torch code (reason recorded). For an explicit "cuda" / "cpu" an
-    unavailable MD library is a SystemExit, as for the hop."""
+    unavailable MD library is a SystemExit, as for the hop. Staggered fermions have no hop kernel:
+    the target is the device's ("cuda" on a GPU, "cpu" = the host build), and an unavailable
+    library is a SystemExit (the components were asked for explicitly)."""
     if not args.md_kernels:
         return None
+    if getattr(args, "fermions", "wilson") == "staggered":
+        target = "cuda" if device.type == "cuda" else "cpu"
+        ok, why = fused_hmc_mod.md_backend_status(target, device)
+        if not ok:
+            raise SystemExit(f"--md-kernels with --fermions staggered: {target} MD kernel library unavailable: {why}")
+        return {"requested": list(args.md_kernels), "target": target, "fallback_reason": None,
+                "backend_status": f"{target} library {why}"}
     target = fused_info["resolved"] if fused_info is not None and fused_info["resolved"] in ("cuda", "cpu") else None
     reason, status = None, None
     if target is None:
@@ -961,9 +981,16 @@ def build_hamiltonian(args, geometry, device=None, md_target=None):
             ham = HasenbuschHamiltonian(args.beta, args.kappa, args.kappa_heavy, geometry, layout=args.hasenbusch_layout,
                                         on_unconverged=args.on_unconverged, **sub, **kw)
         return ham, FermionTerms([ham.ratio, ham.heavy])
-    if args.fermions == "staggered" and args.fast:
-        ham = FastStaggeredHamiltonian(args.beta, args.mass, geometry, n_gauge_substeps=args.n_gauge_substeps,
-                                       on_unconverged=args.on_unconverged, **fast_kw, **kw)
+    if args.fermions == "staggered":
+        if args.fast:
+            ham = FastStaggeredHamiltonian(args.beta, args.mass, geometry, n_gauge_substeps=args.n_gauge_substeps,
+                                           on_unconverged=args.on_unconverged, **fast_kw, **kw)
+        else:
+            ham = StaggeredHamiltonian(args.beta, args.mass, geometry, n_gauge_substeps=args.n_gauge_substeps, **kw)
+        # --md-kernels gauge_force: the gauge term of any staggered Hamiltonian (fermion outside, gauge
+        # inside) through the kernel; the "update" component is the integrator's (main)
+        if "gauge_force" in args.md_kernels:
+            fused_hmc_mod.fuse_gauge_force(ham, md_target, strict=True)
         return ham, ham.fermion
     if args.fermions == "wilson" and args.fast and args.kernel != "off" and args.md_kernels:
         ham = fused_hmc_mod.FusedMDHamiltonian(
@@ -991,9 +1018,6 @@ def build_hamiltonian(args, geometry, device=None, md_target=None):
     if args.fermions == "wilson":
         ham = TwoFlavourHamiltonian(args.beta, args.kappa, geometry, n_gauge_substeps=args.n_gauge_substeps,
                                     on_unconverged=args.on_unconverged, **kw)
-        return ham, ham.fermion
-    if args.fermions == "staggered":
-        ham = StaggeredHamiltonian(args.beta, args.mass, geometry, n_gauge_substeps=args.n_gauge_substeps, **kw)
         return ham, ham.fermion
     return Hamiltonian([([WilsonGaugeAction(args.beta, geometry)], 1)]), None
 
@@ -1286,8 +1310,9 @@ def main(argv=None):
     ham, fermion = build_hamiltonian(args, geometry, device, md_target=md_target)
     integrator = args.integrator_levels
     if args.dd_blocks is None and md_target is not None and "update" in args.md_kernels:
+        strict = args.kernel in ("cuda", "cpu") or args.fermions == "staggered"  # staggered: no "auto"
         hmc = fused_hmc_mod.FusedHMC(geometry, ham, tau=args.tau, n_steps=args.n_steps, integrator=integrator,
-                                     target=md_target, strict=args.kernel in ("cuda", "cpu"))
+                                     target=md_target, strict=strict)
         update = hmc.trajectory
     elif args.dd_blocks is None:
         hmc = HMC(geometry, ham, tau=args.tau, n_steps=args.n_steps, integrator=integrator)
@@ -1341,7 +1366,7 @@ def main(argv=None):
                  "solves": None if args.fermions == "none" else solve_key(vars(args))}
         if args.md_kernels:  # runs without --md-kernels keep the checkpoint they always had
             extra["md_kernels"] = list(args.md_kernels)
-        if args.kernel != "off":  # what "auto" resolved to: compared on --resume
+        if args.kernel != "off" or args.md_kernels:  # what "auto" (or the device) resolved to: compared on --resume
             extra["resolved_kernels"] = kernels
         if args.start == "checkpoint":  # cold / hot runs keep the checkpoint they always had
             extra.update(start=start_key(args), start_origin=start_origin)
