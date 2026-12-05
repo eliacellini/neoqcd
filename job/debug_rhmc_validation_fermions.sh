@@ -32,11 +32,14 @@
 #   C     (third job) lane 0: md at MASS_B, then RHMC with loose approximations (LOOSE_ARGS) from the
 #         exact links at MASS_B (files *_loose); lane 1: the same at MASS_A; lane 2: RHMC at MASS_A from
 #         the exact links; lane 3: the cold RHMC chain at MASS_B continued again (files *_cont2).
+#   D     (fourth job) lanes 0-2: the cold, from-exact and loose RHMC chains at MASS_B continued (files
+#         *_cont3, *_from_exact_cont, *_loose_cont); lane 3: the from-exact chain at MASS_A continued.
 # UNITS (default: the RHMC tests and every test file that loads main_hmc.py; "none": no test) run
 # in the background through job/debug_tests_fermions.sh while the lanes run; their summary is
 # printed at the end. Then compare4 for both masses (Gamma method; a cold start and its continuations
-# form one chain, cut at 60 trajectories; runs started from thermalised links of the exact chain are
-# cut at 10).
+# form one chain, cut at 100 and, as a check, at 60 trajectories (the exact chain at am = 0.05
+# reaches its plateau only after about 80); runs started from thermalised links of the exact chain
+# are cut at 10).
 #
 # Environment (defaults): PARTS (A), BETA (5.2), MASS_A (0.1), MASS_B (0.05), N_STEPS_A (12),
 # N_STEPS_B (16), N_STEPS_EXACT (8), EXACT_SECONDS (1080), QUENCHED_SECONDS (90), RHMC_SECONDS (1320),
@@ -46,6 +49,7 @@
 # Usage: sbatch --chdir=$PWD -J ferm-rhmc-valA job/debug_rhmc_validation_fermions.sh
 #        PARTS=B UNITS=none sbatch --chdir=$PWD -J ferm-rhmc-valB job/debug_rhmc_validation_fermions.sh
 #        PARTS=C UNITS=none sbatch --chdir=$PWD -J ferm-rhmc-valC job/debug_rhmc_validation_fermions.sh
+#        (parts B-D in a second worktree: OUT=<first worktree>/output/rhmc_validation)
 
 set -uo pipefail
 
@@ -503,7 +507,11 @@ def load_run(out, stem):
 def part_compare4(args):
     """Exact HMC of det^(1/2) against the RHMC runs at one (beta, mass): each chain group (a cold
     start and its continuations *_cont, *_cont2, ..., concatenated along the trajectory axis) cut at
-    args.cut_cold from the cold start; errors by the Gamma method (S = 2)."""
+    args.cut_cold from the cold start, args.cut_warm from thermalised links; errors by the Gamma
+    method (S = 2). The differences are also given with the conservative error, the larger of the
+    Gamma error and the error from the spread of the 128 chain means (the Gamma method underestimates
+    tau_int on short chains), and for all RHMC runs with the default approximations combined
+    (inverse-variance weights on the conservative errors)."""
     out = Path(args.out)
     groups = {"exact": [f"exact4_{args.tag}_exact", f"exact4_{args.tag}_exact_cont"],
               "quenched": [f"exact4_{args.tag}_quenched"]}
@@ -560,8 +568,21 @@ def part_compare4(args):
               + (f", CG iterations/solve {s['cg_per_solve']:.1f}, solves/traj {s['solves_per_traj']:.1f}"
                  if "cg_per_solve" in s else ""))
         summary[label] = s
+    def cons(x):  # conservative error: the larger of the Gamma and the replica-spread error
+        return max(x.get("error") or 0.0, x.get("replica_error") or 0.0)
+
     if "exact" in summary:
         ex = summary["exact"]
+        default = [k for k in summary if k.startswith("rhmc") and "_loose" not in k]
+        if len(default) > 1:  # independent chains with the default approximations, combined
+            comb = {}
+            for name in ("plaquette", "logdet", "pbp"):
+                xs = [summary[k][name] for k in default if cons(summary[k][name]) > 0]
+                w = np.array([1.0 / cons(x) ** 2 for x in xs])
+                v = np.array([x["value"] for x in xs])
+                comb[name] = dict(value=float((w * v).sum() / w.sum()), error=float(w.sum() ** -0.5),
+                                  replica_error=None, parts=default)
+            summary["rhmc_combined"] = comb
         for other in [k for k in summary if k.startswith("rhmc")]:
             for name in ("plaquette", "logdet", "pbp"):
                 a, b = summary[other][name], ex[name]
@@ -569,10 +590,17 @@ def part_compare4(args):
                     continue
                 d = a["value"] - b["value"]
                 e = math.hypot(a["error"], b["error"])
+                ec = math.hypot(cons(a), cons(b))
                 summary.setdefault("differences", {})[f"{other}-exact:{name}"] = dict(
-                    diff=d, error=e, sigma=d / e, rel_error=e / abs(b["value"]))
-                print(f"  {other} - exact, {name:9s}: {d:+.2e} +- {e:.1e} ({d / e:+.2f} sigma); precision of the "
-                      f"test {100 * e / abs(b['value']):.3f}% of the value")
+                    diff=d, error=e, sigma=d / e, error_conservative=ec, sigma_conservative=d / ec,
+                    rel_error=ec / abs(b["value"]))
+                print(f"  {other} - exact, {name:9s}: {d:+.2e} +- {e:.1e} ({d / e:+.2f} sigma; conservative "
+                      f"+- {ec:.1e}, {d / ec:+.2f} sigma); precision of the test {100 * ec / abs(b['value']):.3f}% of "
+                      f"the value")
+        if "rhmc_combined" in summary:
+            print("  rhmc_combined = " + " + ".join(summary["rhmc_combined"]["plaquette"]["parts"]) + ": " + ", ".join(
+                f"{name} {summary['rhmc_combined'][name]['value']:.5f}({summary['rhmc_combined'][name]['error']:.1e})"
+                for name in ("plaquette", "logdet", "pbp")))
         p2 = ex["plaquette"]
         nf4 = NF4_PLAQUETTE.get(round(float(args.mass), 6))
         q = summary.get("quenched", {}).get("plaquette")
@@ -585,7 +613,7 @@ def part_compare4(args):
             line += f", quenched ({src}) {qv:.5f}({qe:.1e}) [{(p2['value'] - qv) / math.hypot(qe, p2['error']):.0f} sigma below]"
         print(line)
         summary["ladder"] = line
-    save_json(summary, out / f"compare4_{args.tag}.json")
+    save_json(summary, out / f"compare4_{args.tag}_cut{args.cut_cold}.json")
 
 
 # ---- main ---------------------------------------------------------------------------------------
@@ -620,7 +648,7 @@ def main():
     p.add_argument("--links", type=str, default=None, help="md / time: links (.pt or a checkpoint prefix)")
     p.add_argument("--start-links", type=str, default=None, help="exact4 / rhmc4: start from these links")
     p.add_argument("--suffix", type=str, default=None)
-    p.add_argument("--cut-cold", type=int, default=60)
+    p.add_argument("--cut-cold", type=int, default=100)
     p.add_argument("--cut-warm", type=int, default=10, help="compare4: cut of runs started from thermalised links")
     p.add_argument("--max-batch", type=int, default=0)
     p.add_argument("--omelyan-steps", type=int, nargs=3, default=(8, 16, 32))
@@ -719,6 +747,21 @@ laneC() {  # third job: md at MASS_B, loose approximations and RHMC at MASS_A fr
        note_rc $? "lane 3 C" ;;
   esac
 }
+laneD() {  # fourth job: more statistics, mostly at MASS_B (each chain continued from its last links)
+  local src
+  case "$1" in
+    0) src="$OUT/rhmc4_${TAG_B}_cont2_links.pt"; [[ -f "$src" ]] && run_py 0 rhmcB_cont3 "$LONG" rhmc4 "${PB[@]}" \
+         --n-steps "$N_STEPS_B" --budget "$RHMC_SECONDS" --seed 3434 --start-links "$src" --suffix _cont3 ;;
+    1) src="$OUT/rhmc4_${TAG_B}_from_exact_links.pt"; [[ -f "$src" ]] && run_py 1 rhmcB_eq_cont "$LONG" rhmc4 "${PB[@]}" \
+         --n-steps "$N_STEPS_B" --budget "$RHMC_SECONDS" --seed 3435 --start-links "$src" --suffix _from_exact_cont ;;
+    2) # shellcheck disable=SC2086
+       src="$OUT/rhmc4_${TAG_B}_loose_links.pt"; [[ -f "$src" ]] && run_py 2 looseB_cont "$LONG" rhmc4 "${PB[@]}" \
+         --n-steps "$N_STEPS_B" --budget "$RHMC_SECONDS" --seed 3436 --start-links "$src" --suffix _loose_cont $LOOSE_ARGS ;;
+    3) src="$OUT/rhmc4_${TAG_A}_from_exact_links.pt"; [[ -f "$src" ]] && run_py 3 rhmcA_eq_cont "$LONG" rhmc4 "${PA[@]}" \
+         --n-steps "$N_STEPS_A" --budget "$RHMC_SECONDS" --seed 3437 --start-links "$src" --suffix _from_exact_cont ;;
+  esac
+  note_rc $? "lane $1 D"
+}
 cost() {  # cost <lane>: seconds per trajectory against the N_f = 4 HMC at 4^4 and 8^4, the 8^4 driver run
   local lane="$1"
   [[ -f "$EX_A" ]] && run_py "$lane" time4 600 time "${PA[@]}" --links "$EX_A" --max-batch 64 --n-steps 16 \
@@ -747,6 +790,7 @@ for lane in 0 1 2 3; do
     has A && laneA "$lane"
     has B && laneB "$lane"
     has C && laneC "$lane"
+    has D && laneD "$lane"
   } > "$OUT/lane${lane}_${JOB}.txt" 2>&1 &
   LANE_PIDS+=($!)
 done
@@ -763,7 +807,10 @@ done
 
 echo "=== compare4 $(date -Is)"
 for tag in "$TAG_A" "$TAG_B"; do
-  [[ -f "$OUT/exact4_${tag}_exact.npz" ]] && { python "$PY" compare4 --tag "$tag" --out "$OUT" --mass "${tag##*_m}" || FAILED=1; }
+  for cut in 100 60; do
+    [[ -f "$OUT/exact4_${tag}_exact.npz" ]] && { python "$PY" compare4 --tag "$tag" --out "$OUT" --mass "${tag##*_m}" \
+      --cut-cold "$cut" || FAILED=1; }
+  done
 done
 for f in "$OUT"/md_*.json "$OUT"/time_*.json; do [[ -f "$f" ]] && echo "=== $f" && cat "$f"; done
 if [[ -f "$OUT/s8_${TAG_A}_nf2/run_meta.json" ]]; then
