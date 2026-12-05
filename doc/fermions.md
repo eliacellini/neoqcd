@@ -1937,8 +1937,9 @@ an A100:
 - Against an exact-determinant HMC on 4 × 2^3 at β = 5.6, κ = 0.13: P and log det(D†D) agree
   within 1σ at c_sw = 1 and 2. The precision is 0.03-0.05% in P, which pins the effect of c_sw on
   P to 6.5% of itself at c_sw = 1 and 1.4% at c_sw = 2.
-- Against openQCD 2.4.3 at 4^4, β = 5.6, κ = 0.135, c_sw = 1: ⟨P⟩ agrees at −1.2σ (0.06%).
-- The MD: ⟨e^{−ΔH}⟩ = 1 within 2σ everywhere, ΔH ∝ h² at 4^4 and 8^4, and reversibility to
+- Against openQCD 2.4.3 at 4^4, β = 5.6, κ = 0.135, c_sw = 1: ⟨P⟩ agrees at −1.2σ (0.035%).
+- The MD: ⟨e^{−ΔH}⟩ = 1 within errors everywhere (4^4 run: 0.99993(25), −0.3σ, on 4× the
+  statistics of the first estimate 0.9989(5)), ΔH ∝ h² at 4^4 and 8^4, and reversibility to
   rounding (CG from zero) or to the solver tolerance (warm start).
 - CUDA agrees with the CPU to 1e-12 (operators), 1e-9 (forces) and 1e-7 (ΔH of one trajectory).
   `--csw 0` is the Wilson run bitwise.
@@ -1946,7 +1947,7 @@ an A100:
 No bug was found in `clover.py`; its conventions are openQCD's traditional SW term (`isw 0`). At
 8^4 with batch 16, a clover trajectory (κ = 0.135) takes 57 s, against 70 s at the Wilson
 production point (κ = 0.153). Measured on 2026-12-05 (Leonardo, debug QOS), jobs 66271477,
-66274769, 66280193 and 66283710.
+66274769, 66280193 and 66283710; the 4^4 run was extended in jobs 66363491 and 66366495.
 
 **What is simulated, against openQCD 2.4.3** (`doc/dirac.pdf` of openQCD; equation numbers are
 that note's). `clover.py` implements the traditional Sheikholeslami-Wohlert term of openQCD
@@ -2105,18 +2106,28 @@ trajectories each, reference path):
   At κ = 0.135 it is still 0.82× the time of the Wilson production point.
 
 **`main_hmc.py --csw 1 --kappa 0.135` runs** (reference path, τ = 1, Omelyan 10 outer steps, 4 gauge
-substeps; jobs 66274769 and 66280193, the second a `--resume` of the first; errors as above):
+substeps; jobs 66274769 and 66280193, the second a `--resume` of the first; the 4^4 run resumed
+again in jobs 66363491 and 66366495; errors as above):
 
 | run | trajectories × replicas (cut) | acc. | ⟨e^{−ΔH}⟩ | ΔH rms | ⟨P⟩ | CG/solve |
 |---|---|---|---|---|---|---|
-| 4^4, cold start | 157 × 32 (60) | 0.986(2) | 0.9989(5) | 0.028 | 0.57083(33) | 49 |
+| 4^4, cold start | 459 × 32 (60) | 0.9893(10) | 0.99993(25) | 0.028 | 0.57099(19) | 51 |
 | 8^4, from the Wilson links | 36 × 16 (10) | 0.959(10) | 1.005(8) | 0.13 | 0.56167(30) | 85 |
 
-- ⟨e^{−ΔH}⟩ at 4^4 is 2.0σ below 1 with the cut at 60 (0.9994(4), −1.5σ, with the cut at 10).
-  This is below the 3σ at which the statistics would be increased. The exact chains of the
-  4 × 2^3 check give 1.00000(2) at both c_sw, and 8^4 gives 1.005(8).
+- ⟨e^{−ΔH}⟩ at 4^4 (Gamma method, τ_int = 0.50; the spread of the 32 replica means gives 0.00028):
+  - 0.99993(25) with the cut at 60 (399 trajectories), −0.3σ from 1; 0.99996(24) with the cut at
+    10 and 1.00003(26) with the cut at 100;
+  - per segment: trajectories 60-154 (the first two jobs, the earlier estimate) 0.99888(51),
+    −2.2σ; 155-284 (job 66363491) 1.00014(43), +0.3σ; 285-458 (job 66366495) 1.00034(38), +0.9σ;
+  - per group of 8 replicas, cut at 60: 0.99970(50), 0.99967(50), 1.00033(50), 1.00001(51), all
+    within 0.7σ of 1.
+
+  The −2.0σ of the first 97 trajectories was a fluctuation: with 4× the statistics the mean is 1
+  within 0.3σ. ⟨ΔH⟩ = +0.00047 against ⟨ΔH²⟩/2 = 0.00040, as expected for a reversible,
+  area-preserving MD. The exact chains of the 4 × 2^3 check give 1.00000(2) at both c_sw, and 8^4
+  gives 1.005(8).
 - 22 solves per trajectory. In the first job the 4^4 run took 8.3 s per trajectory on its own
-  GPU and the 8^4 run 57.5 s (the time8 figure).
+  GPU (8.1 s in job 66366495) and the 8^4 run 57.5 s (the time8 figure).
 - The 8^4 run is not thermalised for P: it starts from the Wilson ensemble at κ = 0.153
   (P = 0.5667), the clover point at κ = 0.135 has a heavier quark, and P drifts down over the 36
   trajectories (blocks of 5: 0.5639 to 0.5608, then 0.5626). Its ⟨P⟩ is not a reference value;
@@ -2146,11 +2157,12 @@ of the 14 November Wilson comparison, used read-only).
 | 4^4, β = 5.6, κ = 0.135, c_sw = 1 | traj. (cut) | acc. | ⟨e^{−ΔH}⟩ | ⟨P⟩ |
 |---|---|---|---|---|
 | openQCD 2.4.3 | 10 × ~9100 (500) | 0.9839(4) | 1.0001(1) | 0.57124(7) |
-| neoqcd `main_hmc.py --csw 1` | 32 × 97 (60) | 0.986(2) | 0.9989(5) | 0.57083(33) |
+| neoqcd `main_hmc.py --csw 1` | 32 × 399 (60) | 0.9893(10) | 0.99993(25) | 0.57099(19) |
 
-- neoqcd minus openQCD: −0.00041(34) in P, −1.2σ, a comparison at 0.06% of P. With the cut at
-  2000 openQCD gives 0.57126(7). Our value moves with the cut within its error: −1.8σ with the
-  cut at 20, −0.1σ at 100.
+- neoqcd minus openQCD: −0.00025(20) in P, −1.2σ, a comparison at 0.035% of P (on the first 97
+  trajectories: −0.00041(34), also −1.2σ). With the cut at 2000 openQCD gives 0.57126(7). Our
+  value moves with the cut within its error: −1.8σ with the cut at 20, −0.9σ at 100. The
+  acceptances need not agree: the integrators differ (OMF4 with 3 steps against Omelyan with 10).
 - For scale: on 4 × 2^3 at κ = 0.13, going from c_sw = 1 to 0 moves P by 0.0041 and from 1 to 2
   by 0.011 (table above). A normalisation error of T (a factor 2 in c_sw, the sum over μ < ν
   against all μ, ν, the sign of T) would shift P by an amount of that order. That is 10-30 times
@@ -2180,11 +2192,15 @@ of the 14 November Wilson comparison, used read-only).
 β = 5.2, conservative errors:
 - am = 0.1: validated. P, log det M_ee and ψ̄ψ agree within 0.6σ, at a precision of 0.065%
   (P), 0.21% (log det) and 0.15% (ψ̄ψ).
-- am = 0.05: not a clean pass. All four RHMC chain groups lie below the exact plaquette.
-  Combined, P differs by −7.2(3.6)e-4 (−2.0σ, precision 0.08%); log det by −1.7σ and ψ̄ψ by
-  +1.6σ, the same fluctuation seen in three correlated observables. That is below 3σ, and the
-  exact chain alone has excursions of this size over 150 trajectories, so no code was changed.
-  This point needs about 4× the RHMC statistics (open, §6).
+- am = 0.05: not settled. The first four jobs gave P −7.2(3.6)e-4 (−2.0σ) below the exact HMC.
+  With about 4× the statistics on both sides (part E: the exact chain at 4390 trajectories, the
+  RHMC at 1113 measured trajectories in five groups, 128 chains each), P differs by
+  −4.3(1.8)e-4 (−2.4σ, precision 0.039%), log det by −2.4σ and ψ̄ψ by +2.4σ: one deviation seen
+  in three correlated observables. Its size halved with its error, so it neither went away nor
+  grew beyond 3σ. It is either a 2.4σ fluctuation (two-sided p ≈ 2%) or a bias of about 4e-4
+  (0.09% of P). The new data alone, independent of the old, give −3.5(2.1)e-4 (−1.7σ).
+  ⟨e^{−ΔH}⟩ is 1 on both sides (exact 1.00003(2), RHMC 1.00003(6)). No code was debugged or
+  changed. About 3× more data on both sides would separate the two readings at 4σ (open, §6).
 - Diagnostics: ⟨e^{−ΔH}⟩ = 1 within 1.5e-4, dH rms ∝ h² for Omelyan and leapfrog, and
   reversibility to rounding (the multishift CG starts from zero).
 - Approximation accuracy: degrees cut to about half (errors 1e-7 instead of 1e-12) give no
@@ -2193,7 +2209,8 @@ of the 14 November Wilson comparison, used read-only).
 - Cost: the RHMC costs 1.4-1.5× the N_f = 4 reference HMC.
 
 No bug was found in `rhmc.py` or `rational.py`. Measured on 2026-12-05 on A100s (Leonardo, debug
-QOS), jobs 66271444, 66274469, 66277082 and 66280929.
+QOS), jobs 66271444, 66274469, 66277082 and 66280929; the am = 0.05 point was extended (part E) in
+jobs 66363491, 66366495, 66369424 and 66373420.
 
 **What is simulated** (`rhmc.py`, `rational.py`, `solver.multishift_cg`).
 - The weight is det(M_ee)^γ with γ = N_f/2^{D/2}: γ = 1/2 for N_f = 2 in 4D. M_ee = m² − K_eo K_oe =
@@ -2253,8 +2270,9 @@ QOS), jobs 66271444, 66274469, 66277082 and 66280929.
 - Checks on rough links: |S + ½ slogdet| = 3.7e-14 (am = 0.1) and 6.4e-14 (am = 0.05); the force
   against a central difference agrees to 6.9e-8 and 4.3e-8 (relative).
 - Omelyan, τ = 1, 8 outer steps, 3 gauge substeps, 128 chains from a cold start.
-- 801 trajectories at am = 0.1, and 832 + 199 at am = 0.05 (continued in the fourth job). 1.3 s
-  per trajectory, acceptance 0.997 and 0.995, dH rms 0.008 and 0.011.
+- 801 trajectories at am = 0.1, and 832 + 199 + 253 + 1032 + 1036 + 1038 = 4390 at am = 0.05
+  (continued in the fourth job and in the four jobs of part E). 1.3 s per trajectory, acceptance
+  0.997 and 0.9955, dH rms 0.008 and 0.011.
 
 **Runs** (β = 5.2, 4^4; every run has 128 independent chains, τ = 1, Omelyan with 3 gauge
 substeps).
@@ -2271,12 +2289,21 @@ substeps).
     20 τ_int), so its start is independent of the others. Cut at 10.
   - loose: from the exact links, with `--rhmc-action-approx-tol 1e-6
     --rhmc-force-approx-tol 1e-4`.
+  - warm (am = 0.05, part E): default approximations, from the last links of the loose chain,
+    cut at 10.
+  - from exact 3 (am = 0.05, part E): from the exact chain at its trajectory 1284 (end of the
+    first part-E job), cut at 10.
+- Part E (`E_LANES` in the job script) continues the cold, from exact and from exact 2 groups
+  and starts the two new ones. Several groups run as one batch of 128 chains each in one process
+  and are saved per group (`part_rhmc4_joint`); the exact chain has a GPU of its own.
 
 **Errors.**
 - Each group gets a Gamma-method error (S = 2). On the RHMC chains of 40-250 trajectories the
   Gamma method finds τ_int(P) ≈ 1.5-5, against 5.6 (am = 0.1) and 8.8 (am = 0.05) on the exact
   chains of 700-930 trajectories, and its errors are up to 2.7× smaller than the spread of the 128
-  chain means.
+  chain means. After part E (am = 0.05, 139-314 measured trajectories per group) it finds
+  τ_int(P) = 4.2-6.6 against 9.6 on the exact chain of 4290, and its errors are 1.2-1.6× smaller
+  than the spread. On the exact chain the two errors agree (8.4e-5 and 8.5e-5).
 - So the numbers below use the conservative error: the larger of the Gamma error and the error
   from the spread of the chain means. The latter matches the spread of the exact chain's own
   window means of the same length (4.0e-4 against 4.3e-4 for 153 trajectories at am = 0.05).
@@ -2289,26 +2316,41 @@ substeps).
 | 0.1 | P | 0.45874(15) | 0.45881(26) | +0.2σ | 0.065% |
 | 0.1 | log det M_ee | 73.858(75) | 73.92(13) | +0.4σ | 0.21% |
 | 0.1 | ψ̄ψ | 1.0679(8) | 1.0669(14) | −0.6σ | 0.15% |
-| 0.05 | P | 0.46516(19) | 0.46444(30) | −2.0σ | 0.077% |
-| 0.05 | log det M_ee | 65.03(13) | 64.61(20) | −1.7σ | 0.37% |
-| 0.05 | ψ̄ψ | 0.9293(17) | 0.9345(26) | +1.6σ | 0.34% |
+| 0.05 | P | 0.46497(8) | 0.46454(16) | −2.4σ | 0.039% |
+| 0.05 | log det M_ee | 64.930(57) | 64.64(11) | −2.4σ | 0.19% |
+| 0.05 | ψ̄ψ | 0.93062(74) | 0.9344(14) | +2.4σ | 0.17% |
+
+At am = 0.05 before part E (3-4× less data) the rows were P 0.46516(19) against 0.46444(30)
+(−2.0σ), log det 65.03(13) against 64.61(20) (−1.7σ) and ψ̄ψ 0.9293(17) against 0.9345(26)
+(+1.6σ).
 
 Per group (differences in P, log det, ψ̄ψ):
 - am = 0.1:
   - cold (219 trajectories, 119 after the cut): +0.8σ, +0.9σ, −1.0σ;
   - from exact (108): −0.6σ, −0.4σ, +0.2σ.
-- am = 0.05:
-  - cold (253, 153 after the cut): −2.2σ, −2.0σ, +2.0σ;
-  - from exact (122): −0.9σ, −0.6σ, +0.4σ;
-  - from exact 2 (48): −0.3σ, −0.3σ, +0.3σ.
+- am = 0.05 (after part E; P of the group in brackets):
+  - cold (414 trajectories, 314 after the cut; 0.46438(31)): −1.8σ, −1.9σ, +1.9σ;
+  - from exact (310, 300 after the cut; 0.46457(33)): −1.2σ, −0.8σ, +0.6σ;
+  - from exact 2 (224, 214; 0.46434(31)): −1.9σ, −2.0σ, +2.2σ;
+  - from exact 3 (156, 146; 0.46475(48)): −0.4σ, −0.5σ, +0.5σ;
+  - warm (149, 139; 0.46506(46)): +0.2σ, −0.1σ, +0.1σ.
+- The five am = 0.05 groups agree with one another: χ² = 2.2 for 4 degrees of freedom about
+  their weighted mean.
 - With the cold cut at 60, the combined differences are +0.5σ, +0.8σ, −1.0σ (am = 0.1) and
-  −1.6σ, −1.2σ, +1.0σ (am = 0.05).
+  −2.1σ, −2.1σ, +2.1σ (am = 0.05; P −3.8(1.8)e-4).
 
 The history at am = 0.05:
 - The exact chain alone has 40-trajectory excursions of ±2e-3 in P. The standard deviation of
   its 150-trajectory window means is 4e-4.
 - The cold RHMC chain ran at about 0.4627 for 40 trajectories (its trajectories 150-190). This
-  is the main source of the −2.2σ.
+  was the main source of its −2.2σ before part E.
+- The combined difference in P after each job: −7.2(3.6)e-4 before part E, then −6.8(2.9),
+  −5.3(2.4), −4.5(2.0) and −4.3(1.8) e-4 after the four part-E jobs. The size shrinks with the
+  error, so the significance stays at 2.0-2.4σ.
+- Split into independent halves: the data of the first four jobs give −7.2(3.6)e-4 (−2.0σ); the
+  part-E data alone (every group's new trajectories, no cut needed for the continued chains,
+  against the exact chain's last 3359 trajectories) give −3.5(2.1)e-4 (−1.7σ), with log det at
+  −1.8σ and ψ̄ψ at +1.9σ.
 - As in §5e at the same mass, comparisons from about 100 trajectories are fragile here.
 
 **Plaquette ladder** (same β, lattice and action):
@@ -2316,10 +2358,11 @@ The history at am = 0.05:
 | am | N_f = 4 (§5e) | N_f = 2, exact HMC | N_f = 2, RHMC | quenched |
 |---|---|---|---|---|
 | 0.1 | 0.53345(14) | 0.45874(15) | 0.45881(26) | 0.43142(11) |
-| 0.05 | 0.53763(6) | 0.46516(19) | 0.46444(30) | 0.43142(11) |
+| 0.05 | 0.53763(6) | 0.46497(8) | 0.46454(16) | 0.43142(11) |
 
-The quenched value comes from 861 trajectories here (0.43153(11) in §5e). N_f = 2 lies 370-400σ
-below N_f = 4 and 150-165σ above the quenched value.
+The quenched value comes from 861 trajectories here (0.43153(11) in §5e). N_f = 2 (exact HMC)
+lies 360σ (am = 0.1) and 700σ (am = 0.05) below N_f = 4, and 150σ and 240σ above the quenched
+value.
 
 **Approximation accuracy** (runs "loose": `--rhmc-action-approx-tol 1e-6
 --rhmc-force-approx-tol 1e-4`):
@@ -2327,7 +2370,7 @@ below N_f = 4 and 150-165σ above the quenched value.
 | am | degrees r_S / r_H / r_F | errors | bias bound b | P − exact | P − default RHMC |
 |---|---|---|---|---|---|
 | 0.1 | 8 / 8 / 5 (default 15 / 15 / 9) | 2.7e-7 / 1.9e-7 / 9.3e-5 | 1.05e-4 | +0.0σ | −0.1σ |
-| 0.05 | 9 / 9 / 6 (default 17 / 17 / 10) | 3.6e-7 / 2.5e-7 / 6.0e-5 | 1.38e-4 | −2.3σ | −0.8σ |
+| 0.05 | 9 / 9 / 6 (default 17 / 17 / 10) | 3.6e-7 / 2.5e-7 / 6.0e-5 | 1.38e-4 | −2.0σ | −1.1σ |
 
 - With b ≈ 1.4e-4 the bias of P is below 1.3e-4, under the errors. The loose runs agree with
   the default ones (log det and ψ̄ψ likewise), so the default tolerances (1e-12 / 1e-7) are far
@@ -2336,11 +2379,16 @@ below N_f = 4 and 150-165σ above the quenched value.
   12.2 s at am = 0.1). The CG iterations, set by the smallest shift, dominate.
 
 **⟨e^{−ΔH}⟩.**
-- Exact HMC: 1.00002(3) (am = 0.1) and 1.00000(3) (am = 0.05).
-- RHMC, default approximations, all groups: 1.00006(15) and 1.00005(12).
+- Exact HMC: 1.00002(3) (am = 0.1) and 1.00003(2) (am = 0.05, 4290 trajectories after part E).
+- RHMC, default approximations, all groups: 1.00006(15) (am = 0.1) and 1.00003(6) (am = 0.05,
+  after part E; per group 1.00000(11), 1.00002(12), 1.00005(14), 1.00006(16), 1.00005(17) for
+  cold, from exact, from exact 2, from exact 3 and warm).
 - Loose: 0.99986(21) and 0.99967(19).
 - After the second job the am = 0.05 RHMC value was 1.00059(18) on 112 trajectories. It came
   back to 1 with three times the data; nothing was changed.
+- Acceptance at am = 0.05 after part E: exact 0.99552(9) (8 steps, dH rms 0.011), RHMC
+  0.9907(5)-0.9917(7) per group (16 steps, dH rms 0.022). The Hamiltonians differ (exact
+  determinant against one pseudofermion), so the acceptances need not agree.
 
 **Molecular dynamics** (part `md`; 64 configurations from the cold RHMC chain at trajectory 111
 (am = 0.1) and 68 (am = 0.05); the same φ and P at every step size; dH rms with its error over
@@ -2379,6 +2427,10 @@ path, from the same links with the same integrator; am = 0.1; A100, double preci
 - There is no fast (half-lattice) RHMC term, so the RHMC is 4-5× slower than the fast N_f = 4 HMC.
 - Validation runs at batch 128: 12.1 s per trajectory at am = 0.1 (12 steps, 28 solves × 239 CG
   iterations) and 20.9 s at am = 0.05 (16 steps, 36 solves × 330); the exact HMC takes 1.3 s.
+- Part E (am = 0.05, 36 solves × 345 CG iterations): one process with 128, 256 and 384 chains
+  takes 22, 32.4 and 45.4 s per trajectory, so a joint batch of three groups costs 15 s per group
+  trajectory. Two separate RHMC processes on one GPU take 39 s each. The exact HMC needs a GPU of
+  its own: 1.28 s per trajectory alone, 5.2 s next to another process.
 
 **The driver at 8^4** (job 66274469). `main_hmc.py --fermions staggered --staggered-flavours 2
 --beta 5.2 --mass 0.1 --batch 16 --n-steps 24 --n-gauge-substeps 4 --start-config <the 8^4 N_f = 4
@@ -2395,7 +2447,8 @@ and `run.rhmc` (degrees 15 / 15 / 9, bias bound b = 2.30e-9).
 - No fast path and no fused kernels for the RHMC (`--fast` is refused, `--kernel` and
   `--md-kernels` are Wilson only): reference operator, 1.4-1.5× the cost of the N_f = 4 reference
   path.
-- am = 0.05 at −2.0σ (see the verdict): open until more statistics.
+- am = 0.05 at −2.4σ after 4× the statistics (see the verdict): neither a fluctuation nor a bias
+  of about 4e-4 in P can be excluded. Open; about 3× more data on both sides would decide it.
 - On GPU only N_f = 2 with n_pf = 1 at 4^4, am ≥ 0.05. n_pf > 1 and N_f = 1 (γ = 1/4) are tested
   only in the CPU unit tests. At 8^4 there are only four trajectories (a driver check, no
   physics). Narrower spectral bounds (`unsafe_bounds`) are a library option only.
