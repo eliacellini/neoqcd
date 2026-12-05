@@ -94,6 +94,10 @@ def link_analysis(layer, x, bc, delta, fixed):
                 U = Up
                 its = torch.full(Up.shape[:-2], -1, dtype=torch.int64, device=Up.device)
                 history, r_fixed = [], float("nan")
+                #  ,_,
+                # (O,O)
+                # (   )
+                # -"-"-
                 for k in range(LINK_CAP + 1):
                     X = StepQuantities(U, C).X
                     r = (sun.SUN_mul(X, U) - Up).abs().amax((-2, -1))

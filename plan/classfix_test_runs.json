@@ -1,0 +1,100 @@
+{
+ "note": "debug validation of the class-flow inverse fix (job/debug_classfix.py): phase-C settings (job/bprod_scheduler.py), cold start, thermal sweeps, then measured steps until the time limit of the debug job; *_fixedonly: the inverse before the fix (CLASSFIX_FIXED_ONLY=1)",
+ "phase_c": {
+  "class_n4_K6_h1": {
+   "s_per_step": 1.83,
+   "A": 0.2115,
+   "W": 3.1686
+  },
+  "class_n4_K9_h1": {
+   "s_per_step": 2.076,
+   "A": 0.2999,
+   "W": 2.1749
+  },
+  "class_n3_K15_h1": {
+   "s_per_step": 1.459,
+   "A": 0.205,
+   "W": 3.2697
+  },
+  "class_n4_K15_h1": {
+   "s_per_step": 1.381,
+   "A": 0.4117,
+   "W": 1.3572
+  }
+ },
+ "thermal_steps": 220,
+ "runs": [
+  {
+   "name": "class_n4_K6_h1",
+   "method": "class",
+   "n_rep": 4,
+   "K": 6,
+   "h": 1,
+   "nodes": 1,
+   "gpus_per_node": 4,
+   "ladder": "ladders/30x4_Ld3_n4_pinn_class.json",
+   "steps_target": 5000
+  },
+  {
+   "name": "class_n4_K9_h1",
+   "method": "class",
+   "n_rep": 4,
+   "K": 9,
+   "h": 1,
+   "nodes": 1,
+   "gpus_per_node": 4,
+   "ladder": "ladders/30x4_Ld3_n4_pinn_class.json",
+   "steps_target": 5000
+  },
+  {
+   "name": "class_n3_K15_h1",
+   "method": "class",
+   "n_rep": 3,
+   "K": 15,
+   "h": 1,
+   "nodes": 1,
+   "gpus_per_node": 3,
+   "ladder": "ladders/30x4_Ld3_n3_pinn_class.json",
+   "steps_target": 5000
+  },
+  {
+   "name": "class_n4_K15_h1",
+   "method": "class",
+   "n_rep": 4,
+   "K": 15,
+   "h": 1,
+   "nodes": 1,
+   "gpus_per_node": 4,
+   "ladder": "ladders/30x4_Ld3_n4_pinn_class.json",
+   "steps_target": 5000
+  },
+  {
+   "name": "class_n4_K6_h1_fixedonly",
+   "method": "class",
+   "n_rep": 4,
+   "K": 6,
+   "h": 1,
+   "nodes": 1,
+   "gpus_per_node": 4,
+   "ladder": "ladders/30x4_Ld3_n4_pinn_class.json",
+   "steps_target": 5000,
+   "env": {
+    "CLASSFIX_FIXED_ONLY": "1"
+   }
+  },
+  {
+   "name": "class_n4_K9_h1_fixedonly",
+   "method": "class",
+   "n_rep": 4,
+   "K": 9,
+   "h": 1,
+   "nodes": 1,
+   "gpus_per_node": 4,
+   "ladder": "ladders/30x4_Ld3_n4_pinn_class.json",
+   "steps_target": 5000,
+   "env": {
+    "CLASSFIX_FIXED_ONLY": "1"
+   }
+  }
+ ]
+}

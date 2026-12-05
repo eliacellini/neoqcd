@@ -15,7 +15,8 @@
 #   sbatch -A <account> --chdir=$PWD --export=ALL,MODE=tests job/debug_classfix.sh
 #   sbatch -A <account> --chdir=$PWD --nodes=4 --export=ALL,MODE=validate job/debug_classfix.sh --only a,b,c,d
 # MODE=diag: main/diag_class_inverse.py on the four GPUs (CASES0..CASES3), then its summary.
-# MODE=tests: the unit tests of the fused smearing kernels and of the class-layer inverse (CPU emulation and GPU).
+# MODE=tests: the unit tests of the fused smearing kernels and of the class-layer inverse (CPU emulation and GPU),
+#   and with WITH_DIAG=1 (default) main/diag_class_inverse.py on GPUs 1-3.
 # MODE=validate: job/debug_classfix.py, phase-C runs of plan/classfix_test_runs.json side by side.
 
 set -euo pipefail
@@ -56,12 +57,29 @@ diag)
 tests)
     OUT="reports/classfix_tests_${SLURM_JOB_ID}"
     mkdir -p "$OUT"
-    # GPU: the CUDA builds against the torch path, the captured layer; CPU: the emulation
-    python -m unittest -v test.test_fused_smearing > "$OUT/test_fused_smearing.txt" 2>&1 || code=1
-    python -m unittest -v test.test_flow_inverses > "$OUT/test_flow_inverses.txt" 2>&1 || code=1
-    tail -n 5 "$OUT"/*.txt
+    # GPU 0: the fused smearing tests (CUDA builds against the torch path, the captured layer; CPU emulation);
+    # CPU: the torch inverses; GPUs 1-3 (WITH_DIAG=1): main/diag_class_inverse.py after the fix
+    CUDA_VISIBLE_DEVICES=0 OMP_NUM_THREADS=8 python -m unittest -v test.test_fused_smearing \
+        > "$OUT/test_fused_smearing.txt" 2>&1 &
+    pids=($!)
+    CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=8 python -m unittest -v test.test_flow_inverses \
+        > "$OUT/test_flow_inverses.txt" 2>&1 &
+    pids+=($!)
+    if [ "${WITH_DIAG:-1}" = 1 ]; then
+        cases=("" "${CASES1:-K6n4,K9n4}" "${CASES2:-K15n3}" "${CASES3:-K15n4}")
+        for gpu in 1 2 3; do
+            CUDA_VISIBLE_DEVICES=$gpu python main/diag_class_inverse.py --cases "${cases[$gpu]}" --out "$OUT" \
+                --rounds "${ROUNDS:-3}" > "$OUT/log_gpu$gpu.txt" 2>&1 &
+            pids+=($!)
+        done
+    fi
+    for pid in "${pids[@]}"; do wait "$pid" || code=1; done
+    [ "${WITH_DIAG:-1}" = 1 ] && { python main/diag_class_inverse.py --summarize "$OUT" > "$OUT/summary.md" || code=1; }
+    tail -n 5 "$OUT"/test_*.txt
     ;;
 validate)
+    # no runs without the CUDA build of the smearing kernels of this worktree
+    python -c "import neoqcd.fused_smearing as fs, torch; ok, why = fs.backend_status('cuda', torch.device('cuda:0')); print(ok, why); assert ok"
     python job/debug_classfix.py "$@" || code=$?
     ;;
 *)
