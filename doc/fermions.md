@@ -264,6 +264,7 @@ Hasenbusch and staggered-action files (their times not yet measured), all passin
 | `pseudofermion` | dense assembly = sparse, refresh distribution, ⟨e^{−ΔS_pf}⟩ = exact det ratio (4D, 2D; pins N_f = 2), force against finite differences, hopping-derivative bilinear, ⟨force⟩ = −∇log det (pins the normalisation) | 21s |
 | `hmc_fermions` | reversibility, ΔH ∝ ε², SU(N) and solver bookkeeping, HMC against `ExactMetropolis` on 2D 4×4 at κ = 0.12 and 0.22 (plaquette, log det, ⟨e^{−ΔH}⟩) | 44s |
 | `staggered_hmc` | the same chain for staggered: assembly/log det, refresh, det ratios, force (finite differences, autograd, expectation), reversibility, ΔH ∝ ε², HMC against `ExactStaggeredMetropolis` (m = 0.3, 0.1) | 49s |
+| `staggered_md_kernels` | staggered HMC with the `gauge_force` and `update` MD kernels = the torch chain to rounding (fast and reference, leapfrog, SU(2), each component alone, defect weights, QCDAction with a bc defect; host build, CUDA twin), kick and move counts, reversibility, `parse_md_kernels` / `fuse_gauge_force` / QCDAction guards, driver `--fermions staggered --md-kernels` (records, argument rules, defaults unchanged, resume key) | – |
 | `hasenbusch` | heavy/ratio refresh gives η†η, det ratio against the exact dense det (2D), forces against finite differences and autograd, reversibility, ΔH ∝ ε², HMC against single-term HMC (plaquette, ⟨e^{−ΔH}⟩, force magnitudes, cost at equal acceptance) | – |
 | `action` | S after refresh = η†η, β/κ/bc jumps against `Wilson_action`, `DefectMCMCAdapter` and dense det, Hamiltonian parameters | 2s |
 | `action_staggered` | parameter names, S after refresh, β/mass/bc jumps, refresh cache after a mass change, Hamiltonian parameters, Jarzynski in mass against exact determinants, β/bc bookkeeping, staggered REX smoke test and shift invariance of the det | – |
@@ -745,6 +746,21 @@ addresses that.
   resume that resolves otherwise is refused unless `--allow-kernel-change`; `run.segments` in
   run_meta.json keeps one record per run segment (start, device, first trajectory, kernels). In Python: `FusedMDHamiltonian(beta, kappa, geometry, md_kernels="all", md_target="cuda",
   kernel="cuda", ...)` and `FusedHMC(geometry, ham, tau, n_steps, target=ham.md_hmc_target())`.
+- Staggered fermions (`--fermions staggered`, reference or `--fast`; since 5 December):
+  - Components: only the fermion-independent ones, `fused_hmc.GAUGE_MD_COMPONENTS` =
+    `gauge_force,update`. `all` resolves to that list, which is what the resume key and
+    run_meta.json record. `fermion_force` and `cg` are refused (spinor fields, the fused Wilson hop),
+    and so is `--kernel`.
+  - Target: the device's (`cuda` on a GPU, otherwise the host build). An unavailable library is a
+    SystemExit. The checkpoint records `resolved_kernels` = {hop: None, md: target}.
+  - How: `fuse_gauge_force(ham, target)` replaces the Hamiltonian's one `WilsonGaugeAction` (in
+    `levels` and `.gauge`) with a `FusedWilsonGaugeAction` of the same β and plaquette weights. A
+    rooted (RHMC) Hamiltonian with a `gauge` term can take it the same way.
+  - `FusedHMC` then runs the staggered levels as the Wilson ones with the fermion force off. The
+    fermion kicks go through `md_update` with the torch force, and every move is fused with the gauge
+    kick before it.
+  - In Python: `QCDAction(..., fermions="staggered", md_kernels=..., md_target=...)`.
+  - Measured in §5e: 8.71 → 4.88 s per trajectory at 8^4 (am = 0.1).
 - Safety as for the hop: inputs made plain (`fused._raw`), autograd inputs refused (every tensor the
   result depends on: links, momenta, fields, β, plaquette weights, the 2κ² scale, and in the CG step
   x, r, p and A p, so an operator whose links require grad is refused too), a library of the other
@@ -1742,14 +1758,72 @@ operator and MD kernels):
 - per CG loop, whole trajectory included: 0.37 ms for Wilson against about 0.76 ms for staggered;
 - gauge force: 0.34 ms per fused call, against 7.5 ms here.
 
-What fused kernels would buy (estimates, not measured):
-- The existing gauge-force and link-update MD kernels do not depend on the fermion. Allowing
-  them for staggered would cut the gauge force from 2.9 s to about 0.15 s, i.e. 8.7 s → ~6 s per
-  trajectory.
-- A fused M_ee at the bandwidth of the fused Wilson kernel would be about 3× faster than
-  `HalfLatticeStaggered`: the Wilson normal operator moves about 3.5× the data of M_ee and takes
-  0.243 ms. That brings the solves to ~1.5-2 s.
-- Both together: ~3 s per trajectory, about 3× faster than today.
+**With the gauge-force and update kernels** (`main_hmc.py --fermions staggered --fast --md-kernels
+gauge_force,update`, §5b; `job/debug_staggered_md_kernels_fermions.sh`, job 66271801, A100,
+2026-12-05). Part `time` starts both paths from the same links (the cold run above at trajectory 320)
+with the same seeds. It times 3 trajectories after one warm-up, then 2 more with every part timed
+(`bench_fermions.PartTimer`, the device synchronised around each call):
+
+| am | MD | s/traj | solves | gauge force | update | fermion force |
+|---|---|---|---|---|---|---|
+| 0.1 | torch | 8.706 | 4.65 s (53%) | 2.91 s (33%) | 1.06 s (12%) | 0.11 s (1%) |
+| 0.1 | kernels | 4.881 | 4.63 s (94%) | 0.135 s (3%) | 0.036 s (1%) | 0.11 s (2%) |
+| 0.05 | torch | 13.148 | 9.08 s (69%) | 2.91 s (22%) | 1.06 s (8%) | 0.11 s (1%) |
+| 0.05 | kernels | 9.327 | 9.08 s (97%) | 0.134 s (1%) | 0.036 s (0%) | 0.11 s (1%) |
+
+- Speed-up: 1.78 at am = 0.1 (0.31 s per configuration-trajectory) and 1.41 at am = 0.05 (446 CG
+  iterations per solve instead of 225). The spread of the three timed trajectories is below 0.5%.
+- The gauge force takes 7.52 ms per call in torch and 0.20 ms in the kernel (0.29 ms with the kick and
+  the move fused in), at 385 calls per trajectory. The link and momentum updates take 435 kernel
+  calls instead of 769 torch ones, because every move is fused with the gauge kick before it.
+- The estimate made before this measurement (8.7 s → ~6 s) left out the 1.06 s of the torch updates,
+  which the table above includes in "the rest".
+- With these kernels the solves are 94% of a trajectory at am = 0.1 and 97% at am = 0.05. Of the
+  4.63 s, M_ee accounts for 3.5 s (11500 × 0.306 ms) and the CG vector algebra for about 1.1 s.
+- Job 66276628, on another node, repeated the timing within 0.3% (speed-ups 1.782 and 1.409).
+- The same chain to rounding:
+  - Part `prec` integrates one trajectory from the same (U, P, φ) on both paths (job 66276628).
+  - With CG from zero at 1e-13, the kernels and torch end within 2.4e-14 (am = 0.1) and 1.6e-13
+    (am = 0.05) in U′, and within 4.5e-12 and 3.4e-11 in dH (|dH| up to 2.0).
+  - With the production solves (warm start, 1e-10) the differences are 1.3e-9 and 5.4e-8 in dH. They
+    come from two different but equally converged solves, not from the kernels. The timed
+    trajectories make the same accept decisions on both paths.
+  - The `main_hmc.py` runs with the seeds and starts of the 5e runs follow those (torch) runs to
+    rounding (|ΔP| < 1e-8) up to trajectory 43 (cold) and 33 (disordered). On the cold start, dH
+    differs by 3.6e-12 in the first four trajectories.
+- Without `--md-kernels` the runs are bitwise those of the base commit (0c876dd in job 66271801,
+  c8e1f8f in job 66276628): observables and final links of the reference and `--fast` runs on the
+  CPU and of `--fast` at 8^4 on the GPU.
+
+Physics with the kernels:
+- Runs: three `main_hmc.py` runs at the settings above, over two jobs (66271801 and 66276628, the
+  second resumed from the checkpoint). Two use the seeds and starts of 5e (cold with seed 1234,
+  disordered with seed 5678) and one is an independent cold start (seed 4321).
+- Errors: Gamma method; the spread of the 16 replica means agrees with them.
+
+| run | traj. × 16 | acc. | ⟨e^{−ΔH}⟩ | dH rms | ⟨P⟩ cut 60 | ⟨P⟩ cut 100 (τ_int) |
+|---|---|---|---|---|---|---|
+| cold, seed 1234 | 623 | 0.926 | 0.9991(20) | 0.185 | 0.50252(18) | 0.50243(18) (9.9) |
+| disordered, seed 5678 | 624 | 0.924 | 0.9983(20) | 0.185 | 0.50188(19) | 0.50189(19) (11.1) |
+| cold, seed 4321 | 625 | 0.928 | 1.0036(21) | 0.187 | 0.50223(19) | 0.50214(19) (10.3) |
+| combined | | | 1.0002(12) | | 0.50221(11) | 0.50216(11) |
+
+- At the cut of 5e (60), the combined ⟨P⟩ is +0.56σ from 0.50211(15); the two runs with the 5e
+  seeds alone give 0.50221(13), +0.49σ. At cut 100 it is +0.29σ from 0.50211(15) and +1.1σ from the
+  cut-100 value of 5e, 0.50196(14). Acceptance and dH rms are those of 5e (0.92-0.93, 0.19).
+- Cold starts are not thermalised at trajectory 60 at this point. The 20-trajectory block [60, 80)
+  is at 0.5043-0.5046 in all three cold runs, the torch run of 5e included: 0.0020-0.0025 above
+  the plateau. The disordered starts are at 0.5024-0.5027 there.
+- Compare all cold chains with all disordered ones (5e included; errors from the spread of the 48
+  and 32 replica chains). After job 66271801 alone (315 trajectories per run, cut 60), the cold ones
+  lay 2.2σ higher, the same sign as the 5e pair (+1.4σ). With twice the statistics and the cut at
+  100, the difference is +0.00036(27), i.e. +1.3σ. So cut cold starts at 100 here.
+
+What a fused staggered operator would still buy (estimate, not measured). Take a fused M_ee at the
+bandwidth of the fused Wilson kernel: it would be about 3× faster than `HalfLatticeStaggered`, since
+the Wilson normal operator moves about 3.5× the data of M_ee and takes 0.243 ms. Add a fused CG step
+like Wilson's `cg`. Together they would bring the solves to ~1.4 s at am = 0.1 and ~2.7 s at
+am = 0.05. A trajectory would then take ~1.7 s and ~3 s, about another 3×.
 
 **Literature.** The plan's staggered section found no clean small-volume reference for the
 unimproved action:
@@ -1764,8 +1838,8 @@ with certainty, so no literature comparison is made. The plan's second reference
 (`NaiveStaggeredFermion`), has not been built. The exact-determinant HMC above is the reference.
 
 **Not validated for staggered.**
-- No fused staggered kernels exist. `--kernel` and `--md-kernels` are Wilson only, so the
-  staggered gauge force, fermion force and link update also run unfused.
+- No fused staggered operator exists: the hop (`--kernel`), the fermion force and the CG step run
+  in torch. `--md-kernels` takes only the fermion-independent `gauge_force,update` (above).
 - RHMC N_f = 2 (`rhmc.py`): CPU unit tests only, no GPU run, no driver option.
 - REX, SNF and NE-MCMC with staggered fermions: CPU unit tests only (Jarzynski in mass against
   exact determinants, a REX smoke test, the SNF action term against the reference); no GPU
