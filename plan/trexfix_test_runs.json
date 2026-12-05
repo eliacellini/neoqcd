@@ -1,0 +1,83 @@
+{
+ "note": "debug test of the residual-flow inverse fix (job/debug_trexfix.py): phase-C settings, cold start",
+ "job_hours": 0.5,
+ "nodes": 4,
+ "equil_first": 0,
+ "equil_first_rex": 0,
+ "equil_inherited": 0,
+ "thermal_steps": 220,
+ "runs": [
+  {
+   "name": "trex-res_n6",
+   "method": "trex-res",
+   "n_rep": 6,
+   "K": 1,
+   "h": null,
+   "nodes": 2,
+   "gpus_per_node": 3,
+   "ladder": "ladders/30x4_Ld3_n6_pinn_reseta.json",
+   "steps_target": 300,
+   "s_per_step": 1.086
+  },
+  {
+   "name": "trex-res_n3",
+   "method": "trex-res",
+   "n_rep": 3,
+   "K": 1,
+   "h": null,
+   "nodes": 1,
+   "gpus_per_node": 3,
+   "ladder": "ladders/30x4_Ld3_n3_pinn_reseta.json",
+   "steps_target": 300,
+   "s_per_step": 1.086
+  },
+  {
+   "name": "trex-res_n4",
+   "method": "trex-res",
+   "n_rep": 4,
+   "K": 1,
+   "h": null,
+   "nodes": 1,
+   "gpus_per_node": 4,
+   "ladder": "ladders/30x4_Ld3_n4_pinn_reseta.json",
+   "steps_target": 300,
+   "s_per_step": 1.086
+  },
+  {
+   "name": "trex-res_n8",
+   "method": "trex-res",
+   "n_rep": 8,
+   "K": 1,
+   "h": null,
+   "nodes": 2,
+   "gpus_per_node": 4,
+   "ladder": "ladders/30x4_Ld3_n8_pinn_reseta.json",
+   "steps_target": 300,
+   "s_per_step": 1.086
+  },
+  {
+   "name": "res_n3_K2_h1",
+   "method": "res",
+   "n_rep": 3,
+   "K": 2,
+   "h": 1,
+   "nodes": 1,
+   "gpus_per_node": 3,
+   "ladder": "ladders/30x4_Ld3_n3_pinn_reseta.json",
+   "steps_target": 300,
+   "s_per_step": 1.12
+  },
+  {
+   "name": "res_n4_K2_h1",
+   "method": "res",
+   "n_rep": 4,
+   "K": 2,
+   "h": 1,
+   "nodes": 1,
+   "gpus_per_node": 4,
+   "ladder": "ladders/30x4_Ld3_n4_pinn_reseta.json",
+   "steps_target": 300,
+   "s_per_step": 1.12
+  }
+ ]
+}
