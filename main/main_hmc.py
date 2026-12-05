@@ -121,6 +121,24 @@ half-lattice operator and the fused kernels are c_sw = 0 only). --exact-logdet m
 log det(D^dagger D). c_sw is part of the resume key (checkpoints without it count as c_sw = 0) and
 of run_meta.json ("run"."clover"); the default --out name gets _csw<C>.
 
+RHMC (staggered): --staggered-flavours N_f with 1 <= N_f < 2^(D/2) (N_f = 2 in 4D, 1 in 2D) runs the
+rooted staggered RHMC of neoqcd.fermions.rhmc (RootedStaggeredHamiltonian, reference operator),
+weight det(M_ee)^gamma with gamma = N_f / 2^(D/2): n_pf = --rhmc-n-pf pseudofermions (default 1),
+rational approximations on the rigorous spectral interval [m^2, m^2 + D^2] widened by the relative
+--rhmc-margin (default 0.01): action and Metropolis r_S ~ x^(-gamma/n_pf) and heat bath
+r_H ~ x^(gamma/(2 n_pf)) with certified relative error <= --rhmc-action-approx-tol (default 1e-12),
+MD force r_F ~ x^(-gamma/n_pf) with <= --rhmc-force-approx-tol (default 1e-7), or explicit
+numbers of poles --rhmc-action-degree / --rhmc-heatbath-degree / --rhmc-force-degree. Multishift CG
+from zero (--no-reuse-guess is then implied), --solver-tol for the force solves, --action-tol
+(default min(--solver-tol, 1e-12)) for the action and heat-bath solves; an unconverged multishift
+solve always raises. Omitted, or N_f = 2^(D/2): the unrooted StaggeredHamiltonian, bitwise as
+before. Not with --fast (no half-lattice rooted term) and not with --md-kernels (the RHMC runs the
+torch MD, as validated in doc/fermions.md 5g). The flavour count and the approximation
+settings are part of the resume key (extra.rhmc; absent for unrooted runs); run_meta.json "run"
+"rhmc" records the resolved approximations (method, degree, certified error), the spectral interval
+and the bound on the bias (RootedStaggeredPseudofermion.approximation_info); "logdet" stays
+log det M_ee (not multiplied by gamma).
+
 Convergence (Wilson, and staggered with --fast): every solve is checked on its true relative residual
 (neoqcd.fermions.pseudofermion, convergence policy); --on-unconverged raise (default) | warn |
 ignore. `max_residual` is the largest true relative residual of the solves of the trajectory
@@ -164,6 +182,7 @@ import platform
 import sys
 import time
 from datetime import datetime
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
@@ -200,6 +219,7 @@ from neoqcd.fermions.fast_ddhmc import FastDDHMCHamiltonian  # noqa: E402
 from neoqcd.fermions.hasenbusch import HasenbuschHamiltonian  # noqa: E402
 from neoqcd.fermions.lattice import Geometry  # noqa: E402
 from neoqcd.fermions.pseudofermion import TwoFlavourHamiltonian  # noqa: E402
+from neoqcd.fermions.rhmc import RootedStaggeredHamiltonian  # noqa: E402
 from neoqcd.fermions.staggered_pseudofermion import StaggeredHamiltonian  # noqa: E402
 
 OBS_FIELDS = (
@@ -309,6 +329,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--max-outer", type=int, default=None,
                    help="With --precision mixed: maximum outer (defect-correction) steps per solve (default 30).")
     add_force_solve_args(p)
+    add_rhmc_args(p)
     p.add_argument("--on-unconverged", choices=("raise", "warn", "ignore"), default=None,
                    help="Wilson: a solve above 10 max(tol, 1e3 eps) in true relative residual raises (default), "
                         "warns once per kind, or is ignored.")
@@ -384,6 +405,96 @@ def force_solve_info(fermion):
         return None
     return {"guess": fermion.force_guess, "tol": fermion.force_tolerance, "freeze": fermion.freeze,
             "action_tol": fermion.action_tol}
+
+
+RHMC_DEFAULTS = {"rhmc_n_pf": 1, "rhmc_action_approx_tol": 1e-12, "rhmc_force_approx_tol": 1e-7, "rhmc_margin": 0.01}
+RHMC_DEGREES = ("rhmc_action_degree", "rhmc_heatbath_degree", "rhmc_force_degree")
+
+
+def add_rhmc_args(p):
+    """--staggered-flavours and the --rhmc-* options (module doc, RHMC)."""
+    p.add_argument("--staggered-flavours", type=int, default=None,
+                   help="Staggered: N_f = gamma 2^(D/2); below 2^(D/2) (2 in 4D) the rooted RHMC with det(M_ee)^gamma "
+                        "(neoqcd.fermions.rhmc). Default: 2^(D/2), one unrooted staggered field.")
+    p.add_argument("--rhmc-n-pf", type=int, default=None, help="RHMC: pseudofermion fields (default 1).")
+    p.add_argument("--rhmc-action-approx-tol", type=float, default=None,
+                   help="RHMC: certified relative error of the action (Metropolis) and heat-bath approximations "
+                        "(default 1e-12).")
+    p.add_argument("--rhmc-force-approx-tol", type=float, default=None,
+                   help="RHMC: certified relative error of the MD force approximation (default 1e-7).")
+    for name in ("action", "heatbath", "force"):
+        p.add_argument(f"--rhmc-{name}-degree", type=int, default=None,
+                       help=f"RHMC: number of poles of the {name} approximation (overrides its tolerance).")
+    p.add_argument("--rhmc-margin", type=float, default=None,
+                   help="RHMC: relative margin of the spectral interval [m^2, m^2 + D^2] (default 0.01).")
+
+
+def is_rooted(args):
+    """True for the rooted staggered RHMC (--staggered-flavours below 2^(D/2))."""
+    return getattr(args, "staggered_flavours", None) is not None
+
+
+def validate_rhmc(args):
+    """--staggered-flavours and --rhmc-* (module doc, RHMC). N_f = 2^(D/2) is the unrooted run and is
+    normalised to None (same Hamiltonian and resume key as without the option); rooted runs get the
+    defaults of the unset --rhmc-* options."""
+    full = 2 ** (args.D // 2)
+    if args.staggered_flavours is not None:
+        if args.fermions != "staggered":
+            raise SystemExit("--staggered-flavours is for --fermions staggered")
+        if not 1 <= args.staggered_flavours <= full:
+            raise SystemExit(f"--staggered-flavours: 1 .. {full} in {args.D}D, got {args.staggered_flavours}")
+        if args.staggered_flavours == full:
+            args.staggered_flavours = None
+    names = tuple(RHMC_DEFAULTS) + RHMC_DEGREES
+    if not is_rooted(args):
+        given = [f"--{n.replace('_', '-')}" for n in names if getattr(args, n) is not None]
+        if given:
+            raise SystemExit(f"{', '.join(given)} need --staggered-flavours below {full} (the rooted RHMC)")
+        return
+    if args.fast:
+        raise SystemExit("--staggered-flavours below 2^(D/2): the RHMC runs the reference operator, not --fast")
+    if args.md_kernels:  # validated without kernels (doc/fermions.md, 5g); the RHMC gauge term is not fused
+        raise SystemExit("--staggered-flavours below 2^(D/2): the RHMC runs the torch MD, not --md-kernels "
+                         f"{','.join(args.md_kernels)}")
+    for name, value in RHMC_DEFAULTS.items():
+        if getattr(args, name) is None:
+            setattr(args, name, value)
+    if args.rhmc_n_pf < 1 or any(getattr(args, n) is not None and getattr(args, n) < 1 for n in RHMC_DEGREES):
+        raise SystemExit("--rhmc-n-pf and the --rhmc-*-degree options must be >= 1")
+    if not (args.rhmc_action_approx_tol > 0 and args.rhmc_force_approx_tol > 0 and args.rhmc_margin >= 0):
+        raise SystemExit("--rhmc-action-approx-tol and --rhmc-force-approx-tol must be > 0, --rhmc-margin >= 0")
+
+
+def rhmc_key(args):
+    """Resume-key entry of the RHMC: None for unrooted runs (their checkpoints have no extra.rhmc),
+    else the flavours, exponent and approximation settings."""
+    if not is_rooted(args):
+        return None
+    key = {"n_flavours": int(args.staggered_flavours),
+           "exponent": str(Fraction(int(args.staggered_flavours), 2 ** (args.D // 2))),
+           "n_pf": int(args.rhmc_n_pf), "action_approx_tol": float(args.rhmc_action_approx_tol),
+           "force_approx_tol": float(args.rhmc_force_approx_tol), "margin": float(args.rhmc_margin)}
+    key.update({n[len("rhmc_"):]: None if getattr(args, n) is None else int(getattr(args, n)) for n in RHMC_DEGREES})
+    return key
+
+
+def build_rooted_staggered(args, geometry):
+    """RootedStaggeredHamiltonian of --staggered-flavours / --rhmc-* (fermion outside, gauge inside)."""
+    full = 2 ** (geometry.D // 2)
+    ham = RootedStaggeredHamiltonian(
+        args.beta, args.mass, geometry, exponent=Fraction(int(args.staggered_flavours), full),
+        n_gauge_substeps=args.n_gauge_substeps, n_pf=args.rhmc_n_pf, time_sign=args.time_sign,
+        spectral_margin=args.rhmc_margin, action_approx_tol=args.rhmc_action_approx_tol,
+        force_approx_tol=args.rhmc_force_approx_tol, action_degree=args.rhmc_action_degree,
+        heatbath_degree=args.rhmc_heatbath_degree, force_degree=args.rhmc_force_degree,
+        solver_tol=args.solver_tol, action_solver_tol=args.action_tol, max_iter=args.max_iter)
+    return ham, ham.fermion
+
+
+def run_flavours(args):
+    """N_f of the run: --staggered-flavours for the RHMC, else io.n_flavours."""
+    return int(args.staggered_flavours) if is_rooted(args) else n_flavours(args.fermions, args.D)
 
 
 def validate_args(args):
@@ -480,6 +591,7 @@ def validate_args(args):
                           "not with --dd-blocks" if args.dd_blocks is not None else None)
     validate_start(args)
     validate_dd(args)
+    validate_rhmc(args)
     levels = 1 if args.fermions == "none" else 2
     if args.kappa_heavy is not None and args.hasenbusch_layout == "nested":
         levels = 3
@@ -703,7 +815,7 @@ def default_name(args):
         f = f"wilson_k{args.kappa:g}" + ("" if args.kappa_heavy is None else f"_hb{args.kappa_heavy:g}")
         f += f"_csw{args.csw:g}" if args.csw else ""
     elif args.fermions == "staggered":
-        f = f"staggered_m{args.mass:g}"
+        f = f"staggered_m{args.mass:g}" + (f"_nf{args.staggered_flavours}" if is_rooted(args) else "")
     else:
         f = "quenched"
     if args.dd_blocks is not None:
@@ -733,6 +845,7 @@ def physics_key(args):
         "solves": None if args.fermions == "none" else solve_key(vars(args)),
         "dd": dd_key(args),
         "start": start_key(args),
+        "rhmc": rhmc_key(args),
     }
 
 
@@ -1032,6 +1145,8 @@ def build_hamiltonian(args, geometry, device=None, md_target=None):
             ham = HasenbuschHamiltonian(args.beta, args.kappa, args.kappa_heavy, geometry, layout=args.hasenbusch_layout,
                                         on_unconverged=args.on_unconverged, **sub, **kw)
         return ham, FermionTerms([ham.ratio, ham.heavy])
+    if args.fermions == "staggered" and is_rooted(args):  # no --fast, no --md-kernels (validate_rhmc)
+        return build_rooted_staggered(args, geometry)
     if args.fermions == "staggered":
         if args.fast:
             ham = FastStaggeredHamiltonian(args.beta, args.mass, geometry, n_gauge_substeps=args.n_gauge_substeps,
@@ -1284,7 +1399,7 @@ def main(argv=None):
         stored = {k: meta[k] for k in ("geometry", "batch", "beta", "fermions", "kappa", "mass", "time_sign")}
         stored["csw"] = float(meta.get("extra", {}).get("csw", 0.0))  # older checkpoints: plain Wilson
         stored.update({k: meta.get("extra", {}).get(k) for k in ("kappa_heavy", "hasenbusch_layout", "link_layout",
-                                                                  "dd", "start")})  # older: plain HMC, cold/hot
+                                                                  "dd", "start", "rhmc")})  # older: plain, cold/hot, unrooted
         start_origin = meta.get("extra", {}).get("start_origin")
         stored["kernel"] = meta.get("extra", {}).get("kernel", "off")  # older checkpoints: --kernel off
         stored["md_kernels"] = list(meta.get("extra", {}).get("md_kernels", []))  # older checkpoints: none
@@ -1391,7 +1506,7 @@ def main(argv=None):
         "device_name": torch.cuda.get_device_name(device) if device.type == "cuda" else platform.processor(),
         "torch": torch.__version__, "python": platform.python_version(),
         "omp_num_threads": os.environ.get("OMP_NUM_THREADS"), "torch_threads": torch.get_num_threads(),
-        "n_flavours": n_flavours(args.fermions, args.D), "lattice": list(geometry.lattice),
+        "n_flavours": run_flavours(args), "lattice": list(geometry.lattice),
         "volume": geometry.volume, "dtype": "complex128", "obs_fields": list(fields),
         "fermion_operator": ("reference" if not args.fast else
                              "half_lattice_fast" if fused_info is None else "half_lattice_fused"),
@@ -1414,6 +1529,8 @@ def main(argv=None):
             if args.fast and args.precision == "mixed" else
             "sum over solves of the largest per-replica CG iteration count"),
     }
+    if is_rooted(args):  # unrooted runs keep the run_meta.json they always had
+        run_info["rhmc"] = fermion.approximation_info()
 
     def checkpoint(final=False):
         extra = {"seed": args.seed, "final": bool(final), "kappa_heavy": args.kappa_heavy,
@@ -1428,6 +1545,8 @@ def main(argv=None):
             extra["resolved_kernels"] = kernels
         if args.start == "checkpoint":  # cold / hot runs keep the checkpoint they always had
             extra.update(start=start_key(args), start_origin=start_origin)
+        if is_rooted(args):  # unrooted runs keep the checkpoint they always had
+            extra["rhmc"] = rhmc_key(args)
         if args.dd_blocks is not None:  # plain runs keep the checkpoint they always had
             extra.update(dd=dd_key(args), dd_state=dd_state(hmc))
             run_info["dd"]["cost_this_process"] = dd_cost(ham)
@@ -1445,9 +1564,16 @@ def main(argv=None):
                           "finished": bool(final and traj_done >= total), "summary": summary}, meta_path)
         return summary
 
-    _log(args, f"HMC {args.fermions} N_f={n_flavours(args.fermions, args.D)} lattice {geometry.lattice} SU({args.N}) "
+    _log(args, f"HMC {args.fermions} N_f={run_flavours(args)} lattice {geometry.lattice} SU({args.N}) "
                f"beta={args.beta} kappa={args.kappa} mass={args.mass}" + (f" csw={args.csw}" if args.csw else "")
                + f" B={args.batch} device={device} -> {out}")
+    if is_rooted(args):
+        r = run_info["rhmc"]
+        _log(args, f"RHMC det(M_ee)^{r['exponent']} with n_pf={r['n_pf']}, interval [{r['spectral_bounds'][0]:.6g}, "
+                   f"{r['spectral_bounds'][1]:.6g}]: " + ", ".join(
+                       f"{k} x^{r[k]['power']} {r[k]['method']} degree {r[k]['degree']} error {r[k]['error']:.2e}"
+                       for k in ("action", "heatbath", "force"))
+                   + f"; bound on |log weight ratio| {r['log_weight_error_bound']:.2e}")
     if args.dd_blocks is not None:
         dd = run_info["dd"]
         _log(args, f"DD-HMC blocks {dd['blocks']} ({dd['n_blocks']} per direction), translation {dd['translation']}, "
