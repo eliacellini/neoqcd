@@ -20,7 +20,8 @@ This page describes the code as it is. The plan holds the motivation and the lit
 - Hasenbusch mass preconditioning for N_f = 2 Wilson (`hasenbusch.py`): heavy and ratio terms,
   three-level Hamiltonian. On 2D 4×4 it saves no cost; the gain is to be measured on larger lattices.
 - Clover term for Wilson (`clover.py`, openQCD convention by default): clover pseudofermion,
-  small determinant det A_oo, clover Hamiltonian, exact-determinant Metropolis.
+  small determinant det A_oo, clover Hamiltonian, exact-determinant Metropolis. It runs in
+  `main_hmc.py --csw` on the reference path only (§5f).
 - RHMC for rooted staggered fermions (`rhmc.py`, `rational.py`): multishift CG, Zolotarev and
   Remez rational approximations, N_f = 2 in 4D, also at light masses.
 - An opt-in fast path for N_f = 2 Wilson (`fast.py`, `--fast` in `main_hmc.py`, the SNF and both
@@ -51,7 +52,8 @@ Jarzynski against exact reweighting, HMC against the exact-determinant Metropoli
 against plain HMC. On an A100 the N_f = 2 Wilson HMC (c_sw = 0) is validated against openQCD 2.4.3
 at 4^4, β = 1.0, κ = 0.1 and at 8^4, β = 5.6, κ = 0.153 (§5b). The N_f = 4 staggered HMC (fast and
 reference paths) is validated on an A100 against an exact-determinant HMC at 4^4, β = 5.2,
-am = 0.1 and 0.05 (§5e).
+am = 0.1 and 0.05 (§5e). The N_f = 2 clover HMC (reference path, `main_hmc.py --csw`) is validated
+on an A100 against an exact-determinant HMC on 4 × 2^3 at β = 5.6, κ = 0.13, c_sw = 1 and 2 (§5f).
 
 **Not done.**
 
@@ -272,6 +274,8 @@ Hasenbusch and staggered-action files (their times not yet measured), all passin
 | `snf` | autograd Function value and group derivative, gradient through a layer, force saved at forward, refresh-cache version key, layer work, exact Haar log-Jacobian (SU(3), 1e-14), Jarzynski with stout layers, ρ = 0 equals NE-MCMC, 20-step training smoke test | 35s |
 | `rex` | local swap ΔS = full action difference, translation keeps the weight, rung plaquette = plain HMC (bc = 0 and 1), history and round trips, three-rung detailed balance, translation needs a periodic top rung, three Gloo ranks with `ParallelTempering` | 30s |
 | `main_hmc` | Wilson outputs and bitwise resume, rows past the checkpoint dropped, quenched and staggered runs, argument checks | 3s |
+| `clover` | T hermitian with traceless chiral blocks, the four leaves, gauge covariance, no dependence on the boundary sign, c_sw = 0 is Wilson, dense = sparse and γ5-hermiticity, tree-level continuum limit, det D = det A_oo det D̂ and the Schur solve, forces against finite differences and dense autograd (and an independent 4^4 implementation), ⟨e^{−ΔS_pf}⟩ = exact det ratio, reversibility, ΔH ∝ ε², HMC against an exact sampler on 2^4 (`NEOQCD_SLOW=1`), CUDA = CPU (operators, actions, forces, one trajectory; skipped without CUDA) | – |
+| `main_hmc_clover` | `--csw` refusals, `--csw 0` = Wilson bitwise, a clover run = `CloverHamiltonian` by hand, c_sw in the resume key, `--exact-logdet` on 2^4 | – |
 | `main_snf_rex` | NE-MCMC in κ, SNF in bc with training and resume, interrupted SNF resumes identically, residual layers, REX outputs and resume (outputs only, not physics) | 7s |
 | `snf_residual` | residual layers: options and conditioning; SU(3) output, dlogJ = dense Haar log-Jacobian (static/hyper × n_pt 0, 1, 2 × mod 2, 4 in 2D, n_pt 1 in 4D 2^4), exact identity at zero step; dS_pf/dθ vs FD and dense solve, nonzero gradient at the identity; bookkeeping (κ, β, bc), identity layers = NE-MCMC, Jarzynski in κ; driver training, resume, architecture check of `--load-flow` | 50s |
 | `snf_function` | `PseudofermionAction` dispatch by exact type (every supported and refused term class, the fast Hasenbusch ratio term refused), fast staggered value and gradient against the reference (weights, (B,) mass, through a signed layer), `create_graph=True` raises, the forward solve at action_tol (not solver_tol) | 2s |
@@ -1863,6 +1867,249 @@ with certainty, so no literature comparison is made. The plan's second reference
   `--start-config`).
 - One (β, m) point at 8^4 and two masses at 4^4; no light-mass or large-volume run.
 
+## 5f. Clover N_f = 2: `main_hmc.py --csw` and GPU validation (`job/debug_clover_validation_fermions.sh`)
+
+**Verdict.** The N_f = 2 clover HMC of `main_hmc.py --csw` (reference torch path) is validated on
+an A100:
+- Against an exact-determinant HMC on 4 × 2^3 at β = 5.6, κ = 0.13: P and log det(D†D) agree
+  within 1σ at c_sw = 1 and 2. The precision is 0.03-0.05% in P, which pins the effect of c_sw on
+  P to 6.5% of itself at c_sw = 1 and 1.4% at c_sw = 2.
+- Against openQCD 2.4.3 at 4^4, β = 5.6, κ = 0.135, c_sw = 1: ⟨P⟩ agrees at −1.2σ (0.06%).
+- The MD: ⟨e^{−ΔH}⟩ = 1 within 2σ everywhere, ΔH ∝ h² at 4^4 and 8^4, and reversibility to
+  rounding (CG from zero) or to the solver tolerance (warm start).
+- CUDA agrees with the CPU to 1e-12 (operators), 1e-9 (forces) and 1e-7 (ΔH of one trajectory).
+  `--csw 0` is the Wilson run bitwise.
+
+No bug was found in `clover.py`; its conventions are openQCD's traditional SW term (`isw 0`). At
+8^4 with batch 16, a clover trajectory (κ = 0.135) takes 57 s, against 70 s at the Wilson
+production point (κ = 0.153). Measured on 2026-12-05 (Leonardo, debug QOS), jobs 66271477,
+66274769, 66280193 and 66283710.
+
+**What is simulated, against openQCD 2.4.3** (`doc/dirac.pdf` of openQCD; equation numbers are
+that note's). `clover.py` implements the traditional Sheikholeslami-Wohlert term of openQCD
+(`isw 0`), with the same normalisation of every factor:
+- openQCD writes D = D_w + δD_v + m0 (2.8) with δD_v = c_sw Σ_{μ,ν} (i/4) σ_μν F̂_μν (2.9), the
+  sum over all μ, ν. We use D = 2κ D_openQCD = 1 + T − κH with
+  T = (i/2) κ c_sw Σ_{μ,ν} σ_μν F̂_μν = i κ c_sw Σ_{μ<ν} σ_μν F̂_μν and κ = 1/(2m0 + 8), so `--kappa`
+  and `--csw` are openQCD's `kappa` and `csw`.
+- σ_μν = (i/2)[γ_μ, γ_ν] (A.5) with openQCD's chiral γ matrices (§2). F̂_μν = (Q_μν − Q_νμ)/8
+  (2.13) with the same four leaves, all oriented μ → ν (2.14).
+- F̂ keeps its trace, as openQCD's `ftensor` does (a u(3) element, used as it is by `sw_term`).
+  This is `traceless=False`, the default in `clover.py`. The su(3) projection (`traceless=True`)
+  is another action: on 2^4 at β = 5.5, κ = 0.12, c_sw = 1 it shifts ⟨log det D†D⟩ by 0.014(1).
+- T is hermitian and commutes with γ5, so A = 1 + T is block diagonal: two hermitian 6 × 6 blocks
+  per site.
+- Boundaries: openQCD's boundary type 3 (periodic gauge field, quarks antiperiodic in time,
+  (2.12), (2.19), c_F = 1) is our `time_sign = −1`. The sign of the boundary time links cancels in
+  every leaf, so F̂ is built from the plain links; the tests check that it does not depend on the
+  sign.
+- Even-odd: D̂ = A_ee − κ² H_eo A_oo⁻¹ H_oe and det D = det A_oo det D̂, i.e. (3.7) and (3.9) times
+  powers of 2κ.
+- Action: S = S_g + φ†(D̂†D̂)⁻¹φ − 2 log|det A_oo|. The pseudofermion term (`TwoFlavourClover`)
+  sits on the outer level and the local small-determinant term (`CloverDeterminantTerm`, no solve)
+  on the gauge level. The hopping part of the force is the plain Wilson one with A_oo⁻¹ inserted;
+  the clover part goes through autograd (`clover_derivative`). Both were checked on the CPU
+  against finite differences and against dense autograd (`test_fermions_clover`).
+- openQCD guards A with a bound on the norm of the 6 × 6 inverses. `clover.py` raises instead
+  when the smallest |eigenvalue| of a block is below 1e-8. Negative eigenvalues are allowed: the
+  weight uses |det A_oo|.
+
+**The option.** `main_hmc.py --fermions wilson --kappa K --csw C` (C ≥ 0, default 0).
+- `--csw 0` is the plain Wilson run, bitwise: same rows, same checkpoint, same `extra` (unit test).
+- `--csw C > 0` builds `CloverHamiltonian` with the run's solver settings, `--n-gauge-substeps`,
+  `--integrator` and `--on-unconverged`. `--exact-logdet` then gives the clover log det(D†D)
+  (dense even-odd form, 2 log|det A_oo| + 2 log|det D̂|, from `assemble_clover_even_odd`).
+- It runs on the reference torch path only. `--fast`, `--kernel`, `--md-kernels`, `--kappa-heavy`
+  and `--dd-blocks` are refused with an error that names them: the half-lattice operator, the
+  fused kernels, Hasenbusch and DD-HMC are written for c_sw = 0.
+- c_sw is in the resume key. Checkpoints without it (all earlier runs) count as c_sw = 0. The
+  default run name gets `_csw<C>`; `run_meta.json` records `"run"."clover"` (c_sw, convention,
+  the levels of the Hamiltonian).
+
+**Unit tests on an A100** (job 66271477, `NEOQCD_SLOW=1`, each test class a separate unit): all
+of `test_fermions_clover` (11 classes, 29 tests, including the slow `ExactComparisonTest`, 765 s),
+`test_fermions_main_hmc_clover` (5) and `test_fermions_main_hmc` (17) pass. The same units ran
+again after each rebase on `fermions` (jobs 66280193 and 66283710, the latter on the final code):
+53 tests pass each time, with the slow test skipped (`NEOQCD_SLOW` unset). `CudaTest` builds
+every object on the GPU from the CPU links and compares:
+- T, A⁻¹, log|det A|, D, D̂, D̂† and the dense log det: relative 1e-12;
+- S_det and its force: 1e-12; S_pf and its force (even-odd and full lattice): 1e-9;
+- one trajectory (τ = 0.5, 4 Omelyan steps, CG from zero, the same P and φ): links to 1e-9,
+  momenta to 1e-8, ΔH to 1e-7.
+
+**The exact check on 4 × 2^3** (A100; job 66271477, continued in job 66280193). β = 5.6,
+κ = 0.13, c_sw = 0, 1 and 2.
+- The reference is an exact-determinant HMC with S = S_g − log det(D†D). The log det is
+  2 (log|det A_oo| + log|det D̂|) from the dense 192 × 192 D̂ (`log_det_clover_two_flavour`,
+  "assembled"), and the force comes from autograd through it. There is no pseudofermion and no CG.
+  The MD is reversible and area preserving and H is exact, so the chain samples the N_f = 2
+  clover weight at any step size.
+- Checks of the dense tools on rough links: the assembled log det against the dense full D is
+  2.1e-14 (c_sw = 1) and 7.1e-14 (c_sw = 2); the exact force against a central difference
+  (ε = 1e-5) is 6.2e-10 and 6.7e-9 (relative).
+- The pseudofermion HMC is `CloverHamiltonian` on the reference path, as `main_hmc.py --csw` builds
+  it. Both chains take T, F̂ and A from `clover.py`, so an error in T itself would pass this
+  test. The unit tests cover that case (the four leaves, the tree-level continuum limit, an
+  independent 4^4 implementation of the operator and forces in `Independent4x4Test`), and so
+  does the openQCD comparison below.
+- Settings: 256 chains, cold start, τ = 1, two-level Omelyan with 3 gauge substeps. The exact HMC
+  uses 8 outer steps and the pseudofermion HMC 12. CG at a relative residual of 1e-10 (forces)
+  and 1e-12 (actions). The second job continued every chain from its final links. The first 60
+  trajectories of the concatenated chains are cut.
+- Errors: the larger of the Gamma method over all chains (S = 2) and the spread of the chain
+  means. On the long runs the two agree within 25%. In the first job, on chains of 30-50
+  trajectories after the cut, the Gamma error came out 1.5-1.7 times smaller than the spread (a
+  window that is too short), hence the rule.
+- s/traj is from the first job, where each run had its GPU alone (in the second the GPUs were
+  shared).
+
+| run | c_sw | chains × traj. | acc. | ⟨e^{−ΔH}⟩ | ⟨P⟩ | log det D†D | s/traj |
+|---|---|---|---|---|---|---|---|
+| exact-det. HMC | 0 | 256 × 102 | 0.9984 | 1.00000(2) | 0.60143(30) | 26.516(20) | 1.58 |
+| Wilson pf HMC (`TwoFlavourHamiltonian`) | 0 | 256 × 215 | 0.9983 | 1.00000(2) | 0.60107(19) | 26.490(13) | 2.87 |
+| exact-det. HMC | 1 | 256 × 316 | 0.9983 | 1.00000(2) | 0.60557(17) | 24.401(12) | 1.61 |
+| clover pf HMC | 1 | 256 × 171 | 0.9979 | 0.99999(3) | 0.60543(22) | 24.383(16) | 6.42 |
+| exact-det. HMC | 2 | 256 × 711 | 0.9979 | 1.00001(1) | 0.61692(12) | 18.709(10) | 1.62 |
+| clover pf HMC | 2 | 256 × 226 | 0.9963 | 1.00001(4) | 0.61686(17) | 18.700(17) | 7.16 |
+| quenched HMC | – | 256 × 364 | 0.9681 | 0.99995(26) | 0.57191(20) | – | 0.061 |
+
+- Pseudofermion minus exact, in σ, for P / log det:
+  - c_sw = 1: −0.51 / −0.92;
+  - c_sw = 2: −0.30 / −0.47;
+  - c_sw = 0 (Wilson path): −1.01 / −1.10.
+- Precision of the test (error of the difference over the value): 0.045% (c_sw = 1) and 0.034%
+  (c_sw = 2) for P; 0.083% and 0.105% for log det.
+- The clover term raises P against the c_sw = 0 exact run:
+  - by 0.00414(35) at c_sw = 1 (+0.69%, 12σ);
+  - by 0.01549(32) at c_sw = 2 (+2.6%, 48σ).
+
+  The test therefore pins the c_sw effect on P to 6.5% of itself at c_sw = 1 and 1.4% at
+  c_sw = 2. The fermions as a whole raise P by 0.0337 (c_sw = 1) over the quenched value.
+- Per pseudofermion trajectory: 26 solves, 25 (c_sw = 1), 33 (c_sw = 2) and 21 (c_sw = 0) CG
+  iterations per solve. A clover trajectory takes 6.4 s against 2.9 s for Wilson. The extra cost
+  comes from the A_oo⁻¹ in every D̂, the dense chiral-block eigenvalues at every operator build,
+  and the autograd clover force; on this tiny lattice they dominate.
+- Ergodicity: on extent-2 directions the Polyakov loops sit near Z3 centre sectors. Both chains
+  are HMC from the same cold start, so a common sector bias would cancel in the comparison. The
+  slow unit test (`ExactComparisonTest`, 2^4) checks the HMC against an independent sampler that
+  moves between sectors, and it passes.
+
+**Choice of κ at 8^4** (part kscan, job 66271477). CG iterations of D̂†D̂ to a relative residual of
+1e-10 at c_sw = 1, on 16 thermalised 8^4 Wilson configurations (β = 5.6, κ = 0.153, P = 0.5667):
+
+| κ (c_sw = 1) | 0.125 | 0.13 | 0.135 | 0.14 | 0.145 | Wilson κ = 0.153, c_sw = 0 |
+|---|---|---|---|---|---|---|
+| CG iterations, mean (max) | 54 (55) | 68 (70) | 90 (95) | 129 (144) | 190 (225) | 138 (158) |
+
+min |eig A| on these links is 0.65-0.70 at every κ. The diagnostics use κ = 0.135: the
+iterations grow smoothly with κ, with no outlier configuration, and stay below the Wilson
+production point. κ = 0.14 would match that point's CG count. It was not taken because a clover
+ensemble has a higher P than the Wilson links of the scan, which moves κ_c down (conservative
+choice).
+
+**MD diagnostics at κ = 0.135, c_sw = 1** (job 66274769, A100, part md4/md8). τ = 1, two-level
+integrators with 4 gauge substeps, the same refresh (φ, P) at each step size, ΔH per configuration:
+
+| lattice, links | integrator | outer steps | ΔH rms | ratio h → h/2 |
+|---|---|---|---|---|
+| 8^4, 16 Wilson configurations | Omelyan | 5 / 10 / 20 | 0.587(76) / 0.145(22) / 0.0367(58) | 4.06 / 3.94 |
+| 4^4, 32 configurations of run4 | Omelyan | 5 / 10 / 20 | 0.088(11) / 0.0255(30) / 0.0066(8) | 3.44 / 3.86 |
+| 4^4, 32 configurations of run4 | leapfrog | 10 / 20 / 40 | 0.370(38) / 0.094(11) / 0.0237(28) | 3.94 / 3.97 |
+
+- Log-log slopes of ΔH rms against h: 2.00 (8^4 Omelyan), 1.87 (4^4 Omelyan) and 1.98 (4^4
+  leapfrog). ΔH ∝ h² holds; the 4^4 Omelyan ratio at the largest step (3.44(60)) is within its error
+  of 4.
+- Reversibility (forward, momenta flipped, back; Omelyan, 10 steps):
+  - CG from zero at a residual of 1e-13: max |U2 − U| = 1.4e-14 (8^4) and 1.2e-14 (4^4); max
+    |P2 + P| = 3.5e-14 and 3.9e-14; |ΔH_fwd + ΔH_back| = 4.4e-10 and 2.9e-11;
+  - warm start at 1e-10 (the default): 5.3e-10 and 2.2e-10 in U, 2.0e-9 and 6.7e-10 in P,
+    1.3e-8 and 1.4e-9 in ΔH, i.e. the solver tolerance.
+
+**Cost at 8^4, batch 16** (part time8, same links, Omelyan 10 steps, 4 gauge substeps, two
+trajectories each, reference path):
+
+| run | CG iterations/solve | s/traj | ms per CG iteration (whole trajectory) |
+|---|---|---|---|
+| clover κ = 0.135, c_sw = 1 | 84.6 | 57.4 | 30.8 |
+| Wilson κ = 0.135 | 49.2 | 26.7 | 24.6 |
+| Wilson κ = 0.153 | 141.2 | 70.4 | 22.7 |
+
+- 44 solves per trajectory in each case.
+- Per CG iteration, the clover trajectory costs 1.25× the Wilson one at the same κ and 1.36× the
+  Wilson production point. The extra cost comes from A_ee and A_oo⁻¹ in every D̂ application,
+  the eigenvalue check when the operator is built, and the clover force by autograd.
+- At equal κ the clover run needs 1.7× the CG iterations (its κ_c is lower) and 2.15× the time.
+  At κ = 0.135 it is still 0.82× the time of the Wilson production point.
+
+**`main_hmc.py --csw 1 --kappa 0.135` runs** (reference path, τ = 1, Omelyan 10 outer steps, 4 gauge
+substeps; jobs 66274769 and 66280193, the second a `--resume` of the first; errors as above):
+
+| run | trajectories × replicas (cut) | acc. | ⟨e^{−ΔH}⟩ | ΔH rms | ⟨P⟩ | CG/solve |
+|---|---|---|---|---|---|---|
+| 4^4, cold start | 157 × 32 (60) | 0.986(2) | 0.9989(5) | 0.028 | 0.57083(33) | 49 |
+| 8^4, from the Wilson links | 36 × 16 (10) | 0.959(10) | 1.005(8) | 0.13 | 0.56167(30) | 85 |
+
+- ⟨e^{−ΔH}⟩ at 4^4 is 2.0σ below 1 with the cut at 60 (0.9994(4), −1.5σ, with the cut at 10).
+  This is below the 3σ at which the statistics would be increased. The exact chains of the
+  4 × 2^3 check give 1.00000(2) at both c_sw, and 8^4 gives 1.005(8).
+- 22 solves per trajectory. In the first job the 4^4 run took 8.3 s per trajectory on its own
+  GPU and the 8^4 run 57.5 s (the time8 figure).
+- The 8^4 run is not thermalised for P: it starts from the Wilson ensemble at κ = 0.153
+  (P = 0.5667), the clover point at κ = 0.135 has a heavier quark, and P drifts down over the 36
+  trajectories (blocks of 5: 0.5639 to 0.5608, then 0.5626). Its ⟨P⟩ is not a reference value;
+  acceptance and ⟨e^{−ΔH}⟩ are.
+- The resume after the rebase on the new resume keys (CG settings in the key since 5 December)
+  took the old checkpoints' settings from their run_meta.json, as designed.
+
+**openQCD 2.4.3 at the same point** (`job/debug_openqcd_clover_fermions.sh`, CPU, the qcd1 builds
+of the 14 November Wilson comparison, used read-only).
+- Input: the Wilson comparison's input with `isw 0`, `csw 1.0`, `kappa 0.135`, `beta 5.6`,
+  `c0 1.0`; boundary type 3 with θ = 0; one full-lattice pseudofermion (ACF_TM1 with μ = 0,
+  force FRF_TM1, CGNE at residuals 1e-12 (action) and 1e-10 (force)); τ = 1, two OMF4 levels
+  (gauge: 1 step; fermion: NSTEP4 = 3 at 4^4, NSTEP8 = 4 at 8^4); random start.
+- qcd1 refuses dtr_cnfg that does not divide nth and ntr, and file names longer than its
+  NAME_SIZE. The script uses dtr_ms = dtr_cnfg = nth, ntr = 500 nth, and relative log/dat/cnfg
+  directories, and stops each run after TLIM seconds.
+- Each .dat record is (int32 nt, int32 iac, double dH, double avpl), one per trajectory, with
+  avpl = 3 × our P. The analysis (numpy) cuts the thermalisation by nt and applies the Gamma
+  method to the replicas together.
+- Recipe: `BETA=5.6 KAPPA=0.135 CSW=1.0 N4=14 N8=1 sbatch --chdir=$PWD -J <name>
+  job/debug_openqcd_clover_fermions.sh` in a test worktree (N4 + 16 N8 ≤ 32 ranks).
+
+- Run (job 66280193, next to the GPU parts): 10 replicas at 4^4, one core each, seeds 1001-1010,
+  NSTEP4 = 3. Each did about 9600 trajectories in 25 min (0.16 s per trajectory). The 8^4 run was
+  left out: our 8^4 chain is not thermalised, so it could not be compared.
+
+| 4^4, β = 5.6, κ = 0.135, c_sw = 1 | traj. (cut) | acc. | ⟨e^{−ΔH}⟩ | ⟨P⟩ |
+|---|---|---|---|---|
+| openQCD 2.4.3 | 10 × ~9100 (500) | 0.9839(4) | 1.0001(1) | 0.57124(7) |
+| neoqcd `main_hmc.py --csw 1` | 32 × 97 (60) | 0.986(2) | 0.9989(5) | 0.57083(33) |
+
+- neoqcd minus openQCD: −0.00041(34) in P, −1.2σ, a comparison at 0.06% of P. With the cut at
+  2000 openQCD gives 0.57126(7). Our value moves with the cut within its error: −1.8σ with the
+  cut at 20, −0.1σ at 100.
+- For scale: on 4 × 2^3 at κ = 0.13, going from c_sw = 1 to 0 moves P by 0.0041 and from 1 to 2
+  by 0.011 (table above). A normalisation error of T (a factor 2 in c_sw, the sum over μ < ν
+  against all μ, ν, the sign of T) would shift P by an amount of that order. That is 10-30 times
+  the error of this comparison, assuming that the c_sw effect at 4^4 is not much smaller (not
+  measured).
+- Previous failures of the script: job 66278465 died at startup on qcd1's file-name limit
+  (fixed). Nothing was written to `openqcd_ref`.
+
+**Not validated for clover.**
+- The fast path, the fused kernels, Hasenbusch and DD-HMC with c_sw > 0: none exists, and the
+  driver refuses them. A fast clover path needs a half-lattice D̂ with A_oo⁻¹ between the hops
+  (6 × 6 block inverses per odd site) and fused kernels that apply it.
+- The SNF, REX and NE-MCMC drivers and `QCDAction`: no clover option (`PseudofermionAction` refuses
+  the clover term, §6).
+- The exponential SW variant (`isw 1`), the boundary improvement coefficients c_F, c'_F of open or
+  Schrödinger-functional boundaries (only boundary type 3 with c_F = 1 is implemented), and a
+  twisted-mass term.
+- The su(3)-projected F̂ (`traceless=True`) is unit-tested only; no GPU run uses it.
+- No non-perturbative c_sw: the runs use c_sw = 1 and 2 as test values. Production would take c_sw
+  from the literature (e.g. Jansen and Sommer, hep-lat/9803017, for N_f = 2 with the Wilson gauge
+  action) and would need κ_c at that point.
+
 ## 6. Known limitations and TODO
 
 - **Exact comparison and determinant normalisation.** The HMC against `ExactMetropolis` test
@@ -1949,7 +2196,8 @@ with certainty, so no literature comparison is made. The plan's second reference
 - **Open questions from the plan.**
   1. The β interval 5.45 → 5.6, to fix after measuring t0.
   2. Whether to build the 2D Schwinger test bed.
-  3. Clover is implemented (`clover.py`); when to use it in production is open.
+  3. Clover is implemented and runs in `main_hmc.py --csw` on the reference path (§5f). Open:
+     whether to use it in production, at which (non-perturbative) c_sw, and a fast path for it.
   4. Whether to run the 12^3×24, κ = 0.156 check (about 1 A100 day), after the phase-1 cost
      measurement.
   5. Further work: Hasenbusch on larger lattices, DD-HMC in production (§5c), Grid reference runs, and the
