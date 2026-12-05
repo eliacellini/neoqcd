@@ -92,7 +92,9 @@ main_pt_obc.py.
 
 Failures: checks and rank-0-only work (directory scan, history, CSV, commit) go through
 `Collective`: a failure on one rank becomes a SystemExit on every rank, so no rank is left blocked
-in a collective until the job's time limit (also under a plain `srun -n` launcher).
+in a collective until the job's time limit (also under a plain `srun -n` launcher). The group is
+torn down by `destroy_process_group`, which frees the backend without the GIL (a rank could
+otherwise hang there after the others had exited, job 66301857).
 """
 
 from __future__ import annotations
@@ -346,6 +348,28 @@ def init_process_group(backend, device):
     return True
 
 
+def destroy_process_group(device):
+    """dist.destroy_process_group(), with the backend (ProcessGroupGloo / ProcessGroupNCCL) freed while
+    the GIL is released.
+
+    In torch 2.0 the default group's Python object is a c10d ProcessGroup that frees the backend with
+    the GIL held, and the Gloo backend's destructor joins its worker threads. A worker that still
+    holds the last reference to a tensor whose Python object has died (the main thread came back
+    from a collective's wait() and dropped the tensor before the worker dropped the finished work)
+    needs the GIL to release it: the two threads then wait for each other forever (job 66301857,
+    test_fermions_rex_distributed.TeardownTest). The backend's own Python class frees it with the GIL
+    released (torch's IntrusivePtrNoGilDestructor, pytorch PR 56381, against deadlocks of this kind;
+    bypassed by the ProcessGroup wrapper of torch 2.0), so one such reference is held across
+    destroy_process_group() and dropped last. Where `_get_backend` is missing or fails this is plain
+    dist.destroy_process_group()."""
+    try:
+        backend = dist.group.WORLD._get_backend(device)
+    except Exception:  # noqa: BLE001 - another torch: plain teardown
+        backend = None
+    dist.destroy_process_group()
+    del backend  # the last reference: the backend's destructor runs without the GIL
+
+
 class Collective:
     """Decisions every rank must share (errors, stop flags), on the communication device."""
 
@@ -478,7 +502,7 @@ def main(argv=None):
         return run(args, argv, device, backend)
     finally:
         if own_group and dist.is_initialized():
-            dist.destroy_process_group()
+            destroy_process_group(device)
 
 
 @torch.no_grad()

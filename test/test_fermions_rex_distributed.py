@@ -17,9 +17,9 @@ NEOQCD_SKIP_GLOO=1 to skip.
 Teardown (job 66301857: one rank left in dist.destroy_process_group() until the deadline, once in a
 whole-suite run): `TeardownTest` builds the race behind that hang on purpose (a Gloo worker thread
 that still holds the last reference to a tensor whose Python object has died when the group is
-destroyed); its control, behind NEOQCD_TEARDOWN_CONTROL=1, shows that torch's own teardown deadlocks
-there. `TeardownRepeatTest` (NEOQCD_SLOW=1) repeats the multi-rank cases of the driver many times
-and counts the runs that hang.
+destroyed) and checks that the driver's teardown returns; its control, behind
+NEOQCD_TEARDOWN_CONTROL=1, shows that torch's own teardown deadlocks there. `TeardownRepeatTest`
+(NEOQCD_SLOW=1) repeats the multi-rank cases of the driver many times and counts the runs that hang.
 """
 
 import csv
@@ -155,8 +155,10 @@ def _teardown_worker(rank, world_size, port, teardown):
     """Rank 0 queues an all_reduce that rank 1 joins TEARDOWN_DELAY_S later and drops its Python
     handles at once, then tears the group down: the Gloo worker thread that runs the all_reduce holds
     the last reference to the tensor (whose Python object is now owned by C++) and needs the GIL to
-    release it when the work ends. `teardown`: "torch" = dist.destroy_process_group()."""
+    release it when the work ends. `teardown`: "torch" = dist.destroy_process_group(), "driver" =
+    the driver's destroy_process_group."""
     torch.set_num_threads(1)
+    driver = _load("main_rex_fermions_distributed") if teardown == "driver" else None  # imported before the race
     dist.init_process_group("gloo")
     if rank == 0:
         tensor = torch.ones(1)
@@ -168,7 +170,8 @@ def _teardown_worker(rank, world_size, port, teardown):
     if teardown == "torch":
         dist.destroy_process_group()
     else:
-        raise ValueError(teardown)
+        driver.destroy_process_group(torch.device("cpu"))
+        assert not dist.is_initialized()
 
 
 def _rows(path):
@@ -390,6 +393,10 @@ class DistributedREXDriverTest(unittest.TestCase):
 @unittest.skipIf(os.environ.get("NEOQCD_SKIP_GLOO"), "NEOQCD_SKIP_GLOO set")
 class TeardownTest(unittest.TestCase):
     """The race behind the teardown hang of job 66301857, built on purpose (`_teardown_worker`)."""
+
+    def test_driver_teardown_frees_the_backend_without_the_gil(self):
+        """The driver's destroy_process_group returns on both ranks (the worker gets the GIL)."""
+        spawn_ranks(_teardown_worker, 2, ("driver",), deadline_s=60.0 + TEARDOWN_DELAY_S)
 
     @unittest.skipUnless(os.environ.get("NEOQCD_TEARDOWN_CONTROL") == "1",
                          "NEOQCD_TEARDOWN_CONTROL=1: torch's own teardown deadlocks (torch 2.0; ~30 s)")
