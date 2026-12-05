@@ -102,3 +102,10 @@ nodes with different host keys. Open one master socket on a specific node and us
 The CINECA certificate lasts 12 hours and only the user renews it (`step ssh login`); check its
 remaining life before a long unattended run (`ssh-add -L | head -1 | ssh-keygen -L -f - | grep Valid`).
 `SP` in the commands above is any scratch directory on the local machine.
+
+## Several agents on one repository
+
+Every agent works in its own git worktree, but worktrees share the stash stack of the repository:
+`git stash` in one worktree can be popped by another (it happened on 5 December, at a rebase asked
+of two agents at the same time). Never use `git stash`: before a rebase commit the uncommitted work
+to a temporary local branch, and reset it afterwards.
