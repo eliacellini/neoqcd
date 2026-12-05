@@ -423,8 +423,13 @@ class DefectSNFProtocolLayer(torch.nn.Module):
     # CUDA graphs of the forward map and of the fixed-iteration inverse on the patch, keyed by the
     # batch shape (see _graphed). Off by default; --cuda-graphs turns it on. Class attributes, so
     # that subclasses with their own __init__ (the residual layer) inherit the eager default.
+    # inverse_fixed_iterations: the iterations of every link in the graph; with --fused-kernels the
+    # links still above inverse_tol after them go on inside the kernel, up to inverse_max_iter in all
+    # (at the large steps of the class flow 10 were not enough, and every inverse went eager).
     use_cuda_graphs = False
     inverse_fixed_iterations = 10
+    inverse_tol = 1e-12
+    inverse_max_iter = 100
     graph_logdet = "slogdet"  # or "lu": the tensor-only LU, if cuSOLVER cannot be captured
 
     def __init__(self, flow_pars: FlowPars):
@@ -542,7 +547,8 @@ class DefectSNFProtocolLayer(torch.nn.Module):
             out, _, logdet = smearing._forward_blocks(small, mask, rho, dmasking=True, dmask=dmask, beta=bc, delta_beta=delta_bc)
             return out, logdet
         (out, _, logdet), _ = smearing._inverse_blocks(
-            small, mask, rho, True, dmask, bc, delta_bc, 1e-12, 100, fixed_iterations=self.inverse_fixed_iterations
+            small, mask, rho, True, dmask, bc, delta_bc, self.inverse_tol, self.inverse_max_iter,
+            fixed_iterations=self.inverse_fixed_iterations
         )
         return out, logdet
 
@@ -607,7 +613,7 @@ class DefectSNFProtocolLayer(torch.nn.Module):
         static_delta.copy_(delta_bc)
         graph.replay()
         series_valid, residual = checks.resolve()
-        if not series_valid or (kind == "inverse" and not residual <= 1e-12):
+        if not series_valid or (kind == "inverse" and not residual <= self.inverse_tol):
             return None
         return self._embed_small_cfgs(static_out.clone(), x, buffer=buffer), static_logdet.clone()
 

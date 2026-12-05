@@ -9,14 +9,17 @@ they agree to float64 rounding:
   TOL_LINK, log|det J| to TOL_LOGDET relative (absolute below |log|det J|| = 1);
 - the coefficients of order 2 (exp_coefficients) to TOL_COEFF relative to the largest of each kind;
 - the inverse (stout_links_inverse against inverse_smearing_step(fixed_iterations=10)): U, log|det| and
-  residual, and inverse(forward) = identity for small rho;
+  residual, and inverse(forward) = identity for small rho; with a tolerance, the links still above it after
+  the fixed count go on to it in the kernel (identity to 1e-11 at rho 0.03 and 0.1, bitwise the fixed-count U
+  on the links converged within it);
 - whole NEO-REX defect smearing layers (main_pt_obc.DefectSNFProtocolLayer, hyper smearing in class mode, 1 and
   2 smearing steps) and a whole-lattice hyper smearing layer, with Smearing.use_fused_kernels on and off: maps
   and log J per configuration, forward and fixed-iteration inverse, to TOL_LAYER; grad mode with an input that
   requires grad (rho from the hypernetwork being trained, or the configurations), the CPU without the emulation
   and the adaptive inverse stay torch, grad mode alone does not.
-The deviations are printed. CudaGraph (GPU only) replays the captured layer with the kernels against the eager
-torch layer; CudaSource checks the CUDA halves of both kernel sources (fused.py, fused_smearing.py) with clang's
+A class layer at a large step (10 iterations not enough) inverts on the first pass, without the adaptive torch
+repeat. The deviations are printed. CudaGraph (GPU only) replays the captured layer with the kernels against the
+eager torch layer, also at a large step (no eager repeat of the captured inverse); CudaSource checks the CUDA halves of both kernel sources (fused.py, fused_smearing.py) with clang's
 CUDA front end, where available.
 """
 
@@ -244,6 +247,64 @@ class StoutStepTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             fs.stout_links_inverse(Up, C, -1)
 
+    def test_inverse_step_continues_to_tol(self):
+        """With a tolerance the links still above it after the fixed count go on in the kernel, each to its own
+        convergence (at most max_iter): residual <= tol on every link, inverse(forward) = identity and the
+        log|det| of the two maps cancel; the links converged within the fixed count keep bitwise the U of the
+        fixed count. Rho = 0.03, 0.1 on Haar links needs up to ~40 iterations (test_inverse_step)."""
+        for device in DEVICES:
+            g = torch.Generator().manual_seed(7)
+            for rho in (0.03, 0.1):
+                with self.subTest(device=device, rho=rho):
+                    U, C = _random_su3(256, g, device), _staple_sum(256, rho, g, device)
+                    Up, logdet = sj.smearing_step(U, C)
+                    U10, ld10, res10 = fs.stout_links_inverse(Up, C, 10)
+                    U1, ld1, res1, its = fs.stout_links_inverse(Up, C, 10, tol=1e-12, max_iter=100,
+                                                                with_iterations=True)
+                    back, inv = (U1 - U).abs().max().item(), (ld1 + logdet).abs().max().item()
+                    res1_links = (sun.SUN_mul(sj.StepQuantities(U1, C).X, U1) - Up).abs().amax((-2, -1))
+                    _report(f"inverse step to tol, rho {rho:g} ({device}): {int((res10 > 1e-12).sum())} of 256 links "
+                            f"above 1e-12 after 10 iterations, iterations {int(its.min())}-{int(its.max())}, "
+                            f"largest residual {res1.max().item():.1e}; inverse(forward) - 1 {back:.1e}, "
+                            f"log|det| sum {inv:.1e}")
+                    self.assertTrue(bool((res10 > 1e-12).any()))
+                    self.assertEqual(its.dtype, torch.int32)
+                    self.assertGreaterEqual(int(its.min()), 10)
+                    self.assertGreater(int(its.max()), 10)
+                    self.assertLessEqual(res1.max().item(), 1e-12)
+                    self.assertLessEqual((res1 - res1_links).abs().max().item(), 1e-15)
+                    self.assertLessEqual(back, 1e-11)
+                    self.assertLessEqual(inv, 1e-11)
+                    same = its == 10
+                    self.assertTrue(torch.equal(same, res10 <= 1e-12))
+                    self.assertTrue(torch.equal(U1[same], U10[same]) and torch.equal(ld1[same], ld10[same]))
+                    # the adaptive torch inverse (whole batch, residual tested every iteration): the same
+                    # preimage, its count that of the slowest link
+                    U2, ld2, iterations, _ = sj.inverse_smearing_step(Up, C, tol=1e-12, max_iter=100, check_every=1)
+                    self.assertLessEqual(abs(iterations - int(its.max())), 1)
+                    self.assertLessEqual((U1 - U2).abs().max().item(), 1e-11)
+                    self.assertLessEqual((ld1 - ld2).abs().max().item(), 1e-11)
+                    # the drop-in records the converged residual, no c1, and returns the fixed count
+                    with sj.DeferredChecks() as checks:
+                        U3, ld3, n3, r3 = fs.inverse_smearing_step(Up, C, 10, tol=1e-12, max_iter=100)
+                    self.assertEqual(checks.resolve(), (True, r3.item()))
+                    self.assertIsNone(checks.c1_max)
+                    self.assertEqual(n3, 10)
+                    self.assertTrue(torch.equal(U3, U1) and torch.equal(ld3, ld1))
+                    # the cap: links that need more stop there, above tol
+                    _, _, res4, its4 = fs.stout_links_inverse(Up, C, 10, tol=1e-12, max_iter=11, with_iterations=True)
+                    self.assertEqual(int(its4.max()), 11)
+                    self.assertTrue(torch.equal(res4 > 1e-12, its > 11))
+        # a NaN stops at once (no iteration after the fixed count), its residual NaN
+        g = torch.Generator().manual_seed(8)
+        U, C = _random_su3(8, g, "cpu"), _staple_sum(8, 0.1, g, "cpu")
+        Up, _ = sj.smearing_step(U, C)
+        C[2, 0, 1] = float("nan")
+        _, _, res, its = fs.stout_links_inverse(Up, C, 10, tol=1e-12, max_iter=100, with_iterations=True)
+        self.assertTrue(bool(res[2].isnan()) and int(its[2]) == 10)
+        with self.assertRaises(ValueError):
+            fs.stout_links_inverse(Up, C, 10, tol=-1.0)
+
 
 class BackendChoiceTest(unittest.TestCase):
     """fused_smearing.backend_for (one warning per reason, fused_strict raises) and needs_autograd."""
@@ -285,7 +346,7 @@ def _perturb(module, scale, seed):
     g = torch.Generator().manual_seed(seed)
     with torch.no_grad():
         for parameter in module.parameters():
-            parameter.add_(scale * torch.randn(parameter.shape, generator=g, dtype=parameter.dtype))
+            parameter.add_(scale * torch.randn(parameter.shape, generator=g, dtype=parameter.dtype).to(parameter.device))
 
 
 def _neorex_layer(rho_init, perturbation, steps=1, seed=0, device="cpu"):
@@ -392,6 +453,50 @@ class LayerTest(unittest.TestCase):
                     else:
                         x = _smooth_links((2, 4, 4, 6, 6, 6), 0.3, seed=2)
                     self._compare_layer(layer, x, f"NEO-REX class layer, {name}, {config}", iterations)
+
+    def test_neorex_defect_layer_large_step_inverse(self):
+        """A step large enough that the fixed count of the CUDA graph (10) leaves residuals above 1e-12 (the class
+        flow at large protocol steps, phase C n4 K6): with the kernels the captured inverse (_run_blocks under
+        DeferredChecks, as _graphed checks it) passes its residual check, the layer's inverse stands on its first
+        pass (no adaptive torch repeat), inverse(forward) = identity to 1e-11, the log-Jacobians cancel, and
+        the result agrees with the adaptive torch inverse."""
+        layer = _neorex_layer(0.1, 0.02, seed=1)
+        smearing = layer.layer.smearing
+        x = _smooth_links((2, 4, 4, 6, 6, 6), 0.3, seed=2)
+        buffer = layer.flow_pars.patch_buffer
+        with torch.no_grad():
+            y, ld = layer(x, self.bc, self.delta)
+            small = layer.flow_pars.defect.cut_defect(y, buffer=buffer)
+            # the torch step: what the graph computed before (the kernel's fixed count is the same arithmetic)
+            with sj.DeferredChecks() as fixed_checks:
+                layer._run_blocks("inverse", small, self.bc, self.delta)
+            xa, lda = layer.inverse(y, self.bc, self.delta)  # repeated with the adaptive torch iteration
+            adaptive = max(smearing.last_inverse_stats["iterations"])
+            _fused(smearing, True)
+            with sj.DeferredChecks() as checks:
+                layer._run_blocks("inverse", small, self.bc, self.delta)
+            xi, ldi = layer.inverse(y, self.bc, self.delta)
+            used = smearing.fused_used
+            _fused(smearing, False)
+        series_valid, residual = checks.resolve()
+        fixed_valid, fixed_residual = fixed_checks.resolve()
+        back, cancel = (xi - x).abs().max().item(), (ld + ldi).abs().max().item()
+        dx, dld = (xi - xa).abs().max().item(), (ldi - lda).abs().max().item()
+        lo, hi = self._rho_range(layer)
+        _report(f"NEO-REX class layer, large step, |rho| in [{lo:.2g}, {hi:.2g}]: torch 10 iterations residual "
+                f"{fixed_residual:.1e} (adaptive: {adaptive}), kernels to tol {residual:.1e}; inverse(forward) - 1 "
+                f"{back:.1e}, log J sum {cancel:.1e} (log J {ld.abs().max().item():.3g}); against the adaptive "
+                f"torch inverse {dx:.1e}, log J {dld:.1e}")
+        self.assertTrue(fixed_valid)
+        self.assertGreater(fixed_residual, 1e-12)
+        self.assertGreater(adaptive, 10)
+        self.assertTrue(series_valid)
+        self.assertLessEqual(residual, 1e-12)
+        self.assertEqual(used, "cpu")  # 'torch' if the first pass had failed and the adaptive inverse had run
+        self.assertLessEqual(back, 1e-11)
+        self.assertLessEqual(cancel, 1e-10)
+        self.assertLessEqual(dx, 1e-11)
+        self.assertLessEqual(dld, 1e-10)
 
     def test_neorex_defect_layer_heavy_smearing_forward(self):
         """|rho| ~ 3: c1 >= C1_SERIES on part of the links, where the torch forward repeats its call with the
@@ -567,6 +672,57 @@ class CudaGraph(unittest.TestCase):
             self.assertEqual(fused_eager.layer.smearing.fused_used, "cuda")
         _report("defect layer 8^4, batch 16, forward / inverse ms: "
                 + ", ".join(f"{name} {f:.2f} / {i:.2f}" for name, (f, i) in times.items()))
+
+
+    def test_captured_inverse_at_a_large_step_stays_in_the_graph(self):
+        """The captured inverse at a step where the graph's 10 fixed iterations leave residuals above 1e-12 (the
+        class flow at large protocol steps): with the kernels' continuation to the tolerance no replay is
+        repeated eagerly, and the result is the preimage (round trip to 1e-11, log-Jacobians cancel) and agrees
+        with the eager adaptive torch inverse."""
+        ok, why = fs.backend_status("cuda")
+        if not ok:
+            self.skipTest(f"no CUDA build of the smearing kernels: {why}")
+        device = torch.device("cuda")
+        graphed = _neorex_layer(0.1, 0.02, seed=1, device="cuda")
+        eager = _neorex_layer(0.1, 0.02, seed=1, device="cuda")
+        eager.load_state_dict(graphed.state_dict())
+        graphed.use_cuda_graphs = True
+        graphed.layer.smearing.use_fused_kernels = True
+        graphed.layer.smearing.fused_strict = True
+        repeats = {"forward": 0, "inverse": 0}
+        replay = graphed._graphed
+
+        def counted(kind, *args):
+            out = replay(kind, *args)
+            repeats[kind] += out is None
+            return out
+        graphed._graphed = counted
+        bc = torch.tensor([0.2, 0.7], dtype=torch.double, device=device)
+        delta = torch.tensor([0.5, -0.5], dtype=torch.double, device=device)
+        with torch.no_grad():
+            for seed in (2, 3):  # the second replay must see the new inputs
+                x = _smooth_links((2, 4, 4, 6, 6, 6), 0.3, seed=seed).to(device)
+                y, ld = eager(x, bc, delta)
+                small = eager.flow_pars.defect.cut_defect(y, buffer=eager.flow_pars.patch_buffer)
+                with sj.DeferredChecks() as fixed_checks:  # the torch step, 10 iterations
+                    eager._run_blocks("inverse", small, bc, delta)
+                xa, lda = eager.inverse(y, bc, delta)  # the adaptive torch inverse
+                xi, ldi = graphed.inverse(y, bc, delta)
+                self.assertTrue(graphed.use_cuda_graphs, "capture failed and fell back to eager")
+                self.assertEqual(graphed.layer.smearing.fused_used, "cuda")
+                back, cancel = (xi - x).abs().max().item(), (ld + ldi).abs().max().item()
+                dx, dld = (xi - xa).abs().max().item(), (ldi - lda).abs().max().item()
+                _report(f"captured inverse, large step (seed {seed}): torch 10 iterations residual "
+                        f"{fixed_checks.resolve()[1]:.1e}; graph: eager repeats {repeats['inverse']}, inverse(forward) - 1 "
+                        f"{back:.1e}, log J sum {cancel:.1e}, against adaptive torch {dx:.1e} / {dld:.1e}")
+                self.assertGreater(fixed_checks.resolve()[1], 1e-12)
+                self.assertLessEqual(back, 1e-11)
+                self.assertLessEqual(cancel, 1e-10)
+                self.assertLessEqual(dx, 1e-11)
+                self.assertLessEqual(dld, 1e-10)
+        self.assertEqual(repeats["inverse"], 0)
+        self.assertEqual(len(graphed._graphs), 2)
+        # ><(((('>
 
 
 # The CUDA runtime as far as the kernel sources use it, for clang's CUDA front end without a CUDA toolkit

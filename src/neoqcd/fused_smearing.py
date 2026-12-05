@@ -65,6 +65,14 @@ at the final U (snf_stout_step, computed after U and the residual are written, s
 during the Jacobian). inverse_smearing_step takes the largest residual on the device and records it in the active
 smearing_jacobian.DeferredChecks, as the torch function of the same name does: Smearing.inverse checks it once
 per call and repeats the call with its adaptive torch iteration when it is above the tolerance.
+With a tolerance (tol >= 0; Smearing._inverse_blocks passes its tol and max_iter) a link whose residual is still
+above it after the n iterations goes on in the kernel, testing its residual after each further iteration, until it
+is at or below the tolerance or max_iter iterations are done: the rule of sun.invert_left_update link by link,
+decided on the device, so the call stays free of host syncs and capturable. The fixed point contracts at a rate
+that grows with the smearing step: at the large protocol steps of the class flow (phase C at 30^4, delta above
+~0.04) the 10 iterations of the NEO-REX default left residuals above 1e-12, and every captured inverse was
+repeated eagerly with the torch iteration (~35x the time of the layer). A link converged within n gets bitwise
+the U of the fixed count, so where the fixed count sufficed nothing changes.
 
 Kernels (KERNEL_SOURCE). One thread per link, 128 threads per block, one launch per call: snf_stout_links (the
 step), snf_stout_links_inverse (the inverse), snf_stout_coefficients (the coefficients of order 2 alone, for the
@@ -95,7 +103,8 @@ Changes with respect to snf_SUN:
   from the hypernetwork: a later step;
 - the closed forms clamp |c0|/c0max one representable step below 1, as smearing_jacobian.mp_coefficients does
   (snf_SUN clamps at 1);
-- new: the inverse of the step (snf_stout_links_inverse; stout_links_inverse, inverse_smearing_step);
+- new: the inverse of the step (snf_stout_links_inverse; stout_links_inverse, inverse_smearing_step), with the
+  per-link continuation up to a tolerance;
 - new: snf_stout_init (see "CUDA graphs");
 - $NEOQCD_SMEARING_MIN_BLOCKS instead of $SNF_SMEARING_MIN_BLOCKS; the library is neoqcd_stout_<target>_<hash>.so.
 
@@ -174,8 +183,11 @@ struct SnfStoutInverseArgs {
     void* U;                          // (n, 3, 3) complex: links U, X(U) U = U' (written)
     void* logdet;                     // (n,) real: log|det| of the inverse map, -log|det J| at U (written)
     void* residual;                   // (n,) real: max over the entries of |X(U) U - U'| (written)
+    void* its;                        // (n,) int32: iterations done on each link (written, unless null)
     int64_t n;
-    int32_t iterations, dtype, device, unused;
+    int32_t iterations, dtype, device;
+    int32_t max_iter;                 // with tol >= 0: most iterations of a link in all (>= iterations)
+    double tol;                       // < 0: exactly `iterations`; else a link above tol after them goes on
 };
 
 // Arguments of the coefficients alone (snf_stout_coefficients, for the tests): f, b1, b2, d11, d10, d00
@@ -767,7 +779,11 @@ SNF_HD void snf_left_factor(const SnfC<T> U[9], const SnfC<T> Cs[9], SnfC<T> X[9
 
 // smearing_jacobian.inverse_smearing_step(U', C, fixed_iterations) on one link: U_0 = U', U_{k+1} =
 // X(U_k)^dagger U' (sun.invert_left_update), `iterations` times; writes U, the residual max_ij |(X(U) U -
-// U')_ij| (NaN if an entry is NaN, as torch's amax) and -log|det J| of the step at U
+// U')_ij| (NaN if an entry is NaN, as torch's amax) and -log|det J| of the step at U. With tol >= 0, a link whose
+// residual is still above tol after them goes on, its residual tested after every further iteration, until it is
+// at or below tol (the stopping rule of sun.invert_left_update, link by link) or max_iter iterations are done in
+// all: up to there, the same arithmetic as without tol, so a link converged within `iterations` gets bitwise the
+// same U. Writes the iterations done on each link to its, if given.
 template <typename T>
 SNF_HD void snf_inverse_one(const SnfStoutInverseArgs& a, int64_t tid) {
     typedef SnfC<T> C;
@@ -778,24 +794,41 @@ SNF_HD void snf_inverse_one(const SnfStoutInverseArgs& a, int64_t tid) {
         m_load(S, static_cast<const C*>(a.C) + 9 * tid);
         SNF_UNROLL
         for (int e = 0; e < 9; ++e) U[e] = Up[e];
-        for (int k = 0; k < a.iterations; ++k) {
+        int k = 0;
+        for (; k < a.iterations; ++k) {
             C X[9];
             snf_left_factor<T>(U, S, X);
             m_mul<T, true, false>(U, X, Up);
         }
-        // the residual (sun.SUN_mul(left_factor(U), U) - Up)
-        C X[9], XU[9];
-        snf_left_factor<T>(U, S, X);
-        m_mul<T, false, false>(XU, X, U);
-        T residual = 0;
-        bool nan = false;
-        SNF_UNROLL
-        for (int e = 0; e < 9; ++e) {
-            const T d = hypot(XU[e].re - Up[e].re, XU[e].im - Up[e].im);
-            nan = nan || d != d;
-            residual = d > residual ? d : residual;
+        // the residual (sun.SUN_mul(left_factor(U), U) - Up), and with tol >= 0 the further iterations of a link
+        // above it (a NaN never converges: it stops there)
+        //    __
+        //  <(o )___
+        //   ( ._> /
+        //    `---'
+        T residual;
+        for (;;) {
+            C X[9], XU[9];
+            snf_left_factor<T>(U, S, X);
+            m_mul<T, false, false>(XU, X, U);
+            residual = 0;
+            bool nan = false;
+            SNF_UNROLL
+            for (int e = 0; e < 9; ++e) {
+                const T d = hypot(XU[e].re - Up[e].re, XU[e].im - Up[e].im);
+                nan = nan || d != d;
+                residual = d > residual ? d : residual;
+            }
+            if (nan) {
+                residual = (T)NAN;
+                break;
+            }
+            if (!(a.tol >= 0) || residual <= (T)a.tol || k >= a.max_iter) break;
+            m_mul<T, true, false>(U, X, Up);
+            ++k;
         }
-        static_cast<T*>(a.residual)[tid] = nan ? (T)NAN : residual;
+        static_cast<T*>(a.residual)[tid] = residual;
+        if (a.its) static_cast<int32_t*>(a.its)[tid] = k;
         C* out = static_cast<C*>(a.U) + 9 * tid;
         SNF_UNROLL
         for (int e = 0; e < 9; ++e) out[e] = U[e];
@@ -1004,11 +1037,13 @@ class _InverseArgs(ctypes.Structure):
         ('U', ctypes.c_void_p),
         ('logdet', ctypes.c_void_p),
         ('residual', ctypes.c_void_p),
+        ('its', ctypes.c_void_p),
         ('n', ctypes.c_int64),
         ('iterations', ctypes.c_int32),
         ('dtype', ctypes.c_int32),
         ('device', ctypes.c_int32),
-        ('unused', ctypes.c_int32),
+        ('max_iter', ctypes.c_int32),
+        ('tol', ctypes.c_double),
     ]
 
 
@@ -1130,36 +1165,54 @@ def stout_links(U, C, backend=None):
     return Up, logdet
 
 
-def stout_links_inverse(Up, C, iterations, backend=None):
+def stout_links_inverse(Up, C, iterations, backend=None, tol=None, max_iter=None, with_iterations=False):
     """The inverse of stout_links at fixed staple sums, smearing_jacobian.inverse_smearing_step(Up, C,
     fixed_iterations=iterations) link by link, through the kernel on the device of Up: (U, log|det| of the
     inverse map, residual) for smeared links Up and staple sums C of shape (..., 3, 3), complex128, without
     gradients; the log|det| is minus log|det J| of the step at U, the residual max_ij |(X(U) U - Up)_ij| per link
-    (NaN if any entry is NaN), both (...) float64."""
+    (NaN if any entry is NaN), both (...) float64.
+
+    With tol, a link whose residual is above tol after `iterations` iterations goes on, testing its residual
+    after every further one, until it is at or below tol or max_iter iterations (default: iterations) are done in
+    all; a link converged within `iterations` gets bitwise the U of the call without tol. No host-device sync
+    either way: the count of each link is decided on the device. with_iterations: also the iterations done on
+    each link, (...) int32."""
     _check_links('stout_links_inverse', Up, C)
     iterations = int(iterations)
     if not 0 <= iterations < 2**31:
         raise ValueError(f'iterations = {iterations}: expected a non-negative int32')
+    if tol is None:
+        tol, max_iter = -1.0, iterations
+    else:
+        tol = float(tol)
+        max_iter = max(iterations, iterations if max_iter is None else int(max_iter))
+        if not (tol >= 0 and max_iter < 2**31):
+            raise ValueError(f'tol = {tol}, max_iter = {max_iter}: expected tol >= 0 and an int32 cap')
     backend = load_backend(_target(Up.device), Up.device) if backend is None else backend
     Up, C = _plain(Up, Up.device), _plain(C, Up.device)
     U = torch.empty_like(Up)
     logdet = torch.empty(Up.shape[:-2], dtype=torch.float64, device=Up.device)
     residual = torch.empty_like(logdet)
+    its = torch.empty(Up.shape[:-2], dtype=torch.int32, device=Up.device) if with_iterations else None
     a = _InverseArgs()
     a.Up, a.C, a.U = Up.data_ptr(), C.data_ptr(), U.data_ptr()
     a.logdet, a.residual = logdet.data_ptr(), residual.data_ptr()
+    a.its = None if its is None else its.data_ptr()
     a.n = logdet.numel()
     a.iterations, a.dtype, a.device = iterations, 0, _device_index(Up.device)
+    a.max_iter, a.tol = max_iter, tol
     backend.run_inverse(a, _stream(Up.device))
-    return U, logdet, residual
+    return (U, logdet, residual, its) if with_iterations else (U, logdet, residual)
 
 
-def inverse_smearing_step(Up, C, fixed_iterations, backend=None):
+def inverse_smearing_step(Up, C, fixed_iterations, backend=None, tol=None, max_iter=None):
     """smearing_jacobian.inverse_smearing_step(Up, C, fixed_iterations=n) through the kernel, with its outputs:
     (U, log|det| of the inverse map, n, the largest residual |X(U) U - Up| as a device scalar). As there, the
     residual is recorded by the active smearing_jacobian.DeferredChecks scope, if any, for the caller to check
-    once; nothing here waits for the device."""
-    U, logdet, residual = stout_links_inverse(Up, C, fixed_iterations, backend)
+    once; nothing here waits for the device. With tol (stout_links_inverse), links still above it after n
+    iterations go on up to max_iter in all, so the recorded residual is below tol unless a link needs more
+    (or is NaN); the count returned stays n, the fixed part."""
+    U, logdet, residual = stout_links_inverse(Up, C, fixed_iterations, backend, tol=tol, max_iter=max_iter)
     residual = residual.amax() if residual.numel() else torch.zeros((), dtype=torch.float64, device=Up.device)
     if sj._DEFERRED is not None:
         sj._DEFERRED.note_residual(residual)
