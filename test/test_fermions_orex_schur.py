@@ -1,7 +1,9 @@
 """Tests of main/measure_orex_schur_fermions.py (the noise of the Schur term along a block-only
 protocol, orex_neorex_fermions_plan.md step 1): the c-dependent links of the L_d = 2 defect against the
-6^4 / 4^4 block cores, the block-only HMC update (inactive links bitwise unchanged), and an end-to-end
-run on a 2D 8x8 SU(3) toy ensemble (outputs and bookkeeping, not physics). CPU, complex128.
+6^4 / 4^4 block cores, the block-only HMC update (inactive links bitwise unchanged), end-to-end runs
+on a 2D 8x8 SU(3) toy ensemble (outputs and bookkeeping, not physics; the default options, and
+--block-pf lambda --precision mixed --dense-max-dim), and the noise-vector scan statistics against
+direct numpy. CPU, complex128.
 """
 
 import importlib.util
@@ -121,6 +123,58 @@ class MeasurementScriptTest(unittest.TestCase):
             self.assertIn("pf_noise_statistics", info["runs"]["2"])
         with self.assertRaises(SystemExit):
             MEAS.parse_args(["--n-steps", "1"])
+
+    def test_end_to_end_2d_options(self):
+        """--block-pf lambda, --precision mixed, --dense-max-dim (dense determinant skipped) and the
+        noise-vector scan with K = 4."""
+        with tempfile.TemporaryDirectory() as tmp:
+            U = smooth(G2, 2, 48, scale=0.3)
+            save_state(Path(tmp) / "ens" / "checkpoint", U, geometry=G2, beta=5.0, fermions="wilson",
+                       trajectory=0, kappa=0.18)
+            out = Path(tmp) / "out"
+            res = MEAS.main(["--config", str(Path(tmp) / "ens" / "checkpoint"), "--n-configs", "2", "--copies", "1",
+                             "--block-sizes", "4", "--n-steps", "3", "--noise", "4", "--c-end", "0.5",
+                             "--tau", "0.5", "--md-steps", "2", "--gauge-substeps", "2", "--margin", "1",
+                             "--block-pf", "lambda", "--precision", "mixed", "--dense-max-dim", "1",
+                             "--n-boot", "20", "--device", "cpu", "--out", str(out)])
+            info = res["blocks"]["4"]
+            self.assertFalse(info["dense_block_determinant"])
+            entry = info["runs"]["3"]
+            self.assertNotIn("failed", entry, entry.get("failed"))
+            self.assertEqual(entry["moved_inactive_links"], 0)
+            self.assertGreater(entry["moved_active_fraction"], 0.0)
+            v = entry["value"]
+            self.assertNotIn("var_dlogdet_block", v)
+            self.assertAlmostEqual(v["scan1_var"], v["var_schur"], places=9)
+            for m in (1, 2, 4):
+                for key in ("mean", "var", "var_total", "swap_gauss_total", "var_mean_w"):
+                    self.assertTrue(math.isfinite(v[f"scan{m}_{key}"]), (m, key))
+            raw = np.load(out / "raw_b4_n3.npz")
+            self.assertNotIn("L0", raw.files)
+            self.assertEqual(raw["W_schur"].shape, (2, 1, 4))
+            self.assertGreater(entry["block_stats"]["solves"], 0)
+
+
+class NoiseVectorScanTest(unittest.TestCase):
+
+    def test_groups_and_values(self):
+        self.assertEqual(MEAS.scan_groups(8), [1, 2, 4, 8])
+        self.assertEqual(MEAS.scan_groups(12), [1, 2, 4])
+        self.assertEqual(MEAS.scan_groups(3), [1])
+        rng = np.random.default_rng(5)
+        Ws = rng.normal(0.3, 0.8, size=(5, 2, 4))
+        Wg = rng.normal(1.0, 0.5, size=(5, 2))
+        out = MEAS.noise_vector_scan(Ws, Wg)
+        self.assertAlmostEqual(out["scan1_var"], Ws.var(ddof=1), places=12)
+        self.assertAlmostEqual(out["scan1_var_total"], (Wg[..., None] + Ws).var(ddof=1), places=12)
+        W4 = -np.log(np.exp(-Ws).mean(axis=2))
+        self.assertAlmostEqual(out["scan4_mean"], W4.mean(), places=12)
+        self.assertAlmostEqual(out["scan4_var"], W4.var(ddof=1), places=12)
+        pairs = Ws.reshape(5, 2, 2, 2)
+        W2 = -np.log(np.exp(-pairs).mean(axis=3))
+        self.assertAlmostEqual(out["scan2_var_total"], (Wg[..., None] + W2).var(ddof=1), places=12)
+        self.assertAlmostEqual(out["scan2_var_mean_w"], pairs.mean(axis=3).var(ddof=1), places=12)
+        self.assertAlmostEqual(out["scan2_swap_gauss_total"], math.erfc(math.sqrt(out["scan2_var_total"]) / 2))
 
 
 if __name__ == "__main__":

@@ -29,6 +29,25 @@ S_Schur(U_0) - eta^dag eta (one extra solve, first protocol of every block).
 
 Block determinant: Delta log det(D_Lambda^dag D_Lambda) between U_0 and U_last, dense, even-odd
 (`restricted_log_det`): the part an exact block factor carries (it cancels from the option-1 work).
+--dense-max-dim skips it for blocks whose even-odd dimension is larger (an 8^4 block: 24576, ~10 GB
+per matrix); the statistics then have no dlogdet entries.
+
+Options of the solves (defaults: as before): --precision mixed runs the Schur solves and the block
+HMC with complex64 inner CG and complex128 residuals at the same tolerances; --block-pf lambda puts
+the block pseudofermion on Lambda only (`defect_block.FastLambdaTwoFlavour`: same target on the
+active links, no D_rest solves, which are most of the block-update cost when the rest is most of
+the lattice).
+
+Noise-vector scan (`noise_vector_scan`): every disjoint group of m of the K noise fields of a gauge
+field (m a power of two dividing K) gives W^(m) = -log((1/m) sum_k exp(-W_Schur,k)), whose
+exponential is an unbiased estimate of |det R(U_last)|^2 / |det R(U_0)|^2 for every m; per m: mean,
+variance, variance of W_gauge + W^(m) and its Gaussian swap estimate. Unbiased is enough for a random
+weight (reweighting, Jarzynski estimates, NE-MCMC importance weights), NOT for a Metropolis swap: for
+m > 1, min(1, .) of a mean of estimators breaks detailed balance (doc/pseudofermion_flow.md 1.4 (ii);
+the single field is exact because the frozen phi is part of the state and the reverse move reuses
+it, a change of variables that has no analogue for the mean). So the scan measures how far the
+noise falls with m, the limit being the exact Schur factor, not the acceptance of an exact option 1.
+For contrast, the variance of the plain mean of W_Schur over the group (biased weight) is recorded.
 
 Samples: --n-configs configurations of the ensemble (independent chains), each translated by --copies
 vectors (extent/2) x (an even-weight 0/1 vector: the first is zero), a symmetry of the periodic
@@ -63,13 +82,14 @@ if str(ROOT / "src") not in sys.path:
 
 from neoqcd.fermions._gauge import Defect, plaquette_fields  # noqa: E402
 from neoqcd.fermions.ddhmc import DDHMC, MaskedActionTerm, translate  # noqa: E402
-from neoqcd.fermions.defect_block import (DefectBlockDecomposition, FrozenSchurEstimator,  # noqa: E402
-                                          defect_block_origin, defect_link_mask, restricted_log_det)
+from neoqcd.fermions.defect_block import (DefectBlockDecomposition, FastLambdaTwoFlavour,  # noqa: E402
+                                          FrozenSchurEstimator, FusedLambdaTwoFlavour, defect_block_origin,
+                                          defect_link_mask, restricted_log_det)
 from neoqcd.fermions.fast_ddhmc import FastBlockTwoFlavour, FastSchurTwoFlavour, FusedBlockTwoFlavour  # noqa: E402
 from neoqcd.fermions.hmc import Hamiltonian, WilsonGaugeAction, defect_plaquette_weights  # noqa: E402
 from neoqcd.fermions.io import load_state  # noqa: E402
 from neoqcd.fermions.lattice import Geometry  # noqa: E402
-from neoqcd.fermions.pf_noise import noise_statistics  # noqa: E402
+from neoqcd.fermions.pf_noise import log_mean_exp, noise_statistics  # noqa: E402
 
 DEFAULT_CONFIG = ("/leonardo_work/INF26_sft/ecellini/ferm_runs/dd3/output/start_sources/"
                   "wilson_8x8_b5.6_k0.153_fused/checkpoint")
@@ -105,6 +125,15 @@ def parse_args(argv=None):
     p.add_argument("--tol", type=float, default=1e-10, help="D-system tolerance of the Schur solves")
     p.add_argument("--hmc-tol", type=float, default=1e-10, help="tolerance of the block pseudofermion")
     p.add_argument("--max-iter", type=int, default=5000)
+    p.add_argument("--precision", choices=("double", "mixed"), default="double",
+                   help="CG of the Schur solves and of the block HMC: double (default) or mixed (complex64 inner CG "
+                        "with complex128 residuals, same tolerances)")
+    p.add_argument("--block-pf", choices=("full", "lambda"), default="full",
+                   help="pseudofermion of the block update: full (default; D_Lambda (+) D_rest) or lambda (on "
+                        "Lambda only, defect_block.FastLambdaTwoFlavour: same target on the active links, no D_rest "
+                        "solves)")
+    p.add_argument("--dense-max-dim", type=int, default=0,
+                   help="skip the dense block determinant when the even-odd block dimension is larger (0: never)")
     p.add_argument("--dense-chunk", type=int, default=1, help="configurations per dense block determinant")
     p.add_argument("--n-boot", type=int, default=400)
     p.add_argument("--seed", type=int, default=2026)
@@ -223,14 +252,17 @@ class BlockOnlyHamiltonian(Hamiltonian):
 def make_block_term(kappa, blocks, args, time_sign):
     common = dict(time_sign=time_sign, solver_tol=args.hmc_tol, action_tol=args.hmc_tol, max_iter=args.max_iter,
                   reuse_guess=False, force_guess="zero")
+    if args.precision != "double":  # the default builds the terms exactly as before
+        common["precision"] = args.precision
+    lam = args.block_pf == "lambda"
     if args.kernel == "off":
-        return FastBlockTwoFlavour(kappa, blocks, **common)
-    return FusedBlockTwoFlavour(kappa, blocks, kernel=args.kernel, **common)
+        return (FastLambdaTwoFlavour if lam else FastBlockTwoFlavour)(kappa, blocks, **common)
+    return (FusedLambdaTwoFlavour if lam else FusedBlockTwoFlavour)(kappa, blocks, kernel=args.kernel, **common)
 
 
 def make_schur_term(kappa, blocks, args, time_sign):
     return FastSchurTwoFlavour(kappa, blocks, time_sign=time_sign, solver_tol=args.tol, action_tol=args.tol,
-                               max_iter=args.max_iter, kernel=args.kernel)
+                               max_iter=args.max_iter, kernel=args.kernel, precision=args.precision)
 
 
 def block_only_update(U, geometry, blocks, block_term, beta, defect_mask, c, args, generator):
@@ -307,6 +339,31 @@ def run_protocol(U0, geometry, blocks, n_step, ctx, generator, check_floor):
 
 
 # ---- statistics -----------------------------------------------------------------------------------
+def scan_groups(K):
+    """Noise vectors per estimate in the scan: the powers of two that divide K."""
+    return [m for m in (1, 2, 4, 8, 16, 32, 64, 128) if m <= K and K % m == 0]
+
+
+def noise_vector_scan(Ws, Wg):
+    """Ws (n_c, J, K), Wg (n_c, J): for m noise vectors per estimate (`scan_groups`), every disjoint
+    group of m of a gauge field one sample of W^(m) = -log mean_m exp(-W_Schur) (the m-average of the
+    weight; module doc, noise-vector scan): its mean and variance, the variance of W_gauge + W^(m) and
+    its Gaussian swap estimate erfc(sqrt(V)/2); and, for contrast, the variance of the plain mean of
+    W_Schur over the group (whose exponential is a biased weight)."""
+    n_c, J, K = Ws.shape
+    out = {}
+    for m in scan_groups(K):
+        groups = Ws[:, :, :(K // m) * m].reshape(n_c, J, K // m, m)
+        Wm = -log_mean_exp(-groups, axis=3)
+        total = Wg[..., None] + Wm
+        out[f"scan{m}_mean"] = float(Wm.mean())
+        out[f"scan{m}_var"] = float(Wm.var(ddof=1))
+        out[f"scan{m}_var_total"] = float(total.var(ddof=1))
+        out[f"scan{m}_swap_gauss_total"] = float(math.erfc(math.sqrt(max(out[f"scan{m}_var_total"], 0.0)) / 2.0))
+        out[f"scan{m}_var_mean_w"] = float(groups.mean(axis=3).var(ddof=1))
+    return out
+
+
 def protocol_statistics(Ws, Wg, dL, steps):
     """Ws (n_c, J, K) Schur work, Wg (n_c, J) gauge work, dL (n_c, J) block log-det change (or None),
     steps (n_c, J, K, T) the Schur action after each update (relative to eta^dag eta)."""
@@ -335,6 +392,7 @@ def protocol_statistics(Ws, Wg, dL, steps):
     out["option2_acceptance_min_step"] = float(per_step.min())
     out["option2_acceptance_first"] = float(per_step[0])
     out["var_schur_increment"] = float(inc.var(ddof=1))
+    out.update(noise_vector_scan(Ws, Wg))
     if dL is not None:
         out["mean_dlogdet_block"] = float(dL.mean())
         out["var_dlogdet_block"] = float(dL.var(ddof=1))
@@ -384,13 +442,20 @@ def measure_block(run, ctx, b, U0):
             f"{info['defect_links_active']}/{info['defect_links']}, c-dependent links active "
             f"{info['c_dependent_links_active']}/{info['c_dependent_links']}")
     sites = blocks.block_sites()
-    sync(dev)
-    t = time.time()
-    L0 = restricted_log_det(U0, ctx["kappa"], geometry, sites, ctx["time_sign"], chunk=args.dense_chunk)
-    sync(dev)
-    info["dense_seconds_per_config"] = (time.time() - t) / U0.shape[0]
-    run.log(f"  dense log det D_Lambda at U_0: mean {L0.mean().item():.4f} "
-            f"({info['dense_seconds_per_config']:.3f} s per configuration)")
+    dense = not args.dense_max_dim or info["block_dimension_even_odd"] <= args.dense_max_dim
+    info["dense_block_determinant"] = dense
+    L0 = None
+    if dense:
+        sync(dev)
+        t = time.time()
+        L0 = restricted_log_det(U0, ctx["kappa"], geometry, sites, ctx["time_sign"], chunk=args.dense_chunk)
+        sync(dev)
+        info["dense_seconds_per_config"] = (time.time() - t) / U0.shape[0]
+        run.log(f"  dense log det D_Lambda at U_0: mean {L0.mean().item():.4f} "
+                f"({info['dense_seconds_per_config']:.3f} s per configuration)")
+    else:
+        run.log(f"  dense block determinant skipped (dimension {info['block_dimension_even_odd']} > --dense-max-dim "
+                f"{args.dense_max_dim})")
     run.save()
     n_c, J, K = ctx["n_configs"], ctx["copies"], args.noise
     last_time, last_n = None, None
@@ -409,14 +474,14 @@ def measure_block(run, ctx, b, U0):
             res = run_protocol(U0, geometry, blocks, n_step, ctx, gen, check_floor=(i == 0))
             sync(dev)
             t = time.time()
-            L1 = restricted_log_det(res["U_last"], ctx["kappa"], geometry, sites, ctx["time_sign"],
-                                    chunk=args.dense_chunk)
+            L1 = None if L0 is None else restricted_log_det(res["U_last"], ctx["kappa"], geometry, sites,
+                                                            ctx["time_sign"], chunk=args.dense_chunk)
             sync(dev)
             t_dense = time.time() - t
             steps = res["schur_path"].cpu().numpy().reshape(n_c, J, K, n_step - 1)
             Ws = steps[..., -1]
             Wg = res["W_gauge"].cpu().numpy().reshape(n_c, J)
-            dL = (L1 - L0).cpu().numpy().reshape(n_c, J)
+            dL = None if L0 is None else (L1 - L0).cpu().numpy().reshape(n_c, J)
             acc = res["accepted"].double().cpu().numpy()
             value, error, dropped = bootstrap(protocol_statistics, [Ws, Wg, dL, steps], args.n_boot,
                                               args.seed + n_step)
@@ -435,14 +500,18 @@ def measure_block(run, ctx, b, U0):
                 fl = res["floor"].cpu().numpy()
                 entry["floor_max_abs"] = float(np.abs(fl).max())
             info["runs"][key] = entry
-            np.savez(run.out / f"raw_b{b}_n{n_step}.npz", W_schur=Ws, W_gauge=Wg, dlogdet_block=dL,
-                     schur_path=steps, accepted=acc, L0=L0.cpu().numpy(), L1=L1.cpu().numpy())
+            dense_raw = {} if L0 is None else {"dlogdet_block": dL, "L0": L0.cpu().numpy(), "L1": L1.cpu().numpy()}
+            np.savez(run.out / f"raw_b{b}_n{n_step}.npz", W_schur=Ws, W_gauge=Wg, schur_path=steps, accepted=acc,
+                     **dense_raw)
             v, e = value, error
+            block_det = ("" if dL is None else f"dlogdet_block {v['mean_dlogdet_block']:.3g} +- "
+                         f"{math.sqrt(max(v['var_dlogdet_block'], 0)):.3g}; ")
+            scan = ", ".join(f"m={m}: {v[f'scan{m}_var']:.3g}" for m in scan_groups(K))
             run.log(f"  n_step {n_step:3d}: Var W_Schur {v['var_schur']:.4g}({e['var_schur']:.2g}) "
                     f"[noise {v['var_schur_noise']:.3g}], Var W_gauge {v['var_gauge']:.4g}({e['var_gauge']:.2g}), "
                     f"ratio {v['ratio_schur_gauge']:.3g}({e['ratio_schur_gauge']:.2g}); "
-                    f"<W_S> {v['mean_schur']:.3g}, <W_g> {v['mean_gauge']:.3g}; "
-                    f"dlogdet_block {v['mean_dlogdet_block']:.3g} +- {math.sqrt(max(v['var_dlogdet_block'], 0)):.3g}; "
+                    f"<W_S> {v['mean_schur']:.3g}, <W_g> {v['mean_gauge']:.3g}; " + block_det +
+                    f"Var W^(m) {scan}; "
                     f"option 2 acc {v['option2_acceptance']:.4f} (first update {v['option2_acceptance_first']:.4f}); HMC acc {entry['hmc_acceptance']:.3f}; "
                     f"inactive moved {entry['moved_inactive_links']}; floor "
                     f"{entry.get('floor_max_abs', float('nan')):.1e}; {entry['seconds']['total']:.1f} s")

@@ -13,7 +13,9 @@ CPU, complex128, fixed seeds:
 - the frozen-noise estimator (reference and fast Schur terms): phi = R(U_0) eta, S(U_0) = eta^dag eta,
   the quadratic form W = eta^dag (A^dag A - 1) eta with A = R(U_1)^-1 R(U_0) (dense), the identity
   E exp(-W) = |det R_1|^2 / |det R_0|^2 = det-ratio of D over det-ratio of D_Lambda, and a Monte Carlo
-  average over 4000 noise fields against it (mean, E W and Var W against the dense spectrum).
+  average over 4000 noise fields against it (mean, E W and Var W against the dense spectrum);
+- the block pseudofermion on Lambda only (`FastLambdaTwoFlavour`, `FusedLambdaTwoFlavour`) against the
+  full block term with the same draw.
 """
 
 import math
@@ -25,12 +27,12 @@ import torch
 from neoqcd.fermions._gauge import Defect, SUN_haar, SUN_mul
 from neoqcd.fermions.algebra import expi, random_algebra
 from neoqcd.fermions.ddhmc import BlockDecomposition, DDOperators, SchurTwoFlavour
-from neoqcd.fermions.defect_block import (DefectBlockDecomposition, FrozenSchurEstimator, defect_block_origin,
-                                          defect_link_mask, dense_schur_complement, restricted_dirac,
-                                          restricted_log_det)
+from neoqcd.fermions.defect_block import (DefectBlockDecomposition, FastLambdaTwoFlavour, FrozenSchurEstimator,
+                                          FusedLambdaTwoFlavour, defect_block_origin, defect_link_mask,
+                                          dense_schur_complement, restricted_dirac, restricted_log_det)
 from neoqcd.fermions.dirac import dense_matrix
 from neoqcd.fermions.exact import log_det_two_flavour
-from neoqcd.fermions.fast_ddhmc import FastSchurTwoFlavour
+from neoqcd.fermions.fast_ddhmc import FastBlockTwoFlavour, FastSchurTwoFlavour
 from neoqcd.fermions.lattice import Geometry
 from neoqcd.fermions.pf_noise import block_link_distance
 
@@ -357,6 +359,58 @@ class FrozenSchurTest(unittest.TestCase):
         self.assertLess(abs(W.mean() - EW), 5 * W.std(ddof=1) / math.sqrt(B))
         self.assertLess(abs(W.var(ddof=1) / VW - 1.0), 0.2, f"Var W {W.var(ddof=1):.4f} against {VW:.4f}")
         self.assertGreater(VW, 1e-3)  # the check is not empty
+
+
+# ---------------------------------------------------------------------------------------------
+# block pseudofermion on Lambda only
+# ---------------------------------------------------------------------------------------------
+class LambdaOnlyHeatBathTest(unittest.TestCase):
+    """`FastLambdaTwoFlavour` (eta on Lambda only) against `FastBlockTwoFlavour` (eta everywhere) with
+    the same draw, 2D 8x8 SU(3), a 4x4 block, margin 1: phi vanishes on the rest and equals the parent's
+    on Lambda, S(U_0) = |eta_Lambda|^2, the forces on the active links and the action differences under
+    a move of the active links agree, and the Lambda-only CG needs no more iterations; the fused class
+    (kernel "loop") gives the same numbers."""
+    KAPPA = 0.2
+    B = 2
+
+    def setUp(self):
+        self.bd = DefectBlockDecomposition(G2, 4, origin=(6, 5), margin=1)
+        self.U0 = torch.cat([haar(G2, 1, 51), smooth(G2, 1, 52)])
+        self.U1 = rotate_active(self.U0, self.bd, 0.3, 53)
+
+    def make(self, cls, **kw):
+        return cls(self.KAPPA, self.bd, solver_tol=1e-12, action_tol=1e-12, reuse_guess=False, force_guess="zero",
+                   **kw)
+
+    def test_against_the_full_block_term(self):
+        full, lam = self.make(FastBlockTwoFlavour), self.make(FastLambdaTwoFlavour)
+        full.refresh(self.U0, torch.Generator().manual_seed(54))
+        lam.refresh(self.U0, torch.Generator().manual_seed(54))
+        mask = lam._lambda_mask(lam._phi_h)
+        self.assertEqual(int(mask.sum().item()), int(self.bd.black.sum().item()) // 2)
+        self.assertEqual((lam._phi_h * (1 - mask)).abs().max().item(), 0.0)
+        self.assertLess((lam._phi_h - full._phi_h * mask).abs().max().item(), 1e-13)
+        S0 = lam.action(self.U0)
+        self.assertLess((S0 - lam._refresh_action).abs().max().item(), 1e-9 * S0.max().item())
+        self.assertLess(lam._refresh_action.max().item(), full._refresh_action.min().item())
+        active = self.bd.link_mask(self.bd.active_links, self.U0)
+        F_full, F_lam = full.force(self.U0), lam.force(self.U0)
+        self.assertGreater(F_lam.abs().max().item(), 1e-3)
+        self.assertEqual((F_lam * (1 - active)).abs().max().item(), 0.0)
+        self.assertLess((F_full - F_lam).abs().max().item(), 1e-9 * F_full.abs().max().item())
+        dS_full = full.action(self.U1) - full.action(self.U0)
+        dS_lam = lam.action(self.U1) - lam.action(self.U0)
+        self.assertGreater(dS_lam.abs().max().item(), 1e-3)
+        self.assertLess((dS_full - dS_lam).abs().max().item(), 1e-8)
+        self.assertLessEqual(lam.stats["cg_iterations"], full.stats["cg_iterations"])
+
+    def test_fused_loop_kernel(self):
+        fast, fused = self.make(FastLambdaTwoFlavour), self.make(FusedLambdaTwoFlavour, kernel="loop")
+        for term in (fast, fused):
+            term.refresh(self.U0, torch.Generator().manual_seed(55))
+        self.assertLess((fast._phi_h - fused._phi_h).abs().max().item(), 1e-13)
+        F, G = fast.force(self.U1), fused.force(self.U1)
+        self.assertLess((F - G).abs().max().item(), 1e-9 * F.abs().max().item())
 
 
 if __name__ == "__main__":

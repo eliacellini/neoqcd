@@ -68,6 +68,20 @@ S = phi^dag (R R^dag)^-1 phi; that pair does not give S(U_0) = eta^dag eta unles
 consistent pair, used here and by `SchurTwoFlavour`, is phi = R eta with S = |R^-1 phi|^2 =
 phi^dag (R R^dag)^-1 phi (the other consistent choice, phi = R^dag eta with phi^dag (R^dag R)^-1 phi,
 has the same law).
+
+Block pseudofermion on Lambda only (`FastLambdaTwoFlavour`, `FusedLambdaTwoFlavour`)
+-----------------------------------------------------------------------------------
+The block term of `fast_ddhmc` (`FastBlockTwoFlavour`) represents |det D_bl|^2 = |det D_Lambda|^2
+|det D_rest|^2 with one pseudofermion on the whole lattice. In a block-only update D_rest does not
+change, so its part only costs solves (the CG on D_bl converges at the rate of D_rest, about that of
+a full solve when the rest is most of the lattice) and adds a constant to the action. The
+Lambda-only variants draw the heat-bath noise eta on the sites of Lambda only (the same full-lattice
+draw as the parent, then masked): with D_bl_hat = D_Lambda_hat (+) D_rest_hat block diagonal in
+the even-odd form, phi = D_bl_hat^dag eta vanishes on the rest, the CG stays in Lambda and
+S = |eta_Lambda|^2 at the refresh, i.e. a pseudofermion for |det D_Lambda|^2 alone. On the active
+links (which never touch the rest) the force is the parent's for the same eta_Lambda, so the
+update has the same target exp(-S_g) |det D_Lambda|^2 there; the only difference is the dropped
+constant |det D_rest|^2 and the cost.
 """
 
 import torch
@@ -75,11 +89,13 @@ import torch
 from neoqcd.fermions.ddhmc import BlockDecomposition
 from neoqcd.fermions.dirac import _kappa_tensor
 from neoqcd.fermions.exact import assemble_hopping
+from neoqcd.fermions.fast import site_tables, to_half
+from neoqcd.fermions.fast_ddhmc import FastBlockTwoFlavour, FusedBlockTwoFlavour
 from neoqcd.fermions.lattice import parity
 
 __all__ = ["DefectBlockDecomposition", "defect_link_mask", "defect_link_sites", "defect_block_origin",
            "site_indices", "restricted_dirac", "restricted_log_det", "dense_schur_complement",
-           "FrozenSchurEstimator"]
+           "FrozenSchurEstimator", "LambdaOnlyHeatBath", "FastLambdaTwoFlavour", "FusedLambdaTwoFlavour"]
 
 
 class DefectBlockDecomposition(BlockDecomposition):
@@ -332,3 +348,41 @@ class FrozenSchurEstimator:
     def work(self, U):
         """W_Schur(U) = S_Schur(U) - eta^dag eta, (B,)."""
         return self.action(U) - self.S0
+
+
+class LambdaOnlyHeatBath:
+    """Mixin for `fast_ddhmc.FastBlockTwoFlavour` / `FusedBlockTwoFlavour` (module doc, "Block
+    pseudofermion on Lambda only"): `refresh` is the parent's (`fast.FastTwoFlavourWilson.refresh`,
+    the same full-lattice draw of eta) with eta set to zero outside Lambda (`blocks.black`) before
+    phi = D_bl_hat^dag eta, so the refresh action is |eta_Lambda|^2."""
+
+    def _lambda_mask(self, like):
+        """Even-site mask of Lambda, real (1, V/2, 1, 1) on like's device and real dtype (cached)."""
+        key = (str(like.device), like.real.dtype)
+        cache = self.__dict__.setdefault("_lambda_masks", {})
+        if key not in cache:
+            sites = site_tables(self.geometry, like.device)["sites"][0]
+            flat = self.blocks.black.reshape(-1).to(device=like.device, dtype=like.real.dtype)
+            cache[key] = flat.index_select(0, sites).view(1, -1, 1, 1)
+        return cache[key]
+
+    def refresh(self, U, generator=None):
+        self._clear_refresh()
+        op = self.operator(U)
+        eta = torch.randn(self.geometry.wilson_shape(U.shape[0]), generator=generator, dtype=U.dtype, device=U.device)
+        eta = to_half(eta, self.geometry)
+        eta = eta * self._lambda_mask(eta)
+        self._phi_h = op.apply_dagger(eta)
+        self._X_h = None
+        self._refresh_links = U
+        self._refresh_version = U._version
+        self._refresh_action = (eta.conj() * eta).real.reshape(eta.shape[0], -1).sum(1)
+        self.stats["refresh_calls"] += 1
+
+
+class FastLambdaTwoFlavour(LambdaOnlyHeatBath, FastBlockTwoFlavour):
+    """`FastBlockTwoFlavour` with the pseudofermion on Lambda only (`LambdaOnlyHeatBath`)."""
+
+
+class FusedLambdaTwoFlavour(LambdaOnlyHeatBath, FusedBlockTwoFlavour):
+    """`FusedBlockTwoFlavour` with the pseudofermion on Lambda only (`LambdaOnlyHeatBath`)."""
