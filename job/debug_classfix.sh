@@ -58,10 +58,15 @@ tests)
     OUT="reports/classfix_tests_${SLURM_JOB_ID}"
     mkdir -p "$OUT"
     # GPU 0: the fused smearing tests (CUDA builds against the torch path, the captured layer; CPU emulation);
-    # CPU: the torch inverses; GPUs 1-3 (WITH_DIAG=1): main/diag_class_inverse.py after the fix
+    # CPU: the torch inverses; GPUs 1-3 (WITH_DIAG=1): main/diag_class_inverse.py after the fix (GPU 1 shared
+    # with the residual LinkTest)
     CUDA_VISIBLE_DEVICES=0 OMP_NUM_THREADS=8 python -m unittest -v test.test_fused_smearing \
         > "$OUT/test_fused_smearing.txt" 2>&1 &
     pids=($!)
+    # the residual-flow kernels next to them (LinkTest: the inverse cap of origin/main 2962d82)
+    CUDA_VISIBLE_DEVICES=1 OMP_NUM_THREADS=8 python -m unittest -v test.test_fused_residual.LinkTest \
+        > "$OUT/test_fused_residual.txt" 2>&1 &
+    pids+=($!)
     CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=8 python -m unittest -v test.test_flow_inverses \
         > "$OUT/test_flow_inverses.txt" 2>&1 &
     pids+=($!)
