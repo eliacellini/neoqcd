@@ -1,0 +1,36 @@
+{
+  "ladder": [
+    0.0,
+    0.5271512108268998,
+    1.0
+  ],
+  "n_rep": 3,
+  "metric": "acceptance (REX swaps of the PG trainings)",
+  "Lambda": 12.364165371661223,
+  "Lambda_error": 0.0374803610019104,
+  "predicted_acceptance_per_link": 1.2345658047998802e-05,
+  "couplings": [
+    0.0,
+    0.1923650478856717,
+    0.3541624477716765,
+    0.49295474664003963,
+    0.6165952617769019,
+    0.7360309234278195,
+    0.8616011456999687,
+    1.0
+  ],
+  "Lambda_c": [
+    0.0,
+    1.8797113495554663,
+    3.781485011136943,
+    5.693441743214771,
+    7.470489721996556,
+    9.102508725601428,
+    10.729348420796665,
+    12.364165371661223
+  ],
+  "sources": [
+    "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld2_b6p4/class_pg66255913",
+    "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld2_b6p4/residual_pg66255913"
+  ]
+}

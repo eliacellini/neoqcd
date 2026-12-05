@@ -17,6 +17,16 @@ numbers, until the deadline; the measurements follow those of <run>). Priority w
 stays largest: REX first (the reference of every gain), then the lowest predicted acceptance (slowest transport,
 longest tau).
 
+Run lists with chains (plan/scaling_grid_30x4.py): a run with `chain` and `order` starts only after the run
+before it in its chain has ended, on the nodes it freed, from its export (equil_inherited); the first run of a
+chain starts from cold (equil_first) and never from another chain's export. A run may carry its own defect
+(`geometry`) and NEO-REX field (`field`). `until_deadline` runs go on until the deadline: from an export of an
+earlier campaign (`init_from`, relative to $SCRATCH/neoqcd_bprod), or as the resume of a stopped run of another
+campaign (`resume_campaign`, in its own output directory; `fallback` if it has no resume checkpoint). Plan keys:
+"priority": "hours" (longest first; for a run of a chain, the rest of its chain), "start_only_if_fits" (a run
+starts only if its predicted time fits before the deadline), "extensions": false. A run that fails is tried
+once more on other nodes (`<run>_r2`).
+
 Each run stops by itself before the end of the job (--max-run-minutes) and keeps a resume checkpoint
 (--save-resume). Run again with the same --campaign: finished runs are skipped, stopped ones continue with
 --resume, the others start as above. The resume checkpoint of a run that completed all its steps is removed
@@ -25,13 +35,14 @@ Each run stops by itself before the end of the job (--max-run-minutes) and keeps
 Usage (inside the allocation):
   python job/bprod_scheduler.py [--runs plan/phaseC_30x4_bprod_runs.json] [--campaign phaseC_30x4]
       [--margin-minutes 40] [--only NAME,...] [--steps N] [--equil-first N] [--equil-inherited N]
-      [--thermal-steps N] [--dry-run]
+      [--thermal-steps N] [--rehearsal] [--dry-run]
 """
 from __future__ import annotations
 
 import argparse
 import datetime as dt
 import json
+import math
 import os
 import shlex
 import shutil
@@ -43,9 +54,20 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 FIELDS = "/leonardo/pub/userexternal/ecellini/neoqcd_fields/30x4_Ld3_b6p4"
 FIELD = {"res": f"{FIELDS}/residual_pg65314649/cnf_checkpoint.pt", "class": f"{FIELDS}/class_pg65314647/cnf_checkpoint.pt"}
-GEOMETRY = ["--D", "4", "--T", "30", "--L", "30", "--N", "3", "--beta", "6.4", "--defect-size", "3",
-            "--time-slice", "15", "--space-slice", "13", "--parameter-min", "0", "--parameter-max", "1",
-            "--batch-size", "16", "--orsteps", "4"]
+DEFECT = {"defect_size": 3, "time_slice": 15, "space_slice": 13}  # phase C; a run of the list may carry its own
+
+
+def geometry(run: dict) -> list:
+    g = {**DEFECT, **run.get("geometry", {})}
+    return ["--D", "4", "--T", "30", "--L", "30", "--N", "3", "--beta", "6.4", "--defect-size", str(g["defect_size"]),
+            "--time-slice", str(g["time_slice"]), "--space-slice", str(g["space_slice"]), "--parameter-min", "0",
+            "--parameter-max", "1", "--batch-size", "16", "--orsteps", "4"]
+
+
+def procs_per_node(n_rep: int, nodes: int) -> list:
+    """One replica per GPU, spread evenly over the nodes: n3 -> [3], n6 -> [3, 3], n11 -> [4, 4, 3]."""
+    base, extra = divmod(int(n_rep), int(nodes))
+    return [base + (i < extra) for i in range(int(nodes))]
 RUN_FLAGS = ["--fused-kernels", "--cuda-graphs", "--protocol-box", "--periodic-translation",
              "--protocol-symmetric-updates", "--save-link-work-values", "--topology-every", "10",
              "--cooling-steps", "60", "--topology-replicas", "top", "--no-cfg-cache", "--save-resume"]
@@ -77,7 +99,8 @@ def algorithm_flags(run: dict) -> tuple[list, str | None]:
 
 
 def flow_path(campaign_dir: Path, run: dict) -> Path:
-    return campaign_dir / "flows" / f"{run['method']}_K{run['K']}_neorex.pt"
+    ld = f"_Ld{run['geometry']['defect_size']}" if "geometry" in run else ""
+    return campaign_dir / "flows" / f"{run['method']}{ld}_K{run['K']}_neorex.pt"
 
 
 class Scheduler:
@@ -96,15 +119,30 @@ class Scheduler:
         self.extensions: dict = {}         # run name -> extensions started in this job
         self.too_late: list = []           # runs of the list that had no time left to start
         self.records: dict = {}
+        self.chain_runs: dict = {}         # chain -> its runs in order
+        self.chain_export: dict = {}       # chain -> export of its last run past its equilibration
+        self.chain_busy: set = set()       # chains with a run on nodes
+        self.chain_started: set = set()    # chains whose first run has started: their next runs go first
+        self.chain_nodes: dict = {}        # chain -> nodes of its last run
+        self.retried: set = set()
         self.sim_now = 0.0
         self.port = 21000
         self.job = os.environ.get("SLURM_JOB_ID", "dry")
         only = set(args.only.split(",")) if args.only else None
         self.pending = [r for r in plan["runs"] if only is None or r["name"] in only]
-        for r in self.pending:
+        for i, r in enumerate(self.pending):
+            if args.rehearsal:  # tests: no exports or resumes of other campaigns, no runs until the deadline
+                r = {k: v for k, v in r.items() if k not in ("init_from", "resume_campaign", "until_deadline",
+                                                             "fallback", "equil", "thermal")}
+                self.pending[i] = r
             if args.steps:
                 r["steps_target"] = int(args.steps)
-        self.pending.sort(key=lambda r: -self.hours(r, self.equil(r, None)) * r["nodes"])
+        for r in self.pending:
+            if r.get("chain"):
+                self.chain_runs.setdefault(r["chain"], []).append(r)
+        for runs in self.chain_runs.values():
+            runs.sort(key=lambda r: r["order"])
+        self.pending.sort(key=self.priority, reverse=True)
         if not args.dry_run:
             self.pool = self.earlier_exports()
 
@@ -130,7 +168,34 @@ class Scheduler:
         stamp = dt.datetime.fromtimestamp(time.time()).strftime("%H:%M:%S")
         print(f"[{stamp}] {message}", flush=True)
 
+    def priority(self, run: dict) -> float:
+        """Order of the list: runs until the deadline first; then hours ("priority": "hours"; for a run of a chain,
+        the rest of its chain) or node-hours (phase C)."""
+        if run.get("until_deadline"):
+            return math.inf
+        later = [r for r in self.chain_runs[run["chain"]] if r["order"] >= run["order"]] if run.get("chain") else [run]
+        hours = sum(self.hours(r, self.equil(r, None if r is later[0] and not self.inherits(r) else "export"))
+                    for r in later)
+        return hours if self.plan.get("priority") == "hours" else hours * run["nodes"]
+
+    def inherits(self, run: dict) -> bool:
+        return bool(run.get("chain")) and run is not self.chain_runs[run["chain"]][0]
+
+    def eligible(self, run: dict) -> bool:
+        """A run of a chain starts once every earlier run of its chain has ended (or was dropped)."""
+        chain = run.get("chain")
+        if not chain:
+            return True
+        return chain not in self.chain_busy and all(r["order"] >= run["order"] for r in self.pending
+                                                    if r.get("chain") == chain)
+
+    def external(self, path: str) -> str:
+        """A directory of another campaign: absolute, or relative to $SCRATCH/neoqcd_bprod."""
+        return path if os.path.isabs(path) else str(self.scratch_dir.parent / path)
+
     def equil(self, run: dict, init) -> int:
+        if "equil" in run:
+            return int(run["equil"])
         if init is not None:
             return int(self.args.equil_inherited if self.args.equil_inherited is not None else self.plan["equil_inherited"])
         if self.args.equil_first is not None:
@@ -143,6 +208,11 @@ class Scheduler:
 
     def paths(self, run: dict) -> dict:
         name = run["name"]
+        if run.get("resume_campaign"):  # a stopped run of another campaign continues in its own directories
+            other = run["resume_campaign"]
+            return {"out": self.campaign_dir.parent / other / name, "resume": self.scratch_dir.parent / other / "resume" / name,
+                    "export": self.scratch_dir / "exports" / name, "log": self.campaign_dir / "logs" / f"{name}.out",
+                    "meta": self.campaign_dir / name / "bprod_run.json"}
         return {"out": self.campaign_dir / name, "resume": self.scratch_dir / "resume" / name,
                 "export": self.scratch_dir / "exports" / name, "log": self.campaign_dir / "logs" / f"{name}.out",
                 "meta": self.campaign_dir / name / "bprod_run.json"}
@@ -166,7 +236,16 @@ class Scheduler:
     def choose(self, run: dict) -> tuple[list, str | None]:
         """Nodes for the run (most recently freed first) and the export it starts from."""
         usable = [n for n in reversed(self.free) if n not in self.bad]
+        if run.get("avoid"):  # a run tried again: the nodes it failed on last
+            usable = [n for n in usable if n not in run["avoid"]] + [n for n in usable if n in run["avoid"]]
+        elif run.get("chain") in self.chain_nodes:  # the next run of a chain: the nodes of the one before it
+            last = self.chain_nodes[run["chain"]]
+            usable = [n for n in usable if n in last] + [n for n in usable if n not in last]
         nodes = usable[: run["nodes"]]
+        if run.get("chain"):  # the export of the run before it in the chain; the first run starts cold
+            return nodes, (self.chain_export.get(run["chain"]) if self.inherits(run) else None)
+        if run.get("init_from"):
+            return nodes, self.external(run["init_from"])
         init = None
         for n in nodes:
             if n in self.export_of:
@@ -182,11 +261,14 @@ class Scheduler:
         algo, flow = algorithm_flags(run)
         h = 1 if run["h"] is None else run["h"]
         thermal = int(self.args.thermal_steps if self.args.thermal_steps is not None else self.plan["thermal_steps"])
+        thermal = int(run.get("thermal", thermal))
         if extension:  # the chains continue: no sweeps without swaps, no resume checkpoint, until the deadline
             thermal, flags, keep = 0, [f for f in RUN_FLAGS if f != "--save-resume"], []
+        elif run.get("until_deadline") and not resume:  # no resume checkpoint (7.5 GB per rung): the export stays
+            flags, keep = [f for f in RUN_FLAGS if f != "--save-resume"], []
         else:
             flags, keep = RUN_FLAGS, ["--resume-dir", str(p["resume"])]
-        argv = [*GEOMETRY, "--thermal-steps", str(thermal), *algo, *flags,
+        argv = [*geometry(run), "--thermal-steps", str(thermal), *algo, *flags,
                 "--parameter-ladder", run["ladder"], "--protocol-patch-halfsize", str(h),
                 "--steps", str(equil + run["steps_target"]), "--max-run-minutes", f"{minutes:.1f}",
                 *keep, "--export-cfgs", str(p["export"]),
@@ -198,11 +280,12 @@ class Scheduler:
         elif init is not None:
             argv += ["--init-cfgs-from", str(init)]
         self.port += 1
-        nproc = 3 if run["n_rep"] in (3, 6) else 4
+        procs = " ".join(str(k) for k in procs_per_node(run["n_rep"], len(nodes)))
         node_list = " ".join(nodes)
         torchrun = (f"NODES={shlex.quote(node_list)}; i=0; for n in $NODES; do [ \"$n\" = \"$(hostname -s)\" ] && break; "
-                    f"i=$((i+1)); done; exec python -m torch.distributed.run --nnodes={len(nodes)} --node_rank=$i "
-                    f"--nproc_per_node={nproc} --rdzv_id={self.job}_{run['name']} --rdzv_backend=c10d "
+                    f"i=$((i+1)); done; set -- {procs}; shift $i; "
+                    f"exec python -m torch.distributed.run --nnodes={len(nodes)} --node_rank=$i "
+                    f"--nproc_per_node=$1 --rdzv_id={self.job}_{run['name']} --rdzv_backend=c10d "
                     f"--rdzv_endpoint={nodes[0]}:{self.port} main/main_pt_obc.py {shlex.join(argv)}")
         return ["srun", f"--nodes={len(nodes)}", f"--ntasks={len(nodes)}", "--ntasks-per-node=1",
                 f"--nodelist={','.join(nodes)}", "--cpus-per-task=32", "--gpus-per-node=4", "--mem=0",
@@ -218,8 +301,8 @@ class Scheduler:
                 continue
             if not self.args.dry_run:
                 target.parent.mkdir(parents=True, exist_ok=True)
-            cmd = [sys.executable, "main/convert_cnf_to_smearing_flow.py", "neorex", FIELD[flow], str(target), "--",
-                   *GEOMETRY, *algo]
+            cmd = [sys.executable, "main/convert_cnf_to_smearing_flow.py", "neorex", run.get("field") or FIELD[flow],
+                   str(target), "--", *geometry(run), *algo]
             self.log(f"convert {target.name}")
             jobs[target] = None
             if not self.args.dry_run:
@@ -232,16 +315,31 @@ class Scheduler:
                 raise RuntimeError(f"conversion of {target.name} failed:\n{err.decode()[-2000:]}")
 
     def launch(self, run: dict) -> bool:
-        state, saved = self.status(run)
+        if run.get("resume_campaign"):
+            p = self.paths(run)
+            if self.args.dry_run or (p["resume"] / "latest.json").is_file():
+                return self.start(run, resume=True)
+            fallback = {k: v for k, v in run.items() if k not in ("resume_campaign", "fallback")}
+            fallback.update(run.get("fallback", {}))
+            self.log(f"{run['name']}: no resume checkpoint in {p['resume']}, starts as {fallback['name']}")
+            run = fallback
+        return self.start(run)
+
+    def start(self, run: dict, resume: bool = False) -> bool:
+        state, saved = ("stopped", {"equil_steps": 0}) if resume else self.status(run)
         if state == "done":
             self.log(f"skip {run['name']}: done")
+            if run.get("chain") and (self.paths(run)["export"] / "DONE").is_file():
+                self.chain_export[run["chain"]] = str(self.paths(run)["export"])
+                self.chain_started.add(run["chain"])
             return True
         nodes, init = self.choose(run)
         resume = state == "stopped"
         equil = saved["equil_steps"] if resume else self.equil(run, init)
         left_h = (self.deadline - self.now()) / 3600
-        need_h = self.hours(run, equil)
-        if left_h < min(need_h, MIN_START_HOURS):
+        need_h = left_h if run.get("until_deadline") else self.hours(run, equil)
+        fits = need_h <= left_h if self.plan.get("start_only_if_fits") else left_h >= min(need_h, MIN_START_HOURS)
+        if not fits:
             self.too_late.append(run["name"])
             return False
         minutes = left_h * 60
@@ -249,7 +347,9 @@ class Scheduler:
         if not self.args.dry_run:
             p["out"].mkdir(parents=True, exist_ok=True)
             p["log"].parent.mkdir(parents=True, exist_ok=True)
-        if not resume and not self.args.dry_run:
+        if not self.args.dry_run:
+            p["meta"].parent.mkdir(parents=True, exist_ok=True)
+        if (not resume or run.get("resume_campaign")) and not self.args.dry_run:
             p["meta"].write_text(json.dumps({"equil_steps": equil, "steps_target": run["steps_target"],
                                               "steps_total": equil + run["steps_target"], "init_cfgs_from": init,
                                               "run": run}, indent=1) + "\n")
@@ -264,6 +364,10 @@ class Scheduler:
         for n in nodes:
             self.free.remove(n)
         self.running[run["name"]] = record
+        if run.get("chain"):
+            self.chain_busy.add(run["chain"])
+            self.chain_started.add(run["chain"])
+            self.chain_nodes[run["chain"]] = list(nodes)
         how = "resume" if resume else (f"init from {Path(init).name}" if init else "cold")
         self.log(f"start {run['name']} on {','.join(nodes)} ({how}, equil {equil}, {minutes:.0f} min left, "
                  f"predicted {need_h:.1f} h)")
@@ -332,6 +436,10 @@ class Scheduler:
             for n in rec["nodes"]:
                 self.export_of[n] = str(p["export"])
             self.pool.append(str(p["export"]))
+            if run.get("chain"):
+                self.chain_export[run["chain"]] = str(p["export"])
+        if run.get("chain"):
+            self.chain_busy.discard(run["chain"])
         complete = code == 0 and exported and steps >= rec["equil"] + run["steps_target"]
         if complete and not rec.get("extension"):
             self.extendable.append((run, str(p["export"])))
@@ -344,6 +452,20 @@ class Scheduler:
                 if self.failures[n] >= 2:
                     self.bad.add(n)
                     self.log(f"node {n} excluded after {self.failures[n]} failed runs")
+            #    __
+            # <(o )___   phase C lost res_n4_K5_h1 to a failing node: one more try elsewhere
+            #  ( ._> /
+            #   `---'
+            base = run.get("retry_of", run["name"])
+            if not rec.get("extension") and not run.get("resume_campaign") and base not in self.retried:
+                # once more on other nodes (phase C lost res_n4_K5_h1 to a failing node), in its own directory
+                self.retried.add(base)
+                again = dict(run, name=f"{base}_r2", retry_of=base, avoid=list(rec["nodes"]))
+                self.pending.append(again)
+                if again.get("chain"):
+                    self.chain_runs[again["chain"]] = [again if r is run else r for r in self.chain_runs[again["chain"]]]
+                self.pending.sort(key=self.priority, reverse=True)
+                self.log(f"{run['name']} failed: tried again as {again['name']}")
         self.free.extend(n for n in rec["nodes"] if n not in self.bad)
         elapsed = (self.now() - rec["start"]) / 3600
         self.log(f"end {name}: exit {code}, {steps} steps, {elapsed:.2f} h, export {'yes' if exported else 'no'}")
@@ -376,8 +498,11 @@ class Scheduler:
             started = True
             while started:
                 started = False
-                for run in list(self.pending):
+                # runs of chains already under way first, on the nodes their last run freed (stable sort)
+                for run in sorted(self.pending, key=lambda r: r.get("chain") not in self.chain_started):
                     usable = [n for n in self.free if n not in self.bad]
+                    if not self.eligible(run):
+                        continue
                     if run["nodes"] <= len(usable) and self.launch(run):
                         self.pending.remove(run)
                         started = True
@@ -387,7 +512,7 @@ class Scheduler:
                 self.skipped = getattr(self, "skipped", []) + self.too_late
                 self.pending = [r for r in self.pending if r["name"] not in self.too_late]
                 self.too_late = []
-            while not self.pending and self.launch_extension():
+            while not self.pending and self.plan.get("extensions", True) and self.launch_extension():
                 pass
             self.save_state()
             if not self.running:
@@ -436,6 +561,8 @@ def main(argv=None) -> int:
     parser.add_argument("--equil-first", type=int, default=None)
     parser.add_argument("--equil-inherited", type=int, default=None)
     parser.add_argument("--thermal-steps", type=int, default=None)
+    parser.add_argument("--rehearsal", action="store_true",
+                        help="tests: drop init_from, resume_campaign and until_deadline (cold runs of --steps)")
     parser.add_argument("--min-extension-hours", type=float, default=0.5,
                         help="once every run has started, free nodes continue completed runs if this much time is left")
     parser.add_argument("--dry-run", action="store_true", help="simulate the runs with their predicted times")
