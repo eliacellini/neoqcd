@@ -509,6 +509,9 @@ driver.
 - **What to do first:** items 1 and 2 together [measured], with a few lines of change plus the
   per-sample freeze. At 1e-7 they give 1.42× at 8^4 B16, 1.55× at 16^4 B1 and 2.24× at
   16^4 B16.
+- **Done (5 December):** items 1 and 2 are implemented (`--force-guess zero --force-tol 1e-7
+  [--precision mixed]`, freeze included; `doc/fermions.md` §5b, "Force solves"); with the freeze
+  they measure 1.26× / 1.35× at 8^4 B16 and 1.39× / 2.18× at 16^4 B16.
 - **Next, at ≥ 16^4:** item 7, once its terms are fused. Its loop gain should roughly multiply
   with items 1-2, but that was not measured.
 - Items 6, 8 and 9 should wait for lighter quarks (κ closer to κ_c, much larger condition

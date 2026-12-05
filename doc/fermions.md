@@ -593,8 +593,9 @@ draws, action and force to the solver tolerance, computed differently:
   links gathered once per configuration with the boundary phase absorbed, colour product
   `matmul`, `broadcast` or `broadcast_sum` (`auto` = `broadcast_sum` on CUDA, `matmul` on CPU).
   complex128 or complex64 (`to(dtype)`; an upcast re-gathers from the complex128 links).
-- `lean_cg`: CG with a host convergence check every `check_every` iterations and no per-sample
-  masking; returns the true residual and restarts from r = b − A x if a sample's true residual is
+- `lean_cg`: CG with a host convergence check every `check_every` iterations, by default without
+  per-sample masking (`freeze=True`: a sample converged at a check stops moving; "Force solves"
+  below); returns the true residual and restarts from r = b − A x if a sample's true residual is
   above 10 max(tol, 1e3 ε) at exit (bounded by `max_iter`, stops at a true-residual floor).
 - `mixed_precision_cg`: defect correction, complex64 inner CG, complex128 residuals; stops on
   convergence, on stagnation (true residual not halved in an outer step) or when the total inner
@@ -843,9 +844,9 @@ is opt-in everywhere and tested for equality against them (`test_fermions_fast`,
 `test_fermions_fast_action`).
 
 - `main_hmc.py --fast`: `FastTwoFlavourHamiltonian`. The solver path is in the resume key
-  (`solver_key`: `--fast` and with it `--precision`, `--colour-product`, `--check-every`, and
-  `--inner-tol`/`--max-outer` with mixed precision), so a run resumes only with the settings it
-  started with. Checkpoints from before 20 November take these settings from the run_meta.json
+  (`solver_key`: `--fast` and with it `--precision`, `--colour-product`, `--check-every`,
+  `--inner-tol`/`--max-outer` with mixed precision, and `--force-guess`/`--force-tol` when given),
+  so a run resumes only with the settings it started with. Checkpoints from before 20 November take these settings from the run_meta.json
   written with them (else the defaults, i.e. the reference path), with one log line.
 - `QCDAction(..., fast=True, precision=..., colour_product=..., check_every=..., inner_tol=...,
   max_outer=...)` (Wilson only; ValueError for staggered, and for fast-only options without
@@ -874,15 +875,62 @@ is opt-in everywhere and tested for equality against them (`test_fermions_fast`,
 - Measured on the CPU (2D 4×4 SU(3), tight tolerances): fast and reference runs give the same
   accept/swap decisions and works, actions, swap tables and observables within 1e-8.
 
+**Force solves: zero guess, own tolerance, per-sample freeze** (opt-in; defaults unchanged,
+bitwise). `FastTwoFlavourWilson(force_guess="last"|"zero", force_tol=None, freeze=None)`, also
+through `QCDAction(fast=True, ...)`, the fused terms and `--force-guess zero --force-tol T` in
+`main_hmc.py` (plain HMC; not with `--kappa-heavy` or `--dd-blocks`), `main_snf_fermions.py` and
+`main_rex_fermions.py` (resume keys: only when given).
+
+- `force_guess="zero"`: every force solve starts from zero, so the force is a fixed function of
+  (U, φ) and the MD is reversible to rounding at any force tolerance: HMC stays exact with a
+  loose `force_tol`, which only shifts dH. `force_tol` (default `solver_tol`) applies to the force
+  solves only; the action (Metropolis) solves keep `action_tol` and the last solution as guess.
+  `solver_tol` is left alone because the default `action_tol` and the PG loss read it.
+- `freeze` (default: on with the zero guess): `lean_cg(freeze=True)` in every solve of the term,
+  the complex64 inner solves included. A converged sample enters the iteration with |r|² = 0, so
+  α = β = 0 and its x and r stay bitwise (no kernel change: the fused CG step gets the masked
+  |r|²). Each configuration's solution, force and action are then those of the configuration
+  run alone (to the rounding of the batched reductions), so a per-replica Metropolis step in a
+  batch (HMC chains, REX replicas) is exact. Batch 1: bitwise as without the freeze. Batch > 1:
+  samples converged before the slowest stop at their own first converged check instead of
+  iterating on (their solution moves at the tolerance level); the loop count is unchanged;
+  restarts move only the offending samples; samples can still interact only when a solve ends
+  unconverged (shared `max_iter`, `max_restarts`, stagnation rule; with mixed precision the
+  inner budget and `max_outer`). Without the freeze a sample's solution depends on the batch,
+  so per-replica accept/reject with a zero guess is exact only for the batch as a whole.
+- Tests (`test_fermions_force_solve_options`, torch / fused CPU / CUDA, double and mixed):
+  batch vs alone bitwise (0.0) with zero guess and freeze, 6e-10 without; reversibility at force
+  tolerance 1e-7: 3e-15 with zero guess, ~1e-9 with the last guess; one trajectory: |ΔdH| vs
+  production < 1e-6 at 1e-7 (4D 6×4³, 2 configurations).
+- Measured on an A100 (8^4, β 5.6, κ 0.153, batch 16 from the thermalised w8f configurations, τ 1,
+  10 × 4 steps, `--fast --kernel cuda --md-kernels all`; jobs 66244449 + 66247143, 500
+  trajectories each; plaquette reference 0.56626(14)):
+
+  | variant | s/traj | acceptance | ⟨e^−dH⟩ | plaquette |
+  |---|---|---|---|---|
+  | production (last, 1e-10) | 1.232 | 0.9483(25) | 1.0003(15) | 0.56584(14) |
+  | `--force-guess zero --force-tol 1e-7` | 1.000 (1.23×) | 0.9493(25) | 0.9997(15) | 0.56593(11) |
+  | the same + `--precision mixed` | 0.967 (1.27×) | 0.9518(24) | 1.0021(15) | 0.56601(11) |
+
+  The three runs agree (≤ 0.9σ); all start from the same configurations and sit 1.4-2.1σ below
+  the reference, production included. Trajectory timing in the profile harness (same job,
+  `profile_solver_fermions.py --sections combo`, zero guess from outside = no freeze vs
+  `--combo-native` = freeze): 8^4 B16 production 1.19 s, zero 1e-7 0.941 → 0.946 s, zero 1e-7
+  mixed 0.842 → 0.884 s (the freeze costs 0.5% and 5%: with mixed precision it adds 4% inner
+  loops, because early samples no longer over-solve in the first outer step); 16^4 B16 (w8f
+  tiled 2^4, freeze on): production 19.54 s, zero 1e-7 14.06 s (1.39×), mixed last 11.95 s
+  (1.64×), zero 1e-7 mixed 8.95 s (2.18×), |ΔdH| vs production ≤ 7e-4 (dH rms ~0.7).
+  Validation job: `job/debug_force_solves_fermions.sh`.
+
 **Limits.**
 
 - Cost columns of the SNF/REX drivers (`solves`, `cg_iter`) are the same counters on both paths;
   with `--precision mixed` `cg_iter` counts complex64 inner iterations, not the outer complex128
   applications (only `main_hmc.py` reports the real mixed cost).
-- Without per-sample masking every sample of the batch iterates until the slowest has
-  converged, so a sample's solution depends on the batch composition at the level of the solver
-  tolerance: chains are not bit-reproducible across batch sizes. Resume is bitwise at a fixed
-  batch (same device and thread count).
+- Without per-sample masking (the default) every sample of the batch iterates until the slowest
+  has converged, so a sample's solution depends on the batch composition at the level of the
+  solver tolerance: chains are not bit-reproducible across batch sizes (with the freeze they are,
+  to rounding). Resume is bitwise at a fixed batch (same device and thread count).
 
 **Convergence policy** (reference and fast terms, and their subclasses). After every solve the
 true relative residual is compared with 10 max(tol, 1e3 ε) (the slack of the Hasenbusch heavy
