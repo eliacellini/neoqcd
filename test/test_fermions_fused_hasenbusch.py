@@ -207,6 +207,58 @@ class _TermEquality(_Target):
         self.assertEqual(op.link_layout, "site")
         self.assertAlmostEqual(op.kappa.item(), 0.10)
 
+    def test_light_solves_run_the_cg_step_and_report_it(self):
+        """Every light solve of the ratio term (action, force, force_kick) runs its iterations through
+        the fused CG step (its call count grows), each force call is counted once, and cg_kernel_used
+        says whether the last solve ran an iteration there: with reuse_guess the force solve after the
+        action solve at the same links starts converged (guess at action_tol 1e-13, force tolerance
+        1e-12), runs none and reports "torch"."""
+        geo = G46
+        U = self.dev(links(geo, 2, 71))
+        U2 = self.dev(moved(links(geo, 2, 71), 72))
+        U3 = self.dev(moved(links(geo, 2, 71), 74))
+        fused = FusedRatioWilsonTerm(0.13, 0.09, geo, solver_tol=1e-12, action_tol=1e-13, reuse_guess=True,
+                                     **self.fused_kw())
+        fused.refresh(U, self.gen(73))
+        #    __
+        # <(o )___   counts the calls, not the claims
+        #  ( ._> /
+        #   `---'
+        step = fused._cg_steps[str(U.device)]
+        calls = step.calls
+        self.assertGreater(calls, 0)  # the heavy solve of the heat bath
+        fused.action(U2)
+        self.assertGreater(step.calls, calls)
+        self.assertEqual(fused.cg_kernel_used, self.target)
+        calls, forces = step.calls, fused.stats["force_calls"]
+        F = fused.force(U2)
+        self.assertEqual(step.calls, calls)  # converged guess: no iteration
+        self.assertEqual(fused.cg_kernel_used, "torch")
+        self.assertEqual(fused.stats["force_calls"], forces + 1)
+        self.assertTrue(bool(torch.isfinite(F).all()))
+        fused.force(U3)
+        self.assertGreater(step.calls, calls)
+        self.assertEqual(fused.cg_kernel_used, self.target)
+        calls = step.calls
+        fused.force_kick(U2, self.dev(momenta(geo, 2, 75)), 0.5)
+        self.assertGreater(step.calls, calls)
+        self.assertEqual((fused.cg_kernel_used, fused.stats["force_calls"]), (self.target, forces + 3))
+
+    def test_force_kernel_after_a_torch_hop(self):
+        """The force kernel with a hop that is not compiled (kernel "loop": Y = X - kappa^2 H W in torch,
+        the other branch of _force_fields) gives the fast term's force."""
+        geo = G46
+        U = self.dev(links(geo, 2, 61))
+        U2 = self.dev(moved(links(geo, 2, 61), 62))
+        kw = dict(solver_tol=1e-12, action_tol=1e-13, reuse_guess=False)
+        fast = FastRatioWilsonTerm(0.13, 0.09, geo, **kw)
+        fused = FusedRatioWilsonTerm(0.13, 0.09, geo, kernel="loop", md_target=self.target, md_strict=True, **kw)
+        for term in (fast, fused):
+            term.refresh(U, self.gen(63))
+        self.assertLess(rel(fused.force(U2), fast.force(U2)), 1e-9)
+        self.assertEqual(fused.force_kernel_used, self.target)
+        self.assertFalse(fused.operator(U2).compiled)
+
     def test_components_off_take_the_torch_paths(self):
         """Without md targets the terms run the torch force and CG (paths reported), equal to the fast terms."""
         geo = G46
@@ -278,14 +330,25 @@ class _HMCEquality(_Target):
                     self.assertEqual(path, self.target, name)
 
     def test_each_component_alone(self):
-        """Every MD component alone (nested layout, one trajectory) gives the fast trajectory to rounding."""
+        """Every MD component alone (nested layout, one trajectory) gives the fast trajectory to rounding,
+        and only that component runs on the target (the paths reported by the terms and the integrator)."""
         U0 = self.dev(links(G46, 2, 43))
         _, dH0, acc0 = _trajectories(self.fast_hmc("nested"), U0, self.gen(44), 1)
         for comp in M.MD_COMPONENTS:
             with self.subTest(component=comp):
-                _, dH1, acc1 = _trajectories(self.fused_hmc("nested", md_kernels=comp), U0, self.gen(44), 1)
+                hmc = self.fused_hmc("nested", md_kernels=comp)
+                _, dH1, acc1 = _trajectories(hmc, U0, self.gen(44), 1)
                 self.assertLess((dH1 - dH0).abs().max().item(), 1e-9)
                 self.assertTrue(torch.equal(acc1, acc0))
+                ham = hmc.hamiltonian
+                self.assertEqual(ham.md_hmc_target(), self.target if comp == "update" else None)
+                for owner, name, path in (("fermion_force", "ratio force", ham.ratio.force_kernel_used),
+                                          ("fermion_force", "heavy force", ham.heavy.force_kernel_used),
+                                          ("cg", "ratio cg", ham.ratio.cg_kernel_used),
+                                          ("cg", "heavy cg", ham.heavy.cg_kernel_used),
+                                          ("gauge_force", "gauge force", ham.gauge.kernel_used),
+                                          ("update", "update", hmc.kernel_used)):
+                    self.assertEqual(path, self.target if comp == owner else "torch", name)
 
     def test_reversibility(self):
         """Forward then backward (P -> -P) with every kernel, solves from zero at 1e-13: U and P return
@@ -439,6 +502,21 @@ class DriverTest(unittest.TestCase):
                         self.assertEqual(meta["run"]["md_kernels"]["target"], "cpu")
                     else:
                         self.assertIsNone(meta["run"]["md_kernels"])
+
+    def test_build_hamiltonian_passes_the_kernel_options(self):
+        """build_hamiltonian hands --kernel, --link-layout and the MD target of --md-kernels to both fused
+        fermion terms, the gauge term and the integrator target (nothing is compiled here)."""
+        geo = Geometry(2, 4, 4, 3)  # COMMON's lattice
+        args = MAIN.parse_args(COMMON + ["--kernel", "cpu", "--link-layout", "site", "--md-kernels", "all"])
+        for md_target in ("cpu", None):  # None: the MD library unavailable on an "auto" run
+            with self.subTest(md_target=md_target):
+                ham, fermion = MAIN.build_hamiltonian(args, geo, md_target=md_target)
+                self.assertIsInstance(ham, FusedMDHasenbuschHamiltonian)
+                self.assertEqual(fermion.terms, [ham.ratio, ham.heavy])
+                self.assertEqual((ham.md_hmc_target(), ham.gauge._choice.target), (md_target, md_target))
+                for term in (ham.ratio, ham.heavy):
+                    self.assertEqual((term.kernel, term.link_layout, term.strict), ("cpu", "site", True))
+                    self.assertEqual((term._force_choice.target, term._cg_choice.target), (md_target, md_target))
 
     def test_arguments_and_resume_key(self):
         """--kernel with --kappa-heavy parses now; the components are in the resume key: a run resumes
