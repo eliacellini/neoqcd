@@ -39,3 +39,10 @@ from neoqcd.ladder import (  # noqa: F401
     thermodynamic_length,
     validate_ladder,
 )
+
+
+def topological_charge(cfgs, cooling_steps=60, use_kernels=True, emulate=False):
+    """`neoqcd.topology.topological_charge` (Wilson cooling, then the clover charge; (B,) float64),
+    imported on first use: that module loads the gauge kernels of neoqcd.fused."""
+    from neoqcd.topology import topological_charge as charge
+    return charge(cfgs, cooling_steps=cooling_steps, use_kernels=use_kernels, emulate=emulate)

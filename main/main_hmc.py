@@ -169,6 +169,12 @@ So are the CG settings of every path (`solve_key`, entry "solves" since 5 Decemb
 the action tolerance in use and --no-reuse-guess (older checkpoints: from their run_meta.json, else
 the defaults, with one log line). A refused resume names every differing setting. The integrator
 (--tau, --n-steps, the substeps, --integrator) is not in the key: it may change between segments.
+
+Time limit: --max-minutes M (default none) stops the run before a trajectory that would end more
+than M minutes after the start of the process, the estimate being the longest trajectory of this
+process (at least one trajectory always runs); the final checkpoint, run_meta.json (with "run"
+"time_limit" and "finished": false) and observables.npz are then written as at a normal end, and
+--resume continues the run. Not in the resume key; without it the run is as before.
 """
 
 from __future__ import annotations
@@ -343,6 +349,10 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--n-traj", type=int, default=100, help="Measured trajectories after thermalisation.")
     p.add_argument("--meas-every", type=int, default=1, help="Exact log det and progress line every k trajectories.")
     p.add_argument("--checkpoint-every", type=int, default=50, help="Checkpoint every k trajectories (0: end only).")
+    p.add_argument("--max-minutes", type=float, default=None,
+                   help="Stop before a trajectory that would end more than this many minutes after the start of the "
+                        "process (estimate: the longest trajectory so far) and write the final checkpoint "
+                        "(module doc, Time limit). Default: no limit.")
     p.add_argument("--seed", type=int, default=1234)
     p.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
     p.add_argument("--out", type=str, default=None, help="Output directory (default output/hmc_fermions/<name>).")
@@ -521,6 +531,8 @@ def validate_args(args):
         raise SystemExit("--N must be 2 or 3")
     if args.therm < 0 or args.n_traj < 0 or args.checkpoint_every < 0:
         raise SystemExit("--therm, --n-traj, --checkpoint-every must be >= 0")
+    if args.max_minutes is not None and not args.max_minutes > 0:
+        raise SystemExit("--max-minutes must be > 0")
     if args.fermions != "none" and (args.T % 2 or args.L % 2):
         raise SystemExit("even-odd pseudofermions need even T and L")
     if args.exact_logdet and args.fermions == "none":
@@ -1378,6 +1390,7 @@ def _log(args, *msg):
 
 
 def main(argv=None):
+    t_process = time.perf_counter()  # --max-minutes counts from here
     args = parse_args(argv)
     device = choose_device(args.device)
     geometry = Geometry(args.D, args.T, args.L, args.N)
@@ -1582,7 +1595,15 @@ def main(argv=None):
         _log(args, f"DD-HMC blocks {dd['blocks']} ({dd['n_blocks']} per direction), translation {dd['translation']}, "
                    f"active-link fraction {dd['active_fraction']:.4f}, steps Schur {args.n_steps} x block "
                    f"{args.n_block_substeps} x gauge {args.n_gauge_substeps}")
+    longest = None  # wall time of the longest trajectory of this process (--max-minutes)
     while traj_done < total:
+        if (args.max_minutes is not None and longest is not None
+                and time.perf_counter() - t_process + longest > 60.0 * args.max_minutes):
+            run_info["time_limit"] = {"max_minutes": args.max_minutes, "stopped_at_trajectory": traj_done,
+                                      "longest_trajectory_s": longest}
+            _log(args, f"--max-minutes {args.max_minutes:g}: stopping at trajectory {traj_done} of {total} "
+                       f"(longest trajectory {longest:.2f} s)")
+            break
         if fermion is not None:
             s0 = dict(fermion.stats)
             per_sample0 = s0["cg_iterations_per_sample"]
@@ -1593,6 +1614,7 @@ def main(argv=None):
         U, accepted, dH, stats = update(U, generator)
         _sync(device)
         wall = time.perf_counter() - t0
+        longest = wall if longest is None else max(longest, wall)
 
         if fermion is not None:
             solves = fermion.stats["solves"] - s0["solves"]
