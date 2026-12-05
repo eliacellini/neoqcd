@@ -285,6 +285,7 @@ Hasenbusch and staggered-action files (their times not yet measured), all passin
 | `main_hmc_clover` | `--csw` refusals, `--csw 0` = Wilson bitwise, a clover run = `CloverHamiltonian` by hand, c_sw in the resume key, `--exact-logdet` on 2^4 | – |
 | `rhmc` | multishift CG against CG and dense solves, certified rational approximations (Zolotarev, Remez, small masses), r(M)φ against the dense matrix function, γ = 1 against the unrooted term, refresh distribution, ⟨e^{−ΔS_pf}⟩ = (det ratio)^γ, force against finite differences and autograd (rational and exact x^{−g}), reversibility, ΔH ∝ ε², RHMC against `ExactRootedMetropolis` (2D), the `_solve` hook and `approximation_info`; CUDA twins (multishift, heat bath, action, force, trajectory) | – |
 | `main_hmc_rhmc` | `--staggered-flavours` (2D, N_f = 1): outputs and run.rhmc, first trajectory = library RHMC, bitwise resume, resume key, argument checks (`--md-kernels` refused), unrooted run unchanged, CUDA run | – |
+| `rhmc_exact4d` | the 4D RHMC as the validation job builds it, and the job's exact-determinant reference, against the dense 384 × 384 M_ee on 4^4 at am = 0.05 and 0.1 (§5g, "Exact tests"): spectrum, action, heat-bath map on the unit vectors, refresh and moments of η, noise-averaged force = determinant force, the reference's action, force and reversibility, one RHMC trajectory with dense ΔH; 4^4 heat bath and force on CUDA or with `NEOQCD_SLOW=1`; `NEOQCD_RHMC_EXACT_LINKS` runs it on saved links | 2.3 min of CPU classes (one thread, Leonardo node) |
 | `main_snf_rex` | NE-MCMC in κ, SNF in bc with training and resume, interrupted SNF resumes identically, residual layers, REX outputs and resume (outputs only, not physics) | 7s |
 | `snf_residual` | residual layers: options and conditioning; SU(3) output, dlogJ = dense Haar log-Jacobian (static/hyper × n_pt 0, 1, 2 × mod 2, 4 in 2D, n_pt 1 in 4D 2^4), exact identity at zero step; dS_pf/dθ vs FD and dense solve, nonzero gradient at the identity; bookkeeping (κ, β, bc), identity layers = NE-MCMC, Jarzynski in κ; driver training, resume, architecture check of `--load-flow` | 50s |
 | `snf_function` | `PseudofermionAction` dispatch by exact type (every supported and refused term class, the fast Hasenbusch ratio term refused), fast staggered value and gradient against the reference (weights, (B,) mass, through a signed layer), `create_graph=True` raises, the forward solve at action_tol (not solver_tol) | 2s |
@@ -2195,15 +2196,25 @@ of the 14 November Wilson comparison, used read-only).
 β = 5.2, conservative errors:
 - am = 0.1: validated. P, log det M_ee and ψ̄ψ agree within 0.6σ, at a precision of 0.065%
   (P), 0.21% (log det) and 0.15% (ψ̄ψ).
-- am = 0.05: not settled. The first four jobs gave P −7.2(3.6)e-4 (−2.0σ) below the exact HMC.
-  With about 4× the statistics on both sides (part E: the exact chain at 4390 trajectories, the
-  RHMC at 1113 measured trajectories in five groups, 128 chains each), P differs by
-  −4.3(1.8)e-4 (−2.4σ, precision 0.039%), log det by −2.4σ and ψ̄ψ by +2.4σ: one deviation seen
-  in three correlated observables. Its size halved with its error, so it neither went away nor
-  grew beyond 3σ. It is either a 2.4σ fluctuation (two-sided p ≈ 2%) or a bias of about 4e-4
-  (0.09% of P). The new data alone, independent of the old, give −3.5(2.1)e-4 (−1.7σ).
-  ⟨e^{−ΔH}⟩ is 1 on both sides (exact 1.00003(2), RHMC 1.00003(6)). No code was debugged or
-  changed. About 3× more data on both sides would separate the two readings at 4σ (open, §6).
+- am = 0.05: every exact test passes, so the remaining −2.4σ is most likely a fluctuation; the
+  statistics alone do not decide it yet.
+  - Exact tests (below, job 66379910): every ingredient the exactness of the RHMC rests on agrees
+    with the dense 384 × 384 M_ee on 4^4 at am = 0.05 and 0.1, on 8 thermalised fields of the
+    exact and RHMC chains and 5 hot or short-thermalised ones. The heat-bath covariance times the
+    Metropolis r_S is 1 to 7e-12, the action is exact to 1e-13, the noise-averaged force equals
+    the determinant force to 2e-10, and the ΔH of a driver trajectory equals the dense one to
+    1.5e-11. The reference passes the same tests: action, force, conventions, reversibility.
+  - Statistics: with all data (the exact chain at 4390 trajectories, the RHMC at 1113 measured
+    trajectories in five groups, 128 chains each), P differs by −4.1(1.8)e-4 (bootstrap over
+    chains, −2.35σ; −4.3(1.8)e-4 with the conservative errors), log det by −2.4σ and ψ̄ψ by
+    +2.4σ: one deviation seen in three correlated observables. Its size halved with its error,
+    so it neither went away nor grew beyond 3σ. The new data alone, independent of the old,
+    give −3.5(2.1)e-4 (−1.7σ). Paired with the exact chain over the same trajectories, the three
+    groups started from its links give −0.8(3.1)e-4 (−0.3σ). This is compatible with 0 and
+    with −4e-4.
+  - ⟨e^{−ΔH}⟩ is 1 on both sides (exact 1.00003(2), RHMC 1.00003(6)). No code was changed.
+  - About 3× the present data on both sides, about 8 more four-GPU debug jobs, would put a 4e-4
+    bias at 4σ or exclude it at 4σ (open, §6).
 - Diagnostics: ⟨e^{−ΔH}⟩ = 1 within 1.5e-4, dH rms ∝ h² for Omelyan and leapfrog, and
   reversibility to rounding (the multishift CG starts from zero).
 - Approximation accuracy: degrees cut to about half (errors 1e-7 instead of 1e-12) give no
@@ -2213,7 +2224,7 @@ of the 14 November Wilson comparison, used read-only).
 
 No bug was found in `rhmc.py` or `rational.py`. Measured on 2026-12-05 on A100s (Leonardo, debug
 QOS), jobs 66271444, 66274469, 66277082 and 66280929; the am = 0.05 point was extended (part E) in
-jobs 66363491, 66366495, 66369424 and 66373420.
+jobs 66363491, 66366495, 66369424 and 66373420; the exact tests ran in job 66379910.
 
 **What is simulated** (`rhmc.py`, `rational.py`, `solver.multishift_cg`).
 - The weight is det(M_ee)^γ with γ = N_f/2^{D/2}: γ = 1/2 for N_f = 2 in 4D. M_ee = m² − K_eo K_oe =
@@ -2276,6 +2287,56 @@ jobs 66363491, 66366495, 66369424 and 66373420.
 - 801 trajectories at am = 0.1, and 832 + 199 + 253 + 1032 + 1036 + 1038 = 4390 at am = 0.05
   (continued in the fourth job and in the four jobs of part E). 1.3 s per trajectory, acceptance
   0.997 and 0.9955, dH rms 0.008 and 0.011.
+
+**Exact tests at 4^4** (`test/test_fermions_rhmc_exact4d.py`; job 66379910, 2026-12-05).
+- What is compared. The RHMC term is built as the validation job builds it: the job's
+  `rhmc_hamiltonian`, i.e. `main_hmc.build_hamiltonian` with `--staggered-flavours 2` and the
+  default approximations and tolerances. The reference objects (`ExactDetTerm`, `dense_M`,
+  `exact_observables`, the exact HMC's Hamiltonian) are the job's own code, imported from its
+  heredoc, so the reference is tested as it ran. M_ee is built by applying the RHMC term's
+  operator to the 384 unit vectors and is diagonalised in float64.
+- Fields. Ten fields on the A100 (`NEOQCD_RHMC_EXACT_LINKS`), each at both masses: fields 0 and 64
+  of the last links of the exact chain and of the cold RHMC chain at am = 0.05 and at am = 0.1,
+  and two Haar-random fields. The unit tests add a Haar field and two short-thermalised ones
+  (P = 0.452 and 0.471) generated inside the test. Every check passes. The table gives the worst
+  value over the ten fields; the unit-test fields give the same orders of magnitude.
+
+| check | am = 0.05 | am = 0.1 | limit |
+|---|---|---|---|
+| spectrum: min (λ_min − m²), max (λ_max − m²) | 5.3e-6, 6.96 | 5.3e-6, 6.96 | ≥ 0, ≤ 16 |
+| dense M of the RHMC operator against the reference's `dense_M` (relative) | 6.7e-16 | 6.6e-16 | 1e-13 |
+| S_pf = φ†r_S(M)φ from `action` against φ†M^{−1/2}φ (8 Gaussian φ, relative) | 8.1e-14 | 4.8e-14 | 1e-10 |
+| \|Σ_i log(r_S(λ_i) λ_i^{1/2})\| (the bound b) | 4.4e-12 (1.7e-10) | 4.3e-12 (1.4e-10) | b |
+| max_i \|r_H(λ_i)² r_S(λ_i) − 1\| | 1.7e-13 | 1.4e-13 | 2e-12 |
+| R_H (the refresh path applied to the e_j) against M^{1/4} (Frobenius, relative) | 2.0e-12 | 1.9e-12 | 1e-10 |
+| R_H² and R_H R_H† against M^{1/2} | 3.9e-12, 3.8e-12 | 3.7e-12, 3.6e-12 | 1e-10 |
+| R_H R_H† R_S − 1 (heat-bath covariance times the Metropolis r_S) | 6.9e-12 | 5.7e-12 | 1e-10 |
+| refresh: φ − R_H η; S_pf at the refresh links − \|η\|² (relative) | 1.2e-12; 9.4e-13 | 1.2e-12; 5.9e-13 | 1e-10 |
+| Σ_j F[r_S](R_H e_j) against F_det (relative) | 1.8e-10 | 1.2e-10 | 1e-8 |
+| Σ_j F[r_F](R_H e_j), the MD force function, against F_det (relative) | 7.3e-7 | 4.3e-7 | 1e-5 |
+| S_det of the reference + ½ Σ_i log λ_i | 4.8e-13 | 1.8e-13 | 1e-9 |
+| F_det against the exact derivative −Re tr(K†M^{−1}dK); against a 4th-order difference | 2.6e-13; 2.7e-10 | 9.7e-13; 2.1e-9 | 1e-10; 1e-7 |
+| exact HMC (8 Omelyan steps, forward, flip, forward): max \|U₂ − U\|; \|ΔH_f + ΔH_b\| | 6.0e-15; 3.6e-12 | 6.1e-15; 3.7e-12 | 1e-11; 1e-9 |
+| one RHMC trajectory (`HMC.trajectory`, 16 / 12 steps): ΔH − dense ΔH (replayed draws) | 1.5e-11 | 1.1e-11 | 1e-8 |
+
+- Normalisations. η is circular complex Gaussian with density π^{−n} e^{−η†η} on the even sites
+  and zero on the odd ones. Over 24576 components per field (the CUDA generator of the runs),
+  ⟨|η|²⟩ − 1, ⟨η²⟩ and ⟨|η|⁴⟩ − 2 stay below 1.6e-2, 1.4e-2 and 8.6e-2, inside 5σ (3.2e-2, 4.5e-2,
+  0.14). A real η, or a variance of ½ or 2, would fail at once. Since E[ηη†] = 1, the Gaussian
+  average of the force is the sum Σ_j F(R_H e_j) over the 384 unit vectors, not their mean. Its
+  projection on F_det is 1.000000 at both masses, which pins the exponent ½, N_f and every factor
+  of 2.
+- Heat bath. Its error, 2e-12, comes from the multishift solves at 1e-12; the approximation r_H
+  contributes 2e-13, and with the solver at 1e-14 the total is 2.1e-13.
+- MD force function. r_F (error 6.5e-8) gives the force to 7e-7, because its derivative errs more
+  than its value (per eigenvalue up to 6.5e-6). This affects only the acceptance, not the weight.
+- Structure. Both Hamiltonians have the fermion term outside and the gauge term inside with 3
+  substeps, the same `WilsonGaugeAction` (equal to the last bit), β = 5.2, the same mass, exponent
+  ½, antiperiodic time and n_pf = 1.
+- Not repeated here: the RHMC's own reversibility (4e-12, see "Molecular dynamics").
+- Run times: `SpectrumActionTest` 39 s, `ReferenceTest` 74 s and `HeatbathForceSmallTest`
+  (2^3 × 4) 25 s on one CPU thread; `HeatbathForceTest` (4^4, 384 right-hand sides per solve) 86 s
+  on the A100 for all six (field, mass) pairs (`NEOQCD_SLOW=1`); `SavedLinksTest` 286 s.
 
 **Runs** (β = 5.2, 4^4; every run has 128 independent chains, τ = 1, Omelyan with 3 gauge
 substeps).
@@ -2355,6 +2416,43 @@ The history at am = 0.05:
   against the exact chain's last 3359 trajectories) give −3.5(2.1)e-4 (−1.7σ), with log det at
   −1.8σ and ψ̄ψ at +1.9σ.
 - As in §5e at the same mass, comparisons from about 100 trajectories are fragile here.
+
+**Bootstrap over chains and paired differences** (am = 0.05, all data: the exact chain after its
+cut, 4290 trajectories, and the five RHMC groups, 1113 measured trajectories, 128 chains each;
+cold cut 100, the other groups cut at 10).
+- Unweighted mean. Every measured (trajectory, chain) entry of the RHMC groups weighs the same.
+  The bootstrap draws the 128 chain indices, the same ones on both sides, because the groups
+  started from exact chain i descend from it. P: exact 0.46497(9), RHMC 0.46456(15), difference
+  −4.1(1.8)e-4 (−2.35σ); log det −0.28(12) (−2.4σ); ψ̄ψ +3.5(1.5)e-3 (+2.4σ). Drawing the two
+  sides independently gives the same error (−2.36σ), since their chain means are uncorrelated.
+  With the cold cut at 60: −3.6(1.7)e-4 (−2.1σ). This error comes from the spread of the chain
+  means, the larger of the two errors (see Errors). The per-group results match the list above
+  within 0.1σ. The am = 0.1 control gives +0.4(3.1)e-4 (+0.1σ).
+- Paired. Each RHMC chain i of a group started from the exact chain's links is compared with exact
+  chain i over the same trajectories after the branch point:
+  - from exact (exact trajectories 842-1141): −0.2(4.6)e-4;
+  - from exact 2 (1041-1254): −2.1(4.6)e-4;
+  - from exact 3 (1294-1439): −0.3(6.6)e-4;
+  - combined per chain (weights = measured trajectories): −0.8(3.1)e-4 (−0.3σ); log det
+    −0.04(21), ψ̄ψ +0.6(2.7)e-3.
+
+  The paired chain means are uncorrelated (|ρ| ≤ 0.05): after the cut an RHMC chain has lost its
+  correlation with its parent, so pairing removes no noise. The paired result differs from the
+  unpaired one mainly because the exact chain lies below its overall mean over trajectories
+  842-1439 (next item). It is compatible with 0 and with −4e-4, so it does not decide.
+- The exact chain by windows [100, 832), [832, 1284), [1284, 2316), [2316, 3352), [3352, 4390):
+  0.46529(22), 0.46475(25), 0.46486(18), 0.46493(16), 0.46500(19). χ² = 3.3 for 4 degrees of
+  freedom about the mean, so the reference is stable.
+- What would decide it. Per chain-trajectory, N × error² of P is 3.4e-3 (RHMC) and 4.0e-3
+  (exact). The cost per chain-trajectory is 0.118 GPU-s (RHMC, 384 chains in one process, 45.4 s
+  per trajectory) and 0.010 GPU-s (exact). An error of 1.0e-4 on the difference puts a 4.1e-4
+  bias at 4σ. At the cheapest split it needs about 2.9× the present data on both sides:
+  - about 280k more RHMC chain-trajectories (9 GPU-h);
+  - about 1.0M more exact chain-trajectories (3 GPU-h).
+
+  That is about 8 four-GPU debug jobs of part E, each with one exact lane and three RHMC lanes of
+  384 chains. Continuing the 640 thermalised RHMC chains needs no new cut. If there is no bias,
+  the same data exclude 4e-4 at 4σ.
 
 **Plaquette ladder** (same β, lattice and action):
 
@@ -2450,8 +2548,9 @@ and `run.rhmc` (degrees 15 / 15 / 9, bias bound b = 2.30e-9).
 - No fast path and no fused kernels for the RHMC (`--fast` is refused, `--kernel` and
   `--md-kernels` are Wilson only): reference operator, 1.4-1.5× the cost of the N_f = 4 reference
   path.
-- am = 0.05 at −2.4σ after 4× the statistics (see the verdict): neither a fluctuation nor a bias
-  of about 4e-4 in P can be excluded. Open; about 3× more data on both sides would decide it.
+- am = 0.05 at −2.4σ in P after 4× the statistics (see the verdict). The exact tests at 4^4 pass,
+  so a fluctuation is the likely reading, but the data do not exclude a bias of about 4e-4. Open:
+  about 3× the present data on both sides (about 8 four-GPU debug jobs) would decide it at 4σ.
 - On GPU only N_f = 2 with n_pf = 1 at 4^4, am ≥ 0.05. n_pf > 1 and N_f = 1 (γ = 1/4) are tested
   only in the CPU unit tests. At 8^4 there are only four trajectories (a driver check, no
   physics). Narrower spectral bounds (`unsafe_bounds`) are a library option only.
@@ -2632,11 +2731,14 @@ Schur term (several η per replica: `pf_noise_statistics` in results.json has th
 
 ## 6. Known limitations and TODO
 
-- **RHMC at am = 0.05 (§5g).** On 4^4 the RHMC plaquette is 7.2(3.6)e-4 below the exact HMC
-  (−2.0σ, all four chain groups low; log det −1.7σ, ψ̄ψ +1.6σ), while am = 0.1 agrees within 0.6σ.
-  To settle it, run about 4× the RHMC statistics, i.e. about 1000 more trajectories of 128 chains
-  at 21 s each. Part D of `job/debug_rhmc_validation_fermions.sh` continues the chains (rename its
-  suffixes for each further job).
+- **RHMC at am = 0.05 (§5g).** On 4^4 the RHMC plaquette is 4.1(1.8)e-4 below the exact HMC
+  (−2.35σ; 128 chains, 1113 measured RHMC and 4290 exact trajectories; log det −2.4σ, ψ̄ψ +2.4σ),
+  while am = 0.1 agrees within 0.6σ. The exact tests (`test_fermions_rhmc_exact4d`, job 66379910)
+  pass at both masses, and the paired difference against the exact chain is −0.8(3.1)e-4. So a
+  fluctuation is the likely reading, but a 4e-4 bias is not excluded. To settle it at 4σ: about 3×
+  the present data on both sides, about 8 more four-GPU debug jobs with one exact lane and three
+  RHMC lanes of 384 chains each. Part E of `job/debug_rhmc_validation_fermions.sh` continues every
+  chain into its next free file (`E_FROM`, `E_LANES`).
 - **Exact comparison and determinant normalisation.** The HMC against `ExactMetropolis` test
   (`hmc_fermions`, κ = 0.22 on 2D 4×4) does not resolve N_f = 2 against N_f = 1 by itself. An HMC
   with S_pf and its force halved passes it at this statistics. The normalisation is pinned
