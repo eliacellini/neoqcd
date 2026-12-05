@@ -365,6 +365,24 @@ class BitwiseOffTest(unittest.TestCase):
         self.assertIsNone(ham.md_hmc_target())
         self.assertEqual(FusedMDHasenbuschHamiltonian(*args, md_kernels="all", md_target="cpu").md_hmc_target(), "cpu")
 
+    def test_force_solve_options_refused(self):
+        """force_guess "zero", force_tol and freeze=True (fast.FastTwoFlavourWilson) are refused by
+        both terms and the Hamiltonian (also in heavy_kwargs); their defaults are accepted."""
+        bad = (dict(force_guess="zero"), dict(force_tol=1e-7), dict(freeze=True))
+        for kw in bad:
+            with self.subTest(**kw):
+                for build in (lambda: FusedRatioWilsonTerm(0.12, 0.09, G46, kernel="auto", **kw),
+                              lambda: FusedHeavyWilsonTerm(0.09, G46, kernel="auto", **kw),
+                              lambda: FusedMDHasenbuschHamiltonian(5.0, 0.12, 0.09, G46, kernel="auto", **kw),
+                              lambda: FusedMDHasenbuschHamiltonian(5.0, 0.12, 0.09, G46, kernel="auto",
+                                                                   heavy_kwargs=kw)):
+                    with self.assertRaisesRegex(ValueError, "not supported by the Hasenbusch terms"):
+                        build()
+        ok = dict(force_guess="last", force_tol=None, freeze=False)
+        ham = FusedMDHasenbuschHamiltonian(5.0, 0.12, 0.09, G46, kernel="auto", heavy_kwargs=dict(ok), **ok)
+        for term in (ham.ratio, ham.heavy, FusedRatioWilsonTerm(0.12, 0.09, G46, kernel="auto", **ok)):
+            self.assertEqual((term.force_guess, term.force_tolerance, term.freeze), ("last", term.solver_tol, False))
+
 
 # ---- main_hmc.py ---------------------------------------------------------------------------------
 COMMON = ["--D", "2", "--T", "4", "--L", "4", "--N", "3", "--beta", "2.0", "--batch", "2",
@@ -431,6 +449,9 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(MAIN.physics_key(args)["kappa_heavy"], 0.08)
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
             MAIN.parse_args(COMMON + ["--md-kernels", "all"])  # needs --kernel
+        for force in (["--force-guess", "zero"], ["--force-tol", "1e-7"]):  # not with --kappa-heavy
+            with self.subTest(force=force), self.assertRaisesRegex(SystemExit, "kappa-heavy"):
+                MAIN.parse_args(COMMON + ["--kernel", "cpu", "--md-kernels", "all"] + force)
         reason = reason_of("cpu")
         if reason is not None:
             self.skipTest(f"host build unavailable: {reason}")

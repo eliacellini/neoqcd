@@ -40,6 +40,12 @@ the terms are `FastRatioWilsonTerm` / `FastHeavyWilsonTerm` on `FusedHalfLattice
 "auto" on a CPU device), a trajectory is bitwise that of `FastHasenbuschHamiltonian`. Results with kernels agree with the torch
 code to rounding, not bitwise (test/test_fermions_fused_hasenbusch.py). `main_hmc.py --fast
 --kernel cuda|cpu|auto [--md-kernels ...] --kappa-heavy K'` runs it.
+
+The force-solve options of `fast.FastTwoFlavourWilson` (force_guess "zero", force_tol, freeze) are
+refused (ValueError) by both terms and the Hamiltonian: the ratio term's solve (`fast_terms`)
+has neither the zero force guess nor the freeze, and main_hmc.py refuses --force-guess /
+--force-tol with --kappa-heavy. Their default values (force_guess "last", force_tol None, freeze
+None or False) are accepted and change nothing.
 """
 
 import contextlib
@@ -61,6 +67,17 @@ __all__ = ["FusedHeavyWilsonTerm", "FusedRatioWilsonTerm", "FusedMDHasenbuschHam
 
 # options of the fused hop operator (FusedTwoFlavourWilson), passed to both fermion terms
 _FUSED_OPTIONS = ("kernel", "link_layout", "strict")
+# force-solve options of FastTwoFlavourWilson and the values that leave the solves as before
+_FORCE_SOLVE_DEFAULTS = {"force_guess": ("last",), "force_tol": (None,), "freeze": (None, False)}
+
+
+def _refuse_force_solve_options(where, kwargs):
+    """ValueError when `kwargs` sets force_guess, force_tol or freeze to anything but its default
+    (module docstring); the defaults stay in `kwargs`."""
+    given = [f"{k}={kwargs[k]!r}" for k, ok in _FORCE_SOLVE_DEFAULTS.items() if k in kwargs and kwargs[k] not in ok]
+    if given:
+        raise ValueError(f"{where}: {', '.join(given)} is not supported by the Hasenbusch terms (the ratio "
+                         "term's solve has no zero force guess and no freeze); leave the defaults")
 
 
 @contextlib.contextmanager
@@ -100,8 +117,12 @@ class FusedHeavyWilsonTerm(FastHeavyWilsonTerm, FusedForceTwoFlavourWilson):
     md_strict, cg_target, kernel, link_layout, strict, solver settings). Inside
     `FusedMDHasenbuschHamiltonian` its operator is the ratio term's heavy operator whenever kappa,
     time_sign, colour product, geometry, hop kernel and link layout agree (checked at every call),
-    otherwise it builds its own.
+    otherwise it builds its own. The force-solve options are refused (module docstring).
     """
+
+    def __init__(self, kappa_heavy, geometry, **kwargs):
+        _refuse_force_solve_options("FusedHeavyWilsonTerm", kwargs)
+        super().__init__(kappa_heavy, geometry, **kwargs)
 
     def operator(self, U):
         src = self._share_with
@@ -118,8 +139,13 @@ class FusedRatioWilsonTerm(FastRatioWilsonTerm, FusedForceTwoFlavourWilson):
     action, force, refresh guard and stats are those of `FastRatioWilsonTerm` (same draws); the paths
     taken are reported as for the plain term (`force_kernel_used`, `cg_kernel_used`,
     `last_kick_fused`). The heavy operator shares the light one's gathered links and, with the
-    compiled "soa" layout, its site-fastest copy of them (no second copy per configuration).
+    compiled "soa" layout, its site-fastest copy of them (no second copy per configuration). The
+    force-solve options are refused (module docstring).
     """
+
+    def __init__(self, kappa, kappa_heavy, geometry, **kwargs):
+        _refuse_force_solve_options("FusedRatioWilsonTerm", kwargs)
+        super().__init__(kappa, kappa_heavy, geometry, **kwargs)
 
     # ---- operators ---------------------------------------------------------------------------
     def heavy_operator(self, U):
@@ -179,7 +205,7 @@ class FusedRatioWilsonTerm(FastRatioWilsonTerm, FusedForceTwoFlavourWilson):
         """2 G(c + Z c, X + W X) (`FastRatioWilsonTerm.force`): one light solve, then the kernel."""
         self.stats["force_calls"] += 1
         op = self.operator(U)
-        X = self._solve_as("force", op, self.solver_tol)
+        X = self._solve_as("force", op, self.force_tolerance)  # = solver_tol (force_tol refused), as force_kick
         return self.force_from_solution(op, X)
 
     # force_kick is FusedForceTwoFlavourWilson's: one light solve (self._solve), then the force kernel
@@ -208,8 +234,14 @@ class FusedMDHasenbuschHamiltonian(HasenbuschHamiltonian):
         self.md_target = md_target
         self.md_strict = bool(md_strict)
         options = _FAST_OPTIONS + _FUSED_OPTIONS
-        extra = {k: fermion_kwargs.pop(k) for k in options if k in fermion_kwargs}
         hk = dict(heavy_kwargs or {})
+        # the force-solve options: refused, or their defaults dropped (the reference terms do not take them)
+        for where, kw in (("FusedMDHasenbuschHamiltonian", fermion_kwargs),
+                          ("FusedMDHasenbuschHamiltonian heavy_kwargs", hk)):
+            _refuse_force_solve_options(where, kw)
+            for k in _FORCE_SOLVE_DEFAULTS:
+                kw.pop(k, None)
+        extra = {k: fermion_kwargs.pop(k) for k in options if k in fermion_kwargs}
         extra_heavy = {k: hk.pop(k) for k in options if k in hk}
         # the reference constructor validates the arguments and the layout (its terms are replaced below)
         super().__init__(beta, kappa, kappa_heavy, geometry, n_ratio_substeps=n_ratio_substeps,

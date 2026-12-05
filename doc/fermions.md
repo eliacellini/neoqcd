@@ -894,7 +894,10 @@ addresses that.
   went through `FusedCGStep` (step calls = loops). The driver path agrees (main_hmc at 8^4, 4
   trajectories: plain 1.19 s/traj, 3072 loops; κ' = 0.13, 6 × 2 × 4: 1.78 s/traj, 3873 loops).
 - Limits: as for the plain fused term (Wilson N_f = 2, force and update kernels in complex128);
-  not in `QCDAction`, the REX drivers or the SNF layers.
+  not in `QCDAction`, the REX drivers or the SNF layers. The force-solve options (`force_guess`
+  "zero", `force_tol`, `freeze`) are refused with a ValueError by both terms and the
+  Hamiltonian, because the ratio term's solve has no zero guess and no freeze; main_hmc.py refuses
+  `--force-guess` / `--force-tol` with `--kappa-heavy`.
 
 **Validation against openQCD 2.4.3** (Wilson N_f = 2, c_sw = 0, antiperiodic quarks; openQCD
 plaquette = 3 × ours, converted):
