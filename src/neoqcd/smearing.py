@@ -1785,8 +1785,11 @@ class Smearing(torch.nn.Module):
         2026-10-30 needed at most 8 on the trained defect layer) with the
         series coefficients and no host-device sync; the residuals and c1 are checked once at the
         end, and if any check fails the inverse is repeated with the adaptive iteration and the
-        per-block checks. Returns (cfgs, 0, logdet of the inverse map); iteration counts and the
-        largest residual are left in self.last_inverse_stats.
+        per-block checks. With the fused kernels the links still above tol after `fixed_iterations`
+        go on in the kernel, each up to tol or max_iter iterations (fused_smearing.stout_links_inverse),
+        so the first pass stands also at large smearing steps. Returns (cfgs, 0, logdet of the inverse
+        map); iteration counts (the fixed count on the first pass) and the largest residual are left in
+        self.last_inverse_stats.
         """
         if self.N != 3 or self.use_nn:
             raise NotImplementedError("the inverse is implemented for the SU(3) stout path only")
@@ -1813,7 +1816,8 @@ class Smearing(torch.nn.Module):
         dlogJ = torch.zeros(cfgs.shape[0], dtype=cfgs.real.dtype, device=cfgs.device)
         stats = {"iterations": [], "residual": 0.0}
         # The fused kernel does the fixed-iteration inverse (its residual recorded in the DeferredChecks of
-        # inverse(), as by the torch step); the adaptive inverse stays torch
+        # inverse(), as by the torch step), and the links above tol after it go on in the kernel up to tol
+        # or max_iter, still without a host sync; the adaptive inverse stays torch
         fused_backend = self._fused_backend(cfgs) if fixed_iterations is not None else None
         torch_steps = 0
 
@@ -1826,7 +1830,7 @@ class Smearing(torch.nn.Module):
                 Up = flat.index_select(1, links.links[m])
                 if self._fused_step(fused_backend, Up, C):
                     U, logdet, iterations, residual = fused_smearing.inverse_smearing_step(
-                        Up, C, fixed_iterations, fused_backend
+                        Up, C, fixed_iterations, fused_backend, tol=tol, max_iter=max_iter
                     )
                 else:
                     torch_steps += 1
