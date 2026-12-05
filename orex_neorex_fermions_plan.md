@@ -90,8 +90,9 @@ is constant during the protocol and only det D_Lambda and det R change.
 Three ways to treat det R, all to be tried (user, 4/12), cheapest first:
 
 1. **Schur term once in the work** (proposal of this session; check the derivation independently
-   before coding). Extended state (U, phi) with phi = R^dag(U_0) eta drawn at the start of the
-   protocol and held fixed. Intermediate distributions pi_t(U, phi) ∝ exp(-S_g^{c(t)}(U))
+   before coding). Extended state (U, phi) with phi = R(U_0) eta drawn at the start of the
+   protocol and held fixed (corrected on 5 December: an earlier version of this plan had
+   phi = R^dag eta, which matches S_Schur below only if R is normal). Intermediate distributions pi_t(U, phi) ∝ exp(-S_g^{c(t)}(U))
    det D_Lambda^2(U) g(phi): the protocol updates are BLOCK-ONLY (no global solve). End points are
    the true joint distributions. Then
    W = W_gauge + S_Schur(U_last, phi) - S_Schur(U_0, phi),  S_Schur = phi^dag (R R^dag)^-1 phi,
@@ -99,6 +100,10 @@ Three ways to treat det R, all to be tried (user, 4/12), cheapest first:
    replica. The swap is accepted on the sum of the two works as in pure-gauge O-REX. Price: the
    noise of the Schur term enters the work (small if the margin is d >= 2), and the block-only
    intermediate distributions are not the true ones, so the protocol is less adiabatic.
+   MEASURED on 5 December at 8^4 (`doc/fermions.md` section 5h, `main/measure_orex_schur_fermions.py`):
+   the Schur noise is 0.6 times the gauge-work variance for a 4^4 block (32 of the 104
+   defect-dependent links in its margin-2 core) but 9-14 times for 6^4 (all 104 links), and
+   84-100% of it is estimator noise. As written, this option is viable only with the 4^4 block.
 2. **Block-only updates, Schur accept/reject after every update.** Same phi construction, applied
    per update: propose with a block-only kernel, accept with exp(-Delta S_Schur). Intermediate
    distributions are the true ones; one global solve per protocol step.
