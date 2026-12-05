@@ -40,10 +40,12 @@
 #         latest links into the next free file of its chain (<stem>, <stem>_cont, <stem>_cont2, ...), with
 #         a new seed (SEED_E + 100 k + group index, k = files already in the chain). Groups: cold,
 #         from_exact, from_exact2, loose (LOOSE_ARGS), exact (exact4_*_exact_cont<k>, EXACT_E_SECONDS), and
-#         warm (an RHMC chain with the default approximations started from the last links of the loose
-#         chain, independent of the other starts, then continued). E_LANES lists group:gpu pairs; groups
-#         may share a GPU. E_FROM (optional, read only): a directory of earlier outputs whose MASS_B files
-#         are copied into OUT first (existing files are kept).
+#         warm and from_exact3 (RHMC chains with the default approximations started from the last links
+#         of the loose and of the exact chain, then continued). E_LANES lists group:gpu pairs; groups may
+#         share a GPU; RHMC groups joined by + (cold+from_exact:2) run as one batch in one process, which
+#         costs about as much as one group (the 4^4 RHMC is launch-bound), and are saved per group.
+#         E_FROM (optional, read only): a directory of earlier outputs whose MASS_B files are copied into
+#         OUT first (existing files are kept).
 # UNITS (default: the RHMC tests and every test file that loads main_hmc.py; "none": no test) run
 # in the background through job/debug_tests_fermions.sh while the lanes run; their summary is
 # printed at the end. Then compare4 for both masses (Gamma method; a cold start and its continuations
@@ -55,7 +57,8 @@
 # N_STEPS_B (16), N_STEPS_EXACT (8), EXACT_SECONDS (1080), QUENCHED_SECONDS (90), RHMC_SECONDS (1320),
 # MD_SECONDS (300), EXACT_D_SECONDS (260), LOOSE_ARGS (--action-approx-tol 1e-6 --force-approx-tol 1e-4), TOTAL_SECONDS
 # (1560), OUT (output/rhmc_validation), START8 (the 8^4 N_f = 4 checkpoint of the staggered
-# validation, read only), E_LANES ("cold:0 warm:0 exact:1 from_exact:2 from_exact2:3"), E_FROM (none),
+# validation, read only), E_LANES ("exact:0 cold+from_exact:2
+# from_exact2+warm+from_exact3:3", GPU 1 left to the clover run4 of the packed jobs), E_FROM (none),
 # EXACT_E_SECONDS (RHMC_SECONDS), SEED_E (5000).
 # Usage: sbatch --chdir=$PWD -J ferm-rhmc-valA job/debug_rhmc_validation_fermions.sh
 #        PARTS=B UNITS=none sbatch --chdir=$PWD -J ferm-rhmc-valB job/debug_rhmc_validation_fermions.sh
@@ -82,7 +85,7 @@ LOOSE_ARGS="${LOOSE_ARGS:---action-approx-tol 1e-6 --force-approx-tol 1e-4}"
 TOTAL_SECONDS="${TOTAL_SECONDS:-1560}"
 OUT="${OUT:-output/rhmc_validation}"
 START8="${START8:-/leonardo_work/INF26_sft/ecellini/ferm_runs/stag_d5/output/staggered_validation/s8_b5.2_m0.1_cold/checkpoint}"
-E_LANES="${E_LANES:-cold:0 warm:0 exact:1 from_exact:2 from_exact2:3}"; E_FROM="${E_FROM:-}"
+E_LANES="${E_LANES:-exact:0 cold+from_exact:2 from_exact2+warm+from_exact3:3}"; E_FROM="${E_FROM:-}"
 EXACT_E_SECONDS="${EXACT_E_SECONDS:-$RHMC_SECONDS}"; SEED_E="${SEED_E:-5000}"
 UNITS="${UNITS:-test_fermions_rhmc test_fermions_main_hmc_rhmc test_fermions_main_hmc test_fermions_main_hmc_dd test_fermions_main_hmc_start test_fermions_fused_hmc_main test_fermions_force_solve_options test_fermions_fused_hasenbusch test_fermions_fast test_fermions_ddhmc_fast test_fermions_ddhmc test_fermions_staggered_hmc}"
 mkdir -p "$OUT"
@@ -408,12 +411,36 @@ def part_rhmc4(args, geo, device):
         for k in ("action", "heatbath", "force")) + f"; interval {info['spectral_bounds']}; bias bound on "
         f"|log weight| {info['log_weight_error_bound']:.2e}", flush=True)
     U0, start = None, "cold"
+    if args.start_links and "," in args.start_links:
+        part_rhmc4_joint(args, geo, device, ham, info)
+        return
     if args.start_links:
         U0, start = load_links(args.start_links, device)[:args.batch], args.start_links
     U, data, meta = run_chain(args, geo, device, ham, args.seed, args.budget, "rhmc" + (args.suffix or ""),
                               args.n_steps, U0=U0, start=start)
     meta.update(rhmc=info, solver_tol=args.solver_tol)
     save_run(args, f"rhmc4_{args.tag}{args.suffix or ''}", U, data, meta)
+
+
+def part_rhmc4_joint(args, geo, device, ham, info):
+    """Several chain groups in one batch (--start-links a,b,... and --suffix sa,sb,...): the chains
+    are independent, so one process runs them together (the 4^4 RHMC costs the same per CG iteration
+    at batch 64 and 128). Each group's columns and links are saved under its own suffix, as if it had
+    run alone (a continuation of that group)."""
+    starts, suffixes = args.start_links.split(","), (args.suffix or "").split(",")
+    if len(starts) != len(suffixes):
+        raise ValueError(f"--start-links has {len(starts)} files, --suffix {len(suffixes)} entries")
+    parts = [load_links(s, device)[:args.batch] for s in starts]
+    edges = np.cumsum([0] + [int(u.shape[0]) for u in parts])
+    U, data, meta = run_chain(args, geo, device, ham, args.seed, args.budget, "rhmc_joint" + "+".join(suffixes),
+                              args.n_steps, U0=torch.cat(parts), start="joint")
+    for i, (start, suffix) in enumerate(zip(starts, suffixes)):
+        cols = slice(int(edges[i]), int(edges[i + 1]))
+        part = {k: (v[:, cols] if v.ndim == 2 else v) for k, v in data.items()}
+        m = dict(meta, batch=int(edges[i + 1] - edges[i]), start=start, rhmc=info, solver_tol=args.solver_tol,
+                 joint=dict(starts=starts, suffixes=suffixes, columns=[int(edges[i]), int(edges[i + 1])],
+                            batch=int(edges[-1])))
+        save_run(args, f"rhmc4_{args.tag}{suffix}", U[cols], part, m)
 
 
 # ---- molecular dynamics checks ------------------------------------------------------------------
@@ -792,34 +819,54 @@ chain_length() {  # chain_length <stem>: files of the chain with saved links in 
   while [[ -f "$OUT/$(chain_name "$1" "$i")_links.pt" ]]; do i=$(( i + 1 )); done
   echo "$i"
 }
-laneE() {  # laneE <group> <gpu>: one more file of chain group <group> at MASS_B (part E)
-  local group="$1" lane="$2" part=rhmc4 prefix="rhmc4_${TAG_B}" base gi n src stem seed
-  local budget="$RHMC_SECONDS" n_steps="$N_STEPS_B" extra=()
-  case "$group" in
+last_links() {  # last_links <stem>: the links of the last file of the chain <stem> ("" if none)
+  local n; n=$(chain_length "$1")
+  (( n > 0 )) && echo "$OUT/$(chain_name "$1" $(( n - 1 )))_links.pt"
+}
+plan_group() {  # plan_group <group>: sets G_PART G_SRC G_SUFFIX G_SEED G_LOOSE for the next file of the group
+  local prefix="rhmc4_${TAG_B}" base gi n
+  G_PART=rhmc4; G_LOOSE=0
+  case "$1" in
     cold) base="$prefix"; gi=1 ;;
     from_exact) base="${prefix}_from_exact"; gi=2 ;;
     from_exact2) base="${prefix}_from_exact2"; gi=3 ;;
-    loose) base="${prefix}_loose"; gi=4; read -r -a extra <<< "$LOOSE_ARGS" ;;
+    loose) base="${prefix}_loose"; gi=4; G_LOOSE=1 ;;
     warm) base="${prefix}_warm"; gi=5 ;;
-    exact) part=exact4; prefix="exact4_${TAG_B}_exact"; base="$prefix"; gi=6; budget="$EXACT_E_SECONDS"
-           n_steps="$N_STEPS_EXACT" ;;
-    *) echo "=== part E: unknown group $group"; note_rc 2 "part E $group"; return ;;
+    exact) G_PART=exact4; prefix="exact4_${TAG_B}_exact"; base="$prefix"; gi=6 ;;
+    from_exact3) base="${prefix}_from_exact3"; gi=7 ;;
+    *) echo "=== part E: unknown group $1"; return 1 ;;
   esac
   n=$(chain_length "$base")
-  if (( n > 0 )); then
-    src="$OUT/$(chain_name "$base" $(( n - 1 )))_links.pt"
-  elif [[ "$group" == warm ]] && (( $(chain_length "${prefix}_loose") > 0 )); then
-    src="$OUT/$(chain_name "${prefix}_loose" $(( $(chain_length "${prefix}_loose") - 1 )))_links.pt"
-  else
-    echo "=== part E: nothing to continue for $group ($base)"; note_rc 2 "part E $group"; return
-  fi
-  stem=$(chain_name "$base" "$n")
-  seed=$(( SEED_E + 100 * n + gi ))
+  G_SRC=$(last_links "$base")
+  # the first file of warm / from_exact3 starts from the last links of the loose / exact chain
+  if [[ -z "$G_SRC" && "$1" == warm ]]; then G_SRC=$(last_links "${prefix}_loose"); fi
+  if [[ -z "$G_SRC" && "$1" == from_exact3 ]]; then G_SRC=$(last_links "exact4_${TAG_B}_exact"); fi
+  [[ -n "$G_SRC" ]] || { echo "=== part E: nothing to continue for $1 ($base)"; return 1; }
+  local stem; stem=$(chain_name "$base" "$n")
+  G_SUFFIX="${stem#"$prefix"}"
   # [:·:]   a new seed for every file of every chain
-  echo "=== part E: $group from ${src##*/} into $stem, seed $seed, GPU $(gpu "$lane"), budget $budget s"
-  run_py "$lane" "E_${group}" "$LONG" "$part" "${PB[@]}" --n-steps "$n_steps" --budget "$budget" --seed "$seed" \
-    --start-links "$src" --suffix "${stem#"$prefix"}" "${extra[@]}"
-  note_rc $? "part E $group"
+  G_SEED=$(( SEED_E + 100 * n + gi ))
+}
+laneE() {  # laneE <group>[+<group>...] <gpu>: one more file of each chain group at MASS_B (part E); groups
+  # joined by + run as one batch (RHMC groups with the same approximations only), saved per group
+  local spec="$1" lane="$2" g srcs=() sfx=() seed="" loose="" budget="$RHMC_SECONDS" n_steps="$N_STEPS_B" extra=()
+  for g in ${spec//+/ }; do
+    plan_group "$g" || { note_rc 2 "part E $spec"; return; }
+    if [[ "$spec" == *+* ]] && { [[ "$G_PART" != rhmc4 ]] || [[ -n "$loose" && "$loose" != "$G_LOOSE" ]]; }; then
+      echo "=== part E: $spec: only RHMC groups with the same approximations can share a batch"
+      note_rc 2 "part E $spec"; return
+    fi
+    srcs+=("$G_SRC"); sfx+=("$G_SUFFIX"); loose="$G_LOOSE"
+    [[ -n "$seed" ]] || seed=$(( G_SEED + ( ${#spec} > ${#g} ? 1000 : 0 ) ))
+    echo "=== part E: $g from ${G_SRC##*/} into suffix ${G_SUFFIX} (GPU $(gpu "$lane"))"
+  done
+  [[ "$G_PART" == exact4 ]] && { budget="$EXACT_E_SECONDS"; n_steps="$N_STEPS_EXACT"; }
+  (( loose )) && read -r -a extra <<< "$LOOSE_ARGS"
+  local IFS=,
+  echo "=== part E: $spec seed $seed budget $budget s"
+  run_py "$lane" "E_${spec}" "$LONG" "$G_PART" "${PB[@]}" --n-steps "$n_steps" --budget "$budget" --seed "$seed" \
+    --start-links "${srcs[*]}" --suffix "${sfx[*]}" "${extra[@]}"
+  note_rc $? "part E $spec"
 }
 cost() {  # cost <lane>: seconds per trajectory against the N_f = 4 HMC at 4^4 and 8^4, the 8^4 driver run
   local lane="$1"
