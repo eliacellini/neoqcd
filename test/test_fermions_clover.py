@@ -1052,5 +1052,87 @@ class ExactComparisonTest(unittest.TestCase):
         self.assertGreater(abs(l_m - l_q), 4 * math.hypot(e_lm, e_lq), msg=msg)
 
 
+# ---- 10. CUDA: the same numbers on the GPU ----------------------------------------------------
+@unittest.skipUnless(torch.cuda.is_available(), "needs CUDA")
+class CudaTest(unittest.TestCase):
+    """Every clover object on a CUDA device against the CPU, from the same links and fields (4^4
+    SU(3), rough links exp(0.6 i X), per-batch kappa and c_sw): T, A^-1, log|det A|, D and D_hat,
+    both actions and forces, the dense log det, and one HMC trajectory with CG from zero. The GPU
+    runs other kernels (cuSOLVER, cuBLAS), so agreement is to rounding, not bitwise."""
+
+    geo = Geometry(4, 4, 4, 3)
+
+    def setUp(self):
+        gen = torch.Generator().manual_seed(121)
+        self.U = expi(0.6 * random_algebra(self.geo.link_shape(2), generator=gen))
+        self.k = torch.tensor([0.13, 0.12], dtype=torch.float64)
+        self.csw = torch.tensor([1.0, 1.7], dtype=torch.float64)
+        self.psi = torch.randn(self.geo.wilson_shape(2), dtype=C, generator=gen)
+        self.dev = torch.device("cuda")
+
+    def rel(self, a, b):
+        return ((a.cpu() - b).abs().max() / b.abs().max()).item()
+
+    def test_operator_and_site_blocks(self):
+        geo, dev = self.geo, self.dev
+        w = CloverWilsonDirac(self.U, self.k, self.csw, geo)
+        wc = CloverWilsonDirac(self.U.to(dev), self.k.to(dev), self.csw.to(dev), geo)
+        errs = {"T": self.rel(wc.T, w.T), "A_inv": self.rel(wc.A_inv, w.A_inv),
+                "log_det_A": self.rel(wc.log_det_A, w.log_det_A),
+                "D": self.rel(wc.apply(self.psi.to(dev)), w.apply(self.psi)),
+                "D_hat": self.rel(wc.even_odd().apply(self.psi.to(dev)), w.even_odd().apply(self.psi)),
+                "D_hat^+": self.rel(wc.even_odd().apply_dagger(self.psi.to(dev)), w.even_odd().apply_dagger(self.psi))}
+        ld = log_det_clover_two_flavour(self.U, self.k, self.csw, geo, method="assembled")
+        ldc = log_det_clover_two_flavour(self.U.to(dev), self.k.to(dev), self.csw.to(dev), geo, method="assembled")
+        errs["log det(D^+ D) assembled"] = self.rel(ldc, ld)
+        say("CUDA vs CPU (relative): " + ", ".join(f"{k} {v:.1e}" for k, v in errs.items()))
+        for name, err in errs.items():
+            self.assertLess(err, 1e-12, msg=name)
+
+    def test_actions_and_forces(self):
+        geo, dev = self.geo, self.dev
+        U, Uc = self.U, self.U.to(dev)
+        det, detc = CloverDeterminantTerm(self.k, self.csw, geo), CloverDeterminantTerm(self.k.to(dev), self.csw.to(dev), geo)
+        errs = {"S_det": self.rel(detc.action(Uc), det.action(U)), "F_det": self.rel(detc.force(Uc), det.force(U))}
+        for even_odd in (True, False):
+            terms = [TwoFlavourClover(k, c, geo, even_odd=even_odd, solver_tol=1e-13, action_tol=1e-13, max_iter=5000,
+                                      reuse_guess=False) for k, c in ((self.k, self.csw), (self.k.to(dev), self.csw.to(dev)))]
+            op = terms[0].operator(U)
+            eta = op.even(self.psi) if even_odd else self.psi
+            terms[0].phi = op.apply_dagger(eta)
+            terms[1].phi = terms[0].phi.to(dev)
+            errs[f"S_pf eo={even_odd}"] = self.rel(terms[1].action(Uc), terms[0].action(U))
+            errs[f"F_pf eo={even_odd}"] = self.rel(terms[1].force(Uc), terms[0].force(U))
+        say("CUDA vs CPU (relative): " + ", ".join(f"{k} {v:.1e}" for k, v in errs.items()))
+        for name, err in errs.items():
+            self.assertLess(err, 1e-9 if name.startswith(("S_pf", "F_pf")) else 1e-12, msg=name)
+
+    def test_trajectory(self):
+        """One trajectory (tau 0.5, 4 Omelyan steps, 2 gauge substeps) from the same U, P and phi."""
+        geo, dev = self.geo, self.dev
+        gen = torch.Generator().manual_seed(122)
+        P = H.random_momenta(self.U.shape, generator=gen)
+        out = []
+        for d in (torch.device("cpu"), dev):
+            ham = CloverHamiltonian(5.6, self.k.to(d), self.csw.to(d), geo, n_gauge_substeps=2, reuse_guess=False,
+                                    solver_tol=1e-13, action_tol=1e-13, max_iter=5000)
+            if d.type == "cuda":  # the CPU field, not a CUDA draw (no cached eta^+ eta: S_old is solved)
+                ham.fermion._clear_refresh()
+                ham.fermion.phi = phi_cpu.to(d)
+            else:
+                ham.refresh(self.U, torch.Generator().manual_seed(5))
+                phi_cpu = ham.fermion.phi
+            hmc = H.HMC(geo, ham, tau=0.5, n_steps=4, integrator="omelyan")
+            U1, P1, _ = hmc.integrate(self.U.to(d), P.to(d))
+            out.append((U1.cpu(), P1.cpu(), ham.energy_difference(self.U.to(d), P.to(d), U1, P1).cpu()))
+        (U_a, P_a, dH_a), (U_b, P_b, dH_b) = out
+        dU, dP, ddH = (U_b - U_a).abs().max().item(), (P_b - P_a).abs().max().item(), (dH_b - dH_a).abs().max().item()
+        say(f"CUDA vs CPU trajectory: max|dU| {dU:.1e}, max|dP| {dP:.1e}, max|d(dH)| {ddH:.1e} (dH {dH_a.tolist()})")
+        self.assertGreater((U_a - self.U).abs().max().item(), 0.05)
+        self.assertLess(dU, 1e-9)
+        self.assertLess(dP, 1e-8)
+        self.assertLess(ddH, 1e-7)
+
+
 if __name__ == "__main__":
     unittest.main()
