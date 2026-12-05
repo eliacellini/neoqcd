@@ -8,6 +8,8 @@ gamma = 1/2, or directly); gamma = 1 is checked against StaggeredPseudofermion.
 Small masses (SmallMassTest): Zolotarev with exact coefficients and Remez at kappa = 4e4 - 1.6e5,
 over-specified degrees, x^{+1/2}; the full default constructors at 4D m = 0.01, 0.02 and 2D
 m = 0.01 (~45 s of Remez) run only with NEOQCD_SLOW=1.
+SolveHookAndInfoTest: the `_solve` hook and the counters, `approximation_info`. CudaTest (only with a
+GPU): multishift CG, heat bath, action, force and a trajectory on the device against the CPU.
 Prints behind NEOQCD_TEST_VERBOSE.
 """
 
@@ -820,6 +822,113 @@ class ExactComparisonTest(unittest.TestCase):
             S = rooted_effective_action(U, self.BETA, self.MASS, G2, gamma)
             expected = S_g - float(gamma) * ld
             self.assertLess((S - expected).abs().max().item(), 1e-10 * expected.abs().max().item())
+
+
+class SolveHookAndInfoTest(unittest.TestCase):
+    """Every multishift solve of the rooted term goes through `_solve` (the hook main_hmc.py times),
+    the per-sample iteration counts add up, and `approximation_info` reports the approximations
+    actually used with the bias bound n_pf n_c |log(1 - delta_S)|."""
+
+    def test_solve_hook_and_counters(self):
+        U, gen = haar_links(G2, 2, 131)
+        S = RootedStaggeredPseudofermion(MASSES, G2, n_pf=2)
+        calls = []
+        original = S._solve
+
+        def spy(*a, **k):
+            res = original(*a, **k)
+            calls.append(res.iterations.max(dim=0).values)
+            return res
+
+        S._solve = spy
+        S.refresh(U, gen)
+        V = SUN_mul(expi(0.05 * random_algebra(U.shape, generator=gen)), U)
+        S.action_difference(U, V)
+        S.force(V)
+        self.assertEqual(len(calls), S.stats["solves"])
+        self.assertEqual(S.stats["solves"], 2 * 4)  # n_pf x (refresh, action at V, action at U, force)
+        self.assertTrue(torch.equal(S.stats["cg_iterations_per_sample"], sum(calls[1:], calls[0].clone())))
+        self.assertEqual(S.stats["cg_iterations"], sum(int(c.max()) for c in calls))
+        self.assertEqual(tuple(S.stats["last_residual"].shape), (2,))
+
+    def test_approximation_info(self):
+        import json
+        S = RootedStaggeredPseudofermion(0.3, G2, n_pf=2, force_approx_tol=1e-6)
+        info = S.approximation_info()
+        json.dumps(info)
+        self.assertEqual((info["exponent"], info["n_flavours"], info["n_pf"]), ("1/2", "1", 2))
+        for key, approx in (("action", S.action_approx), ("heatbath", S.heatbath_approx), ("force", S.force_approx)):
+            self.assertEqual((info[key]["degree"], info[key]["error"], info[key]["method"], info[key]["power"]),
+                             (approx.degree, approx.error, approx.method, str(approx.power)))
+        self.assertEqual(info["action"]["power"], "-1/4")
+        self.assertEqual(info["heatbath"]["power"], "1/8")
+        self.assertLessEqual(info["force"]["error"], 1e-6)
+        n_c = G2.volume * G2.N // 2
+        bound = 2 * n_c * -math.log1p(-S.action_approx.error)
+        self.assertEqual(info["log_weight_error_bound"], bound)
+        self.assertAlmostEqual(info["relative_bias_bound"], math.expm1(2 * bound), places=20)
+        self.assertEqual(info["spectral_bounds"], list(staggered_spectral_bounds(0.3, 2)))
+        self.assertEqual(RootedStaggeredPseudofermion(0.3, G2, exponent=1).approximation_info()["log_weight_error_bound"],
+                         0.0)
+
+
+@unittest.skipUnless(torch.cuda.is_available(), "CUDA not available")
+class CudaTest(unittest.TestCase):
+    """The RHMC on a CUDA device against the same computation on the CPU (2^3 x 4 SU(3), Haar links,
+    masses [0.3, 0.5]): multishift CG, heat bath, action and force at the same phi, a two-level
+    Omelyan trajectory at the same (U, P, phi), and the reversibility round trip on the device."""
+
+    DEV = torch.device("cuda")
+
+    def test_multishift_and_term_against_cpu(self):
+        U, gen = haar_links(G4, 2, 141)
+        eo = StaggeredDirac(U, MASSES, G4).even_odd()
+        eo_d = StaggeredDirac(U.to(self.DEV), MASSES.to(self.DEV), G4).even_odd()
+        b = eo.even(torch.randn(G4.staggered_shape(2), dtype=C, generator=gen))
+        shifts = [0.0, 1e-3, 0.05, 1.0, 30.0]
+        r_c = multishift_cg(eo.apply, b, shifts, tol=1e-12, max_iter=3000)
+        r_d = multishift_cg(eo_d.apply, b.to(self.DEV), shifts, tol=1e-12, max_iter=3000)
+        dev = ((r_d.x.cpu() - r_c.x).reshape(5, 2, -1).norm(dim=-1) / r_c.x.reshape(5, 2, -1).norm(dim=-1)).max().item()
+        self.assertLess(dev, 1e-10)
+        self.assertLess((r_d.iterations.cpu() - r_c.iterations).abs().max().item(), 3)
+        self.assertLess(r_d.residual.max().item(), 2e-12)
+        S_c = RootedStaggeredPseudofermion(MASSES, G4, solver_tol=1e-13)
+        S_d = RootedStaggeredPseudofermion(MASSES.to(self.DEV), G4, solver_tol=1e-13)
+        g_d = torch.Generator(device=self.DEV).manual_seed(5)
+        S_d.refresh(U.to(self.DEV), g_d)
+        eta2 = (S_d.eta[0].abs() ** 2).reshape(2, -1).sum(1)
+        self.assertLess(((S_d.action(U.to(self.DEV)) - eta2).abs() / eta2).max().item(), 1e-9)
+        S_c.phi = [p.cpu() for p in S_d.phi]
+        V, _ = haar_links(G4, 2, 142)
+        for approx in ("action", "force"):
+            a_c, a_d = S_c.action(V, approx), S_d.action(V.to(self.DEV), approx).cpu()
+            self.assertLess(((a_d - a_c).abs() / a_c.abs()).max().item(), 1e-11, approx)
+        F_c, F_d = S_c.force(V), S_d.force(V.to(self.DEV)).cpu()
+        self.assertLess((F_d - F_c).abs().max().item(), 1e-10 * max(1.0, F_c.abs().max().item()))
+
+    def test_trajectory_and_reversibility_on_device(self):
+        U, gen = haar_links(G4, 2, 151)
+        P = H.random_momenta(U.shape, generator=gen)
+        hams = {}
+        for dev in (torch.device("cpu"), self.DEV):
+            hams[dev.type] = RootedStaggeredHamiltonian(5.0, MASSES.to(dev), G4, exponent=HALF, n_gauge_substeps=2,
+                                                        solver_tol=1e-14)
+        hams["cpu"].refresh(U, gen)
+        hams["cuda"].fermion.phi = [p.to(self.DEV) for p in hams["cpu"].fermion.phi]
+        out = {}
+        for name, ham in hams.items():
+            dev = torch.device(name)
+            hmc = H.HMC(G4, ham, tau=0.5, n_steps=4, integrator="omelyan")
+            U1, P1, _ = hmc.integrate(U.to(dev), P.to(dev))
+            dH = ham.energy_difference(U.to(dev), P.to(dev), U1, P1)
+            out[name] = (U1.cpu(), P1.cpu(), dH.cpu())
+            if name == "cuda":
+                U2, P2, _ = hmc.integrate(U1, -P1)
+                self.assertLess((U2.cpu() - U).abs().max().item(), 1e-12)
+                self.assertLess((P2.cpu() + P).abs().max().item(), 1e-12)
+        self.assertLess((out["cuda"][0] - out["cpu"][0]).abs().max().item(), 1e-11)
+        self.assertLess((out["cuda"][2] - out["cpu"][2]).abs().max().item(), 1e-8)
+        say(f"RHMC trajectory CUDA vs CPU: dH {out['cpu'][2].tolist()} vs {out['cuda'][2].tolist()}")
 
 
 if __name__ == "__main__":

@@ -55,9 +55,19 @@ Solver checks. Every multishift solve (refresh, action, force) checks the true r
 of every shift against 10 max(tol, 1e3 eps) (the slack policy of hasenbusch.RatioWilsonTerm: the
 true residual may sit slightly above tol at roundoff) and raises RuntimeError with the residual,
 the shift and the sample otherwise: an unconverged solve would silently bias the heat bath, the
-Metropolis test or the force.
+Metropolis test or the force. All solves go through `_solve` (one multishift CG from zero, checked
+and counted), the hook that main/main_hmc.py times.
+
+Exactness. The algorithm samples det r_S(M)^(-1) per field, not det M^g: with the certified
+relative error delta_S of r_S, |log det r_S(M)^(-1) - g log det M| <= -n_c log(1 - delta_S) for
+each of the n_pf fields (n_c = V/2 N eigenvalues), so the log of the ratio of the exact to the
+simulated weight is bounded by b = n_pf n_c |log(1 - delta_S)| on every configuration and any
+expectation value of a positive observable is biased by a relative amount of at most e^(2b) - 1
+(`approximation_info`, "log_weight_error_bound"). The heat bath r_H (same tolerance) and the
+solver residuals add errors of the same order or smaller. No reweighting is implemented.
 """
 
+import math
 from fractions import Fraction
 
 import numpy as np
@@ -137,9 +147,13 @@ def rational_apply(approx, apply, phi, tol=1e-10, max_iter=5000, check=None):
     res = multishift_cg(apply, phi, shifts, tol=tol, max_iter=max_iter)
     if check is not None:
         check_multishift(res, shifts, tol, max_iter, check)
+    return _rational_sum(approx, phi, res.x), res.x, res
+
+
+def _rational_sum(approx, phi, X):
+    """a_0 phi + sum_k a_k X_k, X_k = (A + b_k)^-1 phi (shape (K,) + phi.shape)."""
     a = _real_coefficients(approx.residues, phi)
-    out = approx.constant * phi + (a.view((-1,) + (1,) * phi.dim()).to(phi.dtype) * res.x).sum(0)
-    return out, res.x, res
+    return approx.constant * phi + (a.view((-1,) + (1,) * phi.dim()).to(phi.dtype) * X).sum(0)
 
 
 def staggered_rational_force(op, X, coefficients):
@@ -249,15 +263,26 @@ class RootedStaggeredPseudofermion(ActionTerm):
     # ---- bookkeeping ---------------------------------------------------------------------
     def reset_stats(self):
         self.stats = {"refresh_calls": 0, "action_calls": 0, "force_calls": 0, "solves": 0,
-                      "cg_iterations": 0, "last_iterations": None, "last_residual": None,
-                      "lambda_max_estimate": None}
+                      "cg_iterations": 0, "cg_iterations_per_sample": None, "last_iterations": None,
+                      "last_residual": None, "lambda_max_estimate": None}
 
     def _count(self, result):
         it = result.iterations.max(dim=0).values  # (B,) applications of M_ee
         self.stats["solves"] += 1
         self.stats["cg_iterations"] += int(it.max().item())
+        tot = self.stats["cg_iterations_per_sample"]
+        self.stats["cg_iterations_per_sample"] = it.clone() if tot is None or tot.shape != it.shape else tot + it
         self.stats["last_iterations"] = it
         self.stats["last_residual"] = result.residual.max(dim=0).values
+
+    def _solve(self, op, rhs, approximation, tol, where):
+        """(M_ee + b_k)^-1 rhs for the shifts b_k of `approximation`: one multishift CG from zero,
+        checked (`check_multishift`, label `where`) and counted. Returns the MultishiftResult."""
+        shifts = approximation.shifts.tolist()
+        res = multishift_cg(op.apply, rhs, shifts, tol=tol, max_iter=self.max_iter)
+        self._count(res)
+        check_multishift(res, shifts, tol, self.max_iter, where)
+        return res
 
     @property
     def n_components(self):
@@ -268,6 +293,27 @@ class RootedStaggeredPseudofermion(ActionTerm):
     def n_flavours(self):
         """gamma * 2^(D/2) (a Fraction)."""
         return self.exponent * 2 ** (self.geometry.D // 2)
+
+    def approximation_info(self):
+        """JSON-ready record of the algorithm (run metadata): exponent, flavours, n_pf, the spectral
+        interval and the rigorous one it contains, per approximation (action r_S, heat bath r_H,
+        force r_F) the power, method, degree, certified relative error, cancellation and rounding,
+        the solver settings, and the bound b on |log(exact / simulated weight)| per configuration
+        with the relative bias bound e^(2b) - 1 (module docstring, Exactness)."""
+        def one(a):
+            return {"power": str(a.power), "method": a.method, "degree": a.degree, "error": float(a.error),
+                    "cancellation": float(a.cancellation), "rounding": float(a.rounding)}
+
+        delta = float(self.action_approx.error)
+        bound = self.n_pf * self.n_components * -math.log1p(-delta) if delta < 1 else math.inf
+        return {"exponent": str(self.exponent), "n_flavours": str(self.n_flavours), "n_pf": self.n_pf,
+                "spectral_bounds": list(self.spectral_bounds), "required_bounds": list(self.required_bounds),
+                "unsafe_bounds": self.unsafe_bounds, "spectrum_check_iterations": self.spectrum_check_iterations,
+                "action": one(self.action_approx), "heatbath": one(self.heatbath_approx),
+                "force": one(self.force_approx), "solver_tol": self.solver_tol,
+                "action_solver_tol": self.action_solver_tol, "max_iter": self.max_iter, "multishift_guess": "zero",
+                "log_weight_error_bound": bound,
+                "relative_bias_bound": math.expm1(2.0 * bound) if bound < 300 else math.inf}
 
     # ---- operators -----------------------------------------------------------------------
     def dirac(self, U):
@@ -323,9 +369,9 @@ class RootedStaggeredPseudofermion(ActionTerm):
         for _ in range(self.n_pf):
             eta = op.even(torch.randn(self.geometry.staggered_shape(U.shape[0]), generator=generator,
                                       dtype=U.dtype, device=U.device))
-            phi, _, res = rational_apply(self.heatbath_approx, op.apply, eta, self.action_solver_tol, self.max_iter,
-                                         check="RootedStaggeredPseudofermion.refresh")
-            self._count(res)
+            res = self._solve(op, eta, self.heatbath_approx, self.action_solver_tol,
+                              "RootedStaggeredPseudofermion.refresh")
+            phi = _rational_sum(self.heatbath_approx, eta, res.x)
             self.eta.append(eta)
             self.phi.append(op.even(phi))
         self._refresh_links = U
@@ -346,9 +392,8 @@ class RootedStaggeredPseudofermion(ActionTerm):
         op = self.operator(U)
         total = None
         for phi in self.phi:
-            rphi, _, res = rational_apply(approx, op.apply, phi, tol, self.max_iter,
-                                          check="RootedStaggeredPseudofermion.action")
-            self._count(res)
+            res = self._solve(op, phi, approx, tol, "RootedStaggeredPseudofermion.action")
+            rphi = _rational_sum(approx, phi, res.x)
             s = (phi.conj() * rphi).real.reshape(phi.shape[0], -1).sum(1)
             total = s if total is None else total + s
         return total
@@ -373,10 +418,7 @@ class RootedStaggeredPseudofermion(ActionTerm):
         op = self.operator(U)
         F = None
         for phi in self.phi:
-            shifts = approx.shifts.tolist()
-            res = multishift_cg(op.apply, phi, shifts, tol=self.solver_tol, max_iter=self.max_iter)
-            self._count(res)
-            check_multishift(res, shifts, self.solver_tol, self.max_iter, "RootedStaggeredPseudofermion.force")
+            res = self._solve(op, phi, approx, self.solver_tol, "RootedStaggeredPseudofermion.force")
             f = staggered_rational_force(op, op.even(res.x), approx.residues)
             F = f if F is None else F + f
         return F
