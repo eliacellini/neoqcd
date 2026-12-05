@@ -1818,6 +1818,17 @@ Physics with the kernels:
   and 32 replica chains). After job 66271801 alone (315 trajectories per run, cut 60), the cold ones
   lay 2.2σ higher, the same sign as the 5e pair (+1.4σ). With twice the statistics and the cut at
   100, the difference is +0.00036(27), i.e. +1.3σ. So cut cold starts at 100 here.
+- am = 0.05 (job 66280000): the three runs continued from their last am = 0.1 links
+  (`START_MASS=0.1`, seeds 101-103), about 165 trajectories each at 9.3 s.
+  - Over trajectories 40-165: acceptance 0.74-0.77, dH rms 0.65-0.70, ⟨e^{−ΔH}⟩ = 0.990(9). The
+    24 outer steps that suit am = 0.1 are short here. With dH rms ∝ h², 36 outer steps would give a
+    dH rms of about 0.3 and an acceptance near 0.9 (estimate).
+  - The plaquette relaxes slowly from 0.502. Its 20-trajectory block means are 0.509, 0.515,
+    0.518, 0.520 and 0.521, then 0.519-0.523 over trajectories 100-165, with the three runs still
+    2-3σ apart. These errors come from the replica spread: on such short tails the Gamma errors
+    are 2-3× smaller and not reliable.
+  - So no plaquette is quoted at am = 0.05. A run there needs several hundred trajectories after
+    the change of mass.
 
 What a fused staggered operator would still buy (estimate, not measured). Take a fused M_ee at the
 bandwidth of the fused Wilson kernel: it would be about 3× faster than `HalfLatticeStaggered`, since
