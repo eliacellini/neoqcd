@@ -63,7 +63,9 @@ with an exact-determinant HMC of det(M_ee)^{1/2} at 4^4, β = 5.2: validated at 
 
 - DD-HMC in the drivers and the fast path (the algorithm itself is in `ddhmc.py`, §5c).
 - Hasenbusch (or clover) terms in the SNF layers (refused by `PseudofermionAction`).
-- O-REX and NEO-REX with fermions (out of this plan).
+- O-REX and NEO-REX with fermions (out of this plan). The first two steps of
+  `orex_neorex_fermions_plan.md` exist: one block around the defect with an exact factorisation of
+  det D, and the noise of the Schur term along a block-only protocol at 8^4 (§5h).
 - The 8^4, β = 5.6, κ = 0.1545 point (openQCD reference 0.5687(3) available) and the
   comparison with Grid. The 4^4 and 8^4 κ = 0.153 openQCD comparisons are done (§5b).
 - CUDA: `main_hmc.py` (reference and `--fast`) and the SNF/REX drivers (reference) have run on an
@@ -240,6 +242,7 @@ periodic top rung (guarded). The swap uniforms come from a separate CPU generato
 | `rex.py` | `swap_action_difference`, `FermionREXTarget`, `distributed_rex_step`, `FermionREX` (`swap_generator`, `swap_seed`) |
 | `pg.py`, `_gauge_cnf.py` | PG training of a flow field with fermions (§5d): `pseudofermion_pg_term`, `fermion_path_gradient_loss`, `quenched_path_gradient_loss`, `loss_actions`, `FermionCNFREXTrainer`, `DistributedFermionCNFREXTrainer`; measurements `measure_fields`, `flowed_works`, `phi_noise_sample`, `phi_floor_sample` |
 | `io.py` | `save_state`/`load_state` (`.pt` + `.json` sidecar), `restore_generator`, `ObservableWriter`, `read_observables`, `write_npz`, `atomic_json_save`, `n_flavours` |
+| `defect_block.py` | one block around the defect (§5h): `DefectBlockDecomposition`, `defect_block_origin`, `defect_link_mask`, `restricted_dirac`, `restricted_log_det`, `dense_schur_complement`, `FrozenSchurEstimator` |
 
 ## 4. How to test
 
@@ -2454,6 +2457,178 @@ and `run.rhmc` (degrees 15 / 15 / 9, bias bound b = 2.30e-9).
   physics). Narrower spectral bounds (`unsafe_bounds`) are a library option only.
 - `--md-kernels` (the staggered gauge-force and update kernels) is refused with
   `--staggered-flavours`; the RHMC runs the torch MD.
+
+## 5h. One block around the defect, and the noise of the Schur term along a block-only protocol (`defect_block.py`, `main/measure_orex_schur_fermions.py`)
+
+First two steps of `orex_neorex_fermions_plan.md` (its steps 2 and 1): the decomposition and a
+measurement. There is no O-REX/NEO-REX sampler with fermions yet.
+
+**Verdict.**
+- The factorisation det D = det D_Λ · det D_rest · det R is exact to rounding. Unit tests: 2D
+  8×8 SU(3), 4 × 2³ SU(3) and 4^4 SU(2), with and without even-odd, both time signs, phase
+  included, mismatch below 1e-9. The frozen-noise Schur estimator obeys
+  E_η e^{−W_Schur} = |det R(U)|²/|det R(U_0)|² (2D, dense spectrum and 4000 noise fields).
+- The noise of the Schur term does not depend on the coupling step Δc. It grows with how far the
+  active links move. With τ = 1 updates it is close to its plateau after one to three updates.
+  Per replica, Var W_Schur is:
+  - 0.43-0.55 (±0.02-0.05) for the 4^4 block (32 active links);
+  - 1.7-2.2 (±0.2) for the 5^4 block (216 active links);
+  - 6.1-7.4 (±0.5) for the 6^4 block (768 active links).
+  Most of it is pseudofermion noise: 95-100% at 4^4 and 5^4, 84-100% at 6^4.
+- For a rung step Δc = 0.1 (c = 1 → 0.9) with τ = 1 updates, Var W_Schur/Var W_gauge and the
+  Gaussian swap estimate (gauge only → gauge plus Schur; gauge only is 0.51-0.62 everywhere) are:
+  - 4^4: ratio 0.59(10)-0.63(13), swap estimate 0.41-0.48;
+  - 5^4: ratio 2.0(6)-4.4(8), swap estimate 0.24-0.27;
+  - 6^4: ratio 8.6(1.7)-14(3), swap estimate 0.05-0.07.
+- Shorter updates (τ = 0.5, 2 Omelyan steps) lower the noise only while the links have not moved
+  far. At 4^4, Var W_Schur is 0.25-0.35 (ratio 0.33(5)-0.50(11)). At 6^4 it grows from 2.3 to 6.1
+  between n_step 2 and 8.
+- Option 1 of the plan (Schur term once in the work) is viable only with the 4^4 block. That
+  block's margin-2 core holds 32 of the 104 links whose plaquettes depend on c (the 8 defect links
+  among them); the 5^4 core holds 68 and the 6^4 core all 104. A block large enough to move every
+  c-dependent link makes the option-1 work too noisy.
+- Option 2 (Schur accept/reject after every update, φ frozen) costs one full solve per update.
+  The acceptance of a block update is:
+  - 4^4: 0.69-0.75 (τ = 1), 0.79-0.84 (τ = 0.5);
+  - 5^4: 0.51-0.53 (τ = 1);
+  - 6^4: 0.27-0.37 (τ = 1), 0.47-0.52 (τ = 0.5).
+  It is the cheapest exact option for 5^4 and 6^4.
+- Option 3 (Schur force in the block HMC) has no Schur noise and no extra rejection, at about
+  16 full-lattice solves per update.
+- 16^4: no thermalised ensemble exists (cost below), so it was not measured.
+
+Measured on 2026-12-05 on A100s (Leonardo, debug QOS), jobs 66368513, 66373403 and 66373849.
+
+**Decomposition** (`DefectBlockDecomposition`).
+- Λ is a periodic box of extents b (any b_μ ≤ extent, not the whole lattice) with corner
+  `origin`. `defect_block_origin` centres it on the endpoints of the defect links. On 8^4 with
+  L_d = 2 at t = 0, x = 0 the corners are (6,7,7,7) for b = 4 and 5 (the extra site goes to the
+  upper side) and (5,6,6,6) for b = 6.
+- The class is a `ddhmc.BlockDecomposition` with black = Λ and white = the rest, so `DDOperators`,
+  `SchurTwoFlavour`, `FastSchurTwoFlavour` and the fast and fused block terms run on it unchanged.
+- P = exterior boundary: the sites of the rest next to Λ, the support of φ_R.
+  R = P(1 − D_rest^{-1} D_∂S D_Λ^{-1} D_∂)P (§5c), with dimension |P| · 12: 6144 (b = 4), 12000
+  (b = 5) and 20736 (b = 6).
+- Link distance: the hops needed to leave Λ from the nearer endpoint (1 on the interior boundary,
+  0 outside, as `pf_noise.block_link_distance`). Active links have distance ≥ margin (default 2).
+  An active link never touches the interior boundary, so D_rest, D_∂ and D_∂S never change in a
+  block-only update. b = 4 has 32 active links, b = 5 has 216 and b = 6 has 768.
+- `restricted_dirac` / `restricted_log_det` give the dense D_S on any site set S, in even-odd form
+  (dimension 1536 for 4^4, 3744 for 5^4, 7776 for 6^4; 0.021, 0.059 and 0.30 s per configuration
+  on an A100) or not.
+  `dense_schur_complement` gives the dense R (tests).
+- `FrozenSchurEstimator`: φ = R(U_0)η is drawn once and held fixed, and
+  W_Schur(U) = |R(U)^{-1}φ|² − η†η, which costs one full solve.
+- Convention: the plan writes φ = R†η together with φ†(RR†)^{-1}φ. That pair gives η†η at U_0 only
+  for a normal R. The code uses φ = Rη (as `SchurTwoFlavour`).
+
+**Tests** (`test_fermions_defect_block`, 11 tests, 58 s; `test_fermions_orex_schur`, 4 tests, 6 s;
+green on a debug node, job 66373403):
+- geometry against explicit coordinates and a breadth-first distance;
+- the factorisation and its phase, and R and R^{-1} of the solver path against the dense
+  complement (relative 1e-9);
+- the quadratic form W = η†(A†A − 1)η with A = R_1^{-1}R_0, for both the reference and the fast
+  Schur term;
+- E e^{−W} = 1/det(A†A) = (det-ratio of D)/(det-ratio of D_Λ), and a Monte Carlo average over 4000
+  η, with mean, E W = Σ(a−1) and Var W = Σ(a−1)² within errors;
+- the block-only update leaves inactive links bitwise unchanged;
+- an end-to-end run of the script on a 2D toy ensemble.
+
+**Measurement.**
+- Ensemble: the 16 chains of the 8^4 fused-kernel validation run at trajectory 500 (β = 5.6,
+  κ = 0.153, periodic, P = 0.56636; `ferm_runs/dd3/.../start_sources`). Each chain enters with 4
+  copies translated by (0,0,0,0), (0,0,4,4), (0,4,0,4) and (0,4,4,0), so 64 gauge fields, each with
+  K = 8 noise fields η.
+- Protocol: c goes from 1 to c_end in n_step equal steps. The gauge work S_g(c_{n+1}) − S_g(c_n) is
+  taken at fixed links. At each interior point there is one block-only HMC update: DDHMC without
+  translation, τ = 1, 3 Omelyan steps, 4 gauge substeps, the block pseudofermion on D_Λ ⊕ D_rest
+  plus the gauge action at c, moving active links only. Its target on the active links is
+  e^{−S_g^c}|det D_Λ|², the intermediate distribution of option 1. The HMC acceptance is 0.98-1.00
+  (4^4), 0.96-0.98 (5^4) and 0.86-0.95 (6^4). Job 66373849 also ran τ = 0.5 (2 Omelyan steps).
+- Errors: bootstrap over the 16 chains, with the copies of a chain resampled together. These are
+  independent chains, not a time series, so there is no autocorrelation and no Gamma analysis.
+- Floor check: S_Schur(U_0) − η†η is below 3.2e-8 for an action of size ≈ 6144 / 20736.
+- How to run: `sbatch --chdir=$PWD -J ferm-<tag>-schur job/debug_tests_fermions.sh none -- bash
+  job/debug_orex_schur_fermions.sh [driver args] [--next driver args ...]`. Outputs go to
+  `output/orex_schur/<job id>[/run<i>]` (results.json, raw_b<b>_n<n_step>.npz, log.txt).
+
+| b, c_end, τ | n_step | Var W_Schur [noise part] | Var W_gauge | ratio | opt. 2, first update | swap est. gauge / total |
+|---|---|---|---|---|---|---|
+| 4, 0.9, 1 | 2 | 0.517(32) [0.513] | 0.883(120) | 0.59(10) | 0.714(14) | 0.51 / 0.41 |
+| 4, 0.9, 1 | 4 | 0.439(28) [0.440] | 0.746(140) | 0.59(14) | 0.737(14) | 0.54 / 0.46 |
+| 4, 0.9, 1 | 8 | 0.433(23) [0.428] | 0.691(120) | 0.63(13) | 0.746(14) | 0.56 / 0.48 |
+| 5, 0.9, 1 | 2 | 1.71(15) [1.67] | 0.865(203) | 2.0(6) | 0.533(13) | 0.51 / 0.27 |
+| 5, 0.9, 1 | 4 | 2.24(13) [2.20] | 0.507(85) | 4.4(8) | 0.511(23) | 0.62 / 0.25 |
+| 5, 0.9, 1 | 8 | 2.19(20) [2.08] | 0.594(96) | 3.7(8) | 0.513(17) | 0.59 / 0.24 |
+| 6, 0.9, 1 | 2 | 6.13(46) [5.15] | 0.713(120) | 8.6(1.7) | 0.373(42) | 0.55 / 0.069 |
+| 6, 0.9, 1 | 4 | 6.62(51) [6.01] | 0.604(120) | 11.0(2.2) | 0.296(35) | 0.58 / 0.057 |
+| 6, 0.9, 1 | 8 | 7.39(50) [7.38] | 0.519(91) | 14.3(2.8) | 0.266(16) | 0.61 / 0.048 |
+| 4, 0.9, 0.5 | 2 | 0.249(13) [0.236] | 0.764(114) | 0.33(5) | 0.794(11) | 0.54 / 0.50 |
+| 4, 0.9, 0.5 | 4 | 0.309(26) [0.303] | 0.788(145) | 0.39(7) | 0.826(9) | 0.53 / 0.47 |
+| 4, 0.9, 0.5 | 8 | 0.349(22) [0.345] | 0.692(114) | 0.50(11) | 0.840(10) | 0.56 / 0.48 |
+| 6, 0.9, 0.5 | 2 | 2.31(19) [2.18] | 0.678(118) | 3.4(9) | 0.519(18) | 0.56 / 0.24 |
+| 6, 0.9, 0.5 | 4 | 4.06(26) [3.77] | 0.530(144) | 7.7(2.4) | 0.472(21) | 0.61 / 0.14 |
+| 6, 0.9, 0.5 | 8 | 6.07(44) [5.90] | 0.373(61) | 16.3(3.0) | 0.477(26) | 0.67 / 0.074 |
+| 4, 0.5, 1 | 2 | 0.547(33) [0.540] | 18.1(2.5) | 0.030(5) | 0.685(13) | 0.003 / 0.003 |
+| 4, 0.5, 1 | 4 | 0.457(26) [0.444] | 15.0(2.5) | 0.030(6) | 0.726(14) | 0.006 / 0.007 |
+| 4, 0.5, 1 | 8 | 0.442(30) [0.436] | 13.6(2.4) | 0.032(7) | 0.742(15) | 0.009 / 0.010 |
+| 4, 0.5, 1 | 16 | 0.528(49) [0.508] | 11.8(3.1) | 0.045(16) | 0.721(18) | 0.015 / 0.017 |
+| 6, 0.5, 1 | 2 | 6.14(47) [5.25] | 17.7(3.1) | 0.35(6) | 0.360(41) | 0.003 / 0.002 |
+| 6, 0.5, 1 | 4 | 6.70(50) [6.09] | 16.1(3.2) | 0.42(8) | 0.293(30) | 0.005 / 0.001 |
+| 6, 0.5, 1 | 8 | 7.42(45) [7.46] | 10.1(1.8) | 0.74(15) | 0.286(20) | 0.025 / 0.004 |
+| 6, 0.5, 1 | 16 | 7.10(49) [6.42] | 5.83(85) | 1.22(25) | 0.313(31) | 0.088 / 0.011 |
+
+τ = 1 means 3 Omelyan steps and τ = 0.5 means 2. Each row is 16 chains × 4 copies × 8 η; the
+errors are bootstrap errors over chains. Jobs: τ = 1 rows at c_end = 0.9 for b = 4 and 6 come
+from 66373403; b = 5 and τ = 0.5 from 66373849; c_end = 0.5 from 66368513 (n_step ≤ 4 at 6^4,
+all n_step at 4^4) and 66373403 (6^4, n_step 8 and 16).
+
+The swap estimate is erfc(√V/2), for two partners whose works are Gaussian with variance V
+each (gauge work only, then gauge plus Schur). It is a guide, not a measured acceptance.
+The c = 1 → 0.5 rows are a single large jump, used only to check that Var W_Schur does not
+follow Δc. The first-update acceptance of option 2 is exact, because the update starts from
+the equilibrium U_0. Averaged over all updates of the always-accepted option-1 path (an
+approximation after the first) it is 0.77-0.80 (4^4), 0.65-0.69 (5^4) and 0.52-0.64 (6^4) at
+τ = 1.
+
+Other observations:
+- The change of log det(D_Λ†D_Λ) after the protocol (the exact block factor, which cancels from
+  the option-1 work) has variance 0.08-0.17 (4^4), 0.8-1.0 (5^4) and 2.0-7.0 (6^4). The Schur
+  noise is larger than this block-determinant change.
+- Var W_gauge falls with n_step in both blocks. The 6^4 block, which moves all 104 c-dependent
+  links, gains more: at c_end = 0.5 its Var W_gauge goes from 17.7 (n_step 2) to 5.8 (n_step 16),
+  against 18.1 to 11.8 for the 4^4 block.
+- The pure-gauge protocol box of half size 0 (`utils.Defect.protocol_patch_mask(0)`, 512 links)
+  holds 68 of the 104 c-dependent links. This is noted, not investigated.
+
+**Cost in solves.** "Global" means a solve on the whole lattice (even-odd CGNE, about 155-170
+iterations at κ = 0.153 and tolerance 1e-10; R η also needs one D_rest solve, of the same size).
+- Option 1: no global solve per protocol step. Per protocol and replica: one refresh (one D_Λ and
+  one D_rest solve) and one full solve at the end.
+- Option 2: one full solve per update (S at the current state is cached), plus the refresh once
+  per protocol.
+- Option 3: two full solves per force evaluation (x = D^{-1}D_∂φ and ζ = γ5 D^{-1} γ5 χ), i.e. 14
+  for 3 Omelyan steps, plus one for the Metropolis step, plus the refresh: about 16 per update.
+- In this measurement the block HMC solves D_Λ ⊕ D_rest as one operator: 8 solves per update,
+  137 (4^4) and 87 (6^4) CG iterations each. The D_rest part is wasted work, because D_rest is
+  constant. A production kernel needs D_Λ only (plan step 3: exact block determinant).
+- Times on one A100 with the fused hop kernel (`KERNEL=cuda`). With the torch operator (job
+  66368513) the Schur solves are 13× and the updates 4-5× slower.
+  - one Schur solve for 512 (gauge, noise) pairs: 1.4 s;
+  - one block-only update of 64 gauge fields: 3.0-3.5 s at τ = 1, 2.1-2.5 s at τ = 0.5;
+  - one dense even-odd log det of the 6^4 block: 0.30 s.
+
+**16^4.** `ferm_runs` has no thermalised 16^4 ensemble. Its checkpoints are 8^4 and smaller; the
+16^4 benchmarks start from the 8^4 tiled 2^4. Thermalising 16 chains from the tiled 8^4
+(`--start-repeat`) at 12.8 s per trajectory (§5b, fused and MD kernels, τ = 1) takes about
+21-43 min for 100-200 trajectories: one or two debug jobs, or a short production job. It was not
+run (instructions: no thermalisation in debug chunks). The 16^4 measurement itself costs about
+16× the 8^4 one per gauge field.
+
+**Not done.** The O-REX/NEO-REX driver; the exact-block-determinant kernel (plan step 3); the 8^4
+check of the estimator against the dense det D ratio (plan §3); noise reduction for the 6^4
+Schur term (several η per replica: `pf_noise_statistics` in results.json has the ESS for 1, 2,
+4, 8 fields).
 
 ## 6. Known limitations and TODO
 
