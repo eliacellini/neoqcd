@@ -22,7 +22,7 @@ module load profile/deeplrn
 module load cineca-ai/
 # the virtual environment of the main checkout (a worktree has none); the code is the worktree's, via PYTHONPATH
 source /leonardo_work/INF26_sft/ecellini/neoqcd/.sunenv/bin/activate
-export PYTHONPATH="$PWD/src"
+export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"  # after the module path of cineca-ai (torch)
 export OMP_NUM_THREADS=1
 export NCCL_SHM_DISABLE=1
 # CUDA graph captures abort if NCCL's cleanup thread polls its events meanwhile (torch 2.0)
