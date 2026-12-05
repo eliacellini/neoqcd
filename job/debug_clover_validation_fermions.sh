@@ -35,13 +35,15 @@
 #           pfB     the pseudofermion HMC at c_sw = CSW_B.
 # Continuation parts (start from the final links of earlier runs in OUT, files tagged _c<n>):
 #   cont    lanes 0-3 continue exactA, pfA, exactB, pfB (budget CONT_SECONDS each).
-# Molecular dynamics and cost (on links given by MD_LINKS, a main_hmc checkpoint or a .pt file):
-#   md4 / md8   dH at three step sizes (Omelyan, leapfrog) and the reversibility round trip at
-#               (BETA, KAPPA8, CSW8) on 4^4 / 8^4; time8: seconds per trajectory of the clover and the
-#               plain Wilson reference paths from the same links.
+# 4^4 and 8^4 at (BETA, KAPPA8, CSW8), each on its own GPU (0: run8, 1: run4 then md4, 2: md8, 3: time8):
 #   run4 / run8 main_hmc.py --csw CSW8 --kappa KAPPA8 (reference path) on 4^4 (batch 32, cold) / 8^4
 #               (batch B8, from LINKS8), checkpoints every 5 trajectories, stopped after RUN_SECONDS
 #               (a later job resumes them).
+#   md4 / md8   dH at three step sizes (Omelyan and leapfrog at 4^4, Omelyan at 8^4) and the
+#               reversibility round trip, on MD4_LINKS (default: run4's checkpoint) / MD8_LINKS
+#               (default LINKS8; batch B8).
+#   time8       seconds per trajectory of the clover and the plain Wilson reference paths (Wilson at
+#               KAPPA8 and at 0.153) from LINKS8, two trajectories each.
 # After the lanes: compare (Gamma method: each pseudofermion run against the exact run at its c_sw;
 # cold starts cut at CUT_COLD trajectories) and analyse (main_hmc runs).
 #
@@ -49,7 +51,8 @@
 # (1.0), CSW_B (2.0), TS (4), LS (2), BATCH_S (256), N_STEPS_PF (12), N_STEPS_EXACT (8), N_GAUGE (3),
 # EXACT_SECONDS (540), EXACT0_SECONDS (300), QUENCHED_SECONDS (40), PF_SECONDS (900), KSCAN
 # ("0.125 0.13 0.135 0.14 0.145"), LINKS8 (thermalised 8^4 Wilson links, beta 5.6, kappa 0.153),
-# KAPPA8 (0.135), CSW8 (1.0), B8 (16), MD_LINKS, CONT_SECONDS (1200), RUN_SECONDS (1300), CUT_COLD
+# KAPPA8 (0.135), CSW8 (1.0), B8 (16), N_STEPS8 (10), N_STEPS4 (10), MD4_LINKS, MD8_LINKS, CONT_SECONDS
+# (1200), RUN_SECONDS (1300), RUN4_SECONDS (RUN_SECONDS; md4 follows run4 on its GPU), CUT_COLD
 # (60), TOTAL_SECONDS (1560, or what DEADLINE leaves: every lane is stopped by then), OUT
 # (output/clover_validation).
 # Usage: sbatch --chdir=$PWD -J ferm-clover-val job/debug_clover_validation_fermions.sh
@@ -76,7 +79,8 @@ EXACT_SECONDS="${EXACT_SECONDS:-540}"; EXACT0_SECONDS="${EXACT0_SECONDS:-300}"; 
 PF_SECONDS="${PF_SECONDS:-900}"; CONT_SECONDS="${CONT_SECONDS:-1200}"; RUN_SECONDS="${RUN_SECONDS:-1300}"
 KSCAN="${KSCAN:-0.125 0.13 0.135 0.14 0.145}"
 LINKS8="${LINKS8:-/leonardo_work/INF26_sft/ecellini/ferm_wt/infra3/output/hmc_fermions/wilson_8x8_b5.6_k0.153_fusedmd/checkpoint}"
-KAPPA8="${KAPPA8:-0.135}"; CSW8="${CSW8:-1.0}"; B8="${B8:-16}"; MD_LINKS="${MD_LINKS:-}"
+KAPPA8="${KAPPA8:-0.135}"; CSW8="${CSW8:-1.0}"; B8="${B8:-16}"; N_STEPS8="${N_STEPS8:-10}"; N_STEPS4="${N_STEPS4:-10}"
+RUN4_SECONDS="${RUN4_SECONDS:-$RUN_SECONDS}"
 CUT_COLD="${CUT_COLD:-60}"
 OUT="${OUT:-output/clover_validation}"
 if [[ -n "${DEADLINE:-}" ]]; then TOTAL_SECONDS=$(( DEADLINE - $(date +%s) - 120 )); fi
@@ -392,6 +396,8 @@ def md_checks(args, geo, device, U, label):
     out = {"label": label, "batch": int(U.shape[0]), "tau": args.tau, "n_gauge": args.n_gauge, "kappa": args.kappa,
            "csw": args.csw}
     for scheme, ns in (("omelyan", args.omelyan_steps), ("leapfrog", args.leapfrog_steps)):
+        if scheme not in args.schemes:
+            continue
         rows = []
         for n in ns:
             gen = torch.Generator(device=device).manual_seed(args.seed)
@@ -648,6 +654,7 @@ def main():
     p.add_argument("--max-batch", type=int, default=0)
     p.add_argument("--omelyan-steps", type=int, nargs=3, default=(6, 12, 24))
     p.add_argument("--leapfrog-steps", type=int, nargs=3, default=(12, 24, 48))
+    p.add_argument("--schemes", nargs="+", default=("omelyan", "leapfrog"), help="md: integrators to scan")
     p.add_argument("--label", type=str, default="md")
     p.add_argument("--tag", type=str, default="")
     p.add_argument("--seed", type=int, default=2024)
@@ -696,10 +703,6 @@ lane0() {
       --budget-quenched "$QUENCHED_SECONDS" --seed 2025
     note_rc $? "lane 0 exact c_sw 0 and quenched"
   fi
-  if has md4 && [[ -n "$MD_LINKS" ]]; then
-    run_py 0 md4 1300 md --out "$OUT" --beta "$BETA" --kappa "$KAPPA8" --csw "$CSW8" --links "$MD_LINKS" \
-      --n-steps 12 --n-gauge "$N_GAUGE" --label "md4_k${KAPPA8}_c${CSW8}" --seed 77; note_rc $? "lane 0 md4"
-  fi
 }
 lane1() {
   if has pfA; then
@@ -736,9 +739,9 @@ cont() {  # cont <lane> <kind> <csw> <n_steps> <seed>: continue the latest run o
     --start-links "$last" --suffix "_c${k}" --min-traj 5 --seed "$seed"
   note_rc $? "lane $lane continuation ${stem}_c${k}"
 }
-run_main() {  # run_main <lane> <name> <main_hmc arguments...>: a main_hmc.py run in OUT/<name> (resumed if possible)
-  local lane="$1" name="$2"; shift 2
-  local dir="$OUT/$name" resume=() limit=$RUN_SECONDS
+run_main() {  # run_main <lane> <name> <seconds> <main_hmc arguments...>: a main_hmc.py run in OUT/<name> (resumed if possible)
+  local lane="$1" name="$2" limit="$3"; shift 3
+  local dir="$OUT/$name" resume=()
   [[ -f "$dir/checkpoint.json" ]] && resume=(--resume)
   mkdir -p "$dir"
   (( limit > $(left) )) && limit=$(left)
@@ -760,26 +763,37 @@ else
   lane2 > "$OUT/lane2_${JOB}.txt" 2>&1 &
   lane3 > "$OUT/lane3_${JOB}.txt" 2>&1 &
 fi
-# 8^4 / 4^4 parts on their own lanes when requested (each lane also runs what the lists above give it)
+# 8^4 / 4^4 parts, each on its own GPU (shared with the lanes above if both are requested)
+RUN4="run4_k${KAPPA8}_c${CSW8}"
 if has run8; then
-  { run_main 0 "run8_k${KAPPA8}_c${CSW8}" --D 4 --T 8 --L 8 --N 3 --fermions wilson --beta "$BETA" --kappa "$KAPPA8" \
-      --csw "$CSW8" --batch "$B8" --tau 1.0 --n-steps 10 --n-gauge-substeps 4 --integrator omelyan --seed 1234 \
+  { run_main 0 "run8_k${KAPPA8}_c${CSW8}" "$RUN_SECONDS" --D 4 --T 8 --L 8 --N 3 --fermions wilson --beta "$BETA" --kappa "$KAPPA8" \
+      --csw "$CSW8" --batch "$B8" --tau 1.0 --n-steps "$N_STEPS8" --n-gauge-substeps 4 --integrator omelyan --seed 1234 \
       --start-config "$LINKS8" --start-replicas "$(python -c "print(','.join(map(str, range($B8))))")"
     note_rc $? "run8"; } > "$OUT/lane_run8_${JOB}.txt" 2>&1 &
 fi
-if has run4; then
-  { run_main 1 "run4_k${KAPPA8}_c${CSW8}" --D 4 --T 4 --L 4 --N 3 --fermions wilson --beta "$BETA" --kappa "$KAPPA8" \
-      --csw "$CSW8" --batch 32 --tau 1.0 --n-steps 10 --n-gauge-substeps 4 --integrator omelyan --seed 4321 \
-      --start cold; note_rc $? "run4"; } > "$OUT/lane_run4_${JOB}.txt" 2>&1 &
+if has run4 || has md4; then
+  {
+    if has run4; then
+      run_main 1 "$RUN4" "$RUN4_SECONDS" --D 4 --T 4 --L 4 --N 3 --fermions wilson --beta "$BETA" --kappa "$KAPPA8" --csw "$CSW8" \
+        --batch 32 --tau 1.0 --n-steps "$N_STEPS4" --n-gauge-substeps 4 --integrator omelyan --seed 4321 --start cold
+      note_rc $? "run4"
+    fi
+    if has md4 && [[ -f "${MD4_LINKS:-$OUT/$RUN4/checkpoint}.json" ]]; then
+      run_py 1 md4 900 md --out "$OUT" --beta "$BETA" --kappa "$KAPPA8" --csw "$CSW8" \
+        --links "${MD4_LINKS:-$OUT/$RUN4/checkpoint}" --n-steps "$N_STEPS4" --n-gauge 4 --omelyan-steps 5 10 20 \
+        --leapfrog-steps 10 20 40 --label "md4_k${KAPPA8}_c${CSW8}" --seed 77
+      note_rc $? "md4"
+    fi
+  } > "$OUT/lane_run4_${JOB}.txt" 2>&1 &
 fi
-if has md8 && [[ -n "$MD_LINKS" ]]; then
-  { run_py 2 md8 1300 md --out "$OUT" --beta "$BETA" --kappa "$KAPPA8" --csw "$CSW8" --links "$MD_LINKS" \
-      --max-batch "$B8" --n-steps 10 --n-gauge 4 --omelyan-steps 5 10 20 --leapfrog-steps 10 20 40 \
+if has md8; then
+  { run_py 2 md8 1300 md --out "$OUT" --beta "$BETA" --kappa "$KAPPA8" --csw "$CSW8" --links "${MD8_LINKS:-$LINKS8}" \
+      --max-batch "$B8" --n-steps "$N_STEPS8" --n-gauge 4 --omelyan-steps 5 10 20 --schemes omelyan \
       --label "md8_k${KAPPA8}_c${CSW8}" --seed 78; note_rc $? "md8"; } > "$OUT/lane_md8_${JOB}.txt" 2>&1 &
 fi
 if has time8; then
   { run_py 3 time8 1300 time8 --out "$OUT" --beta "$BETA" --kappa "$KAPPA8" --csw "$CSW8" --links "$LINKS8" \
-      --max-batch "$B8" --n-steps 10 --n-gauge 4 --n-traj 2 --wilson-path --label "time8_k${KAPPA8}_c${CSW8}" \
+      --max-batch "$B8" --n-steps "$N_STEPS8" --n-gauge 4 --n-traj 2 --wilson-path --label "time8_k${KAPPA8}_c${CSW8}" \
       --seed 79; note_rc $? "time8"; } > "$OUT/lane_time8_${JOB}.txt" 2>&1 &
 fi
 wait
