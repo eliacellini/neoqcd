@@ -335,6 +335,72 @@ class MainREXFermionsTest(unittest.TestCase):
         self.assertIsNone(side.get("kappa"))
 
 
+def _drop_solve_entries(path):
+    """Remove the solve_key entries from a checkpoint sidecar (a checkpoint written before 5 December)."""
+    meta = json.loads(path.read_text())
+    for name in ("solver_tol", "action_tol", "reuse_guess"):
+        del meta["extra"]["physics"][name]
+    path.write_text(json.dumps(meta))
+
+
+class SolveKeyTest(unittest.TestCase):
+    """--solver-tol, the action tolerance in use and --no-reuse-guess are in the resume keys of the REX
+    and SNF drivers (main_hmc.solve_key); a refusal names them; a checkpoint written before they were
+    takes them from its run_meta.json, else from the argument defaults."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_rex(self):
+        common = LATTICE + ["--ladder", "0,1", "--defect-shape", "line", "--defect-size", "2", "--seed", "4",
+                            "--checkpoint-every", "1"]
+        base = common + ["--solver-tol", "1e-9", "--no-reuse-guess"]
+        out = self.tmp / "rex"
+        REX.main(base + ["--steps", "1", "--out", str(out)])
+        key = json.loads((out / "checkpoint.json").read_text())["extra"]["physics"]
+        self.assertEqual((key["solver_tol"], key["action_tol"], key["reuse_guess"]), (1e-9, 1e-12, False))
+        for other, name in ((common + ["--no-reuse-guess"], "solver_tol: 1e-09 -> 1e-10"),
+                            (base + ["--action-tol", "1e-10"], "action_tol: 1e-12 -> 1e-10"),
+                            (common + ["--solver-tol", "1e-9"], "reuse_guess: False -> True")):
+            with self.subTest(name=name), self.assertRaisesRegex(SystemExit, f"differ.*{name}"):
+                REX.main(other + ["--steps", "2", "--out", str(out), "--resume"])
+        REX.main(base + ["--action-tol", "1e-12", "--steps", "2", "--out", str(out), "--resume"])
+        # an older checkpoint: the entries from its run_meta.json
+        _drop_solve_entries(out / "checkpoint.json")
+        with self.assertRaisesRegex(SystemExit, "reuse_guess: False -> True"):
+            REX.main(common + ["--solver-tol", "1e-9", "--steps", "3", "--out", str(out), "--resume"])
+        REX.main(base + ["--steps", "3", "--out", str(out), "--resume"])
+        self.assertEqual(json.loads((out / "checkpoint.json").read_text())["extra"]["physics"]["solver_tol"], 1e-9)
+        # ... else from the defaults
+        _drop_solve_entries(out / "checkpoint.json")
+        (out / "run_meta.json").unlink()
+        with self.assertRaisesRegex(SystemExit, "solver_tol: 1e-10 -> 1e-09"):
+            REX.main(base + ["--steps", "4", "--out", str(out), "--resume"])
+        REX.main(common + ["--steps", "4", "--out", str(out), "--resume"])
+        self.assertEqual(int(read_observables(out / "observables.csv")["step"].max()), 3)
+
+    def test_snf(self):
+        base = LATTICE + ["--protocol", "kappa", "--final", "0.19", "--n-step", "1", "--mode", "nemcmc",
+                          "--batch", "2", "--eval-samples", "2", "--seed", "3", "--checkpoint-every", "1"]
+        tight = base + ["--solver-tol", "1e-9"]
+        out = self.tmp / "snf"
+        SNF.main(tight + ["--out", str(out)])
+        key = json.loads((out / "pool.json").read_text())["extra"]["physics"]
+        self.assertEqual((key["solver_tol"], key["action_tol"], key["reuse_guess"]), (1e-9, 1e-12, True))
+        for other, name in ((base, "solver_tol: 1e-09 -> 1e-10"), (tight + ["--no-reuse-guess"], "reuse_guess")):
+            with self.subTest(name=name), self.assertRaisesRegex(SystemExit, name):
+                SNF.main(other + ["--out", str(out), "--resume"])
+        SNF.main(tight + ["--action-tol", "1e-12", "--out", str(out), "--resume"])
+        _drop_solve_entries(out / "pool.json")  # older checkpoint: from run_meta.json, and compared
+        with self.assertRaisesRegex(SystemExit, "solver_tol: 1e-09 -> 1e-10"):
+            SNF.main(base + ["--out", str(out), "--resume"])
+        SNF.main(tight + ["--out", str(out), "--resume"])
+
+
 class REXDefectAndLadderTest(unittest.TestCase):
     """The drivers build the defect of size L_d exactly as main_pt_obc.py (`utils.Defect`), and a
     fermionic REX run feeds the optimal-ladder machinery of the pure-gauge code unchanged."""

@@ -116,7 +116,7 @@ for _p in (ROOT / "src", ROOT / "main"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from main_hmc import _sync  # noqa: E402
+from main_hmc import _sync, solve_key  # noqa: E402
 from main_rex_fermions import OBS_FIELDS, add_rex_args, resolve_ladder, swap_meta  # noqa: E402
 from main_snf_fermions import (  # noqa: E402
     SolveMonitor,
@@ -127,6 +127,7 @@ from main_snf_fermions import (  # noqa: E402
     convergence_from_csv,
     defect_key,
     fermion_kwargs,
+    key_differences,
     nan_max,
     run_info,
     staggered_key,
@@ -134,6 +135,7 @@ from main_snf_fermions import (  # noqa: E402
     state_couplings,
     upgrade_csv_header,
     validate_common,
+    with_solve_key,
 )
 
 from neoqcd.distributedPT import ParallelTempering, PTConfig  # noqa: E402
@@ -227,7 +229,7 @@ def physics_key(args, ladder, world_size):
         "n_chains": args.n_chains, "defect": defect_key(args), "tau": float(args.tau), "n_steps": args.n_steps,
         "n_gauge_substeps": args.n_gauge_substeps, "integrator": list(args.integrator_levels),
         "swap_parity": args.swap_parity, "periodic_translation": bool(args.periodic_translation),
-        "therm": int(args.therm), **staggered_key(args),
+        "therm": int(args.therm), **solve_key(vars(args)), **staggered_key(args),
     }
 
 
@@ -556,9 +558,10 @@ def run(args, argv, device, backend):
             ok, message = False, f"--resume: rank {rank} cannot read slot {committed_slot}: {exc.__class__.__name__}: {exc}"
         comm.all_ok(ok, message)
         extra = meta["extra"]
-        comm.all_ok(extra.get("physics") == key and extra.get("rank") == rank,
-                    f"--resume: checkpoint of rank {extra.get('rank')} with parameters {extra.get('physics')} "
-                    f"differs from rank {rank} with {key}")
+        physics = with_solve_key(extra.get("physics"), meta_path, log=log0)
+        comm.all_ok(physics == key and extra.get("rank") == rank,
+                    f"--resume: checkpoint of rank {extra.get('rank')} on rank {rank}; parameters that differ "
+                    f"from this run's: {'; '.join(key_differences(physics, key)) or 'none'}")
         comm.all_ok(meta["rng"]["device"].split(":")[0] == device.type,
                     f"--resume: checkpoint RNG is for {meta['rng']['device']}, run on {device}")
         comm.all_ok(int(rex_state["n_steps_done"]) == n_done and int(meta["trajectory"]) == n_done,

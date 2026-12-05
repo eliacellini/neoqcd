@@ -369,6 +369,15 @@ class DistributedREXArgsTest(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 driver.parse_args(WILSON + bad)
 
+    def test_solve_entries_in_the_key(self):
+        """--solver-tol, the action tolerance in use and --no-reuse-guess are in the resume key (as in
+        main_rex_fermions.py; older checkpoints are filled by main_snf_fermions.with_solve_key)."""
+        driver = _load("main_rex_fermions_distributed")
+        key = driver.physics_key(driver.parse_args(WILSON + ["--solver-tol", "1e-9", "--no-reuse-guess"]), [0.0, 1.0], 2)
+        self.assertEqual((key["solver_tol"], key["action_tol"], key["reuse_guess"]), (1e-9, 1e-12, False))
+        key = driver.physics_key(driver.parse_args(WILSON + ["--action-tol", "1e-11"]), [0.0, 1.0], 2)
+        self.assertEqual((key["solver_tol"], key["action_tol"], key["reuse_guess"]), (1e-10, 1e-11, True))
+
     def test_seeds_collision_free(self):
         """Seeds s and s + 1 share no stream on any pair of ranks (seed + rank would: s, 1 == s + 1, 0)."""
         driver = _load("main_rex_fermions_distributed")

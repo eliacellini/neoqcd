@@ -70,7 +70,9 @@ configurations, each of which needs its own, so `solves` is also the number of s
 
 Resume: --resume reads pool.* (and the flow file of the pool's step, `load_flow_checkpoint`),
 checks the physics parameters and the training settings (`check_resume_key`; entries an older
-checkpoint lacks are accepted with a note), drops CSV rows past the checkpoint and continues
+checkpoint lacks are accepted with a note, except --solver-tol, the action tolerance in use and
+--no-reuse-guess, which it takes from its run_meta.json or else the defaults and compares,
+`with_solve_key`), drops CSV rows past the checkpoint and continues
 training or evaluation where the checkpoint left it. Checkpoints write the flow first (atomically,
 the old flow.pt kept as flow_prev.pt) and then the pool, whose sidecar commits the pair: at any kill
 one flow file matches the pool, and a pair where none does is refused.
@@ -102,10 +104,13 @@ for _p in (ROOT / "src", ROOT / "main"):
         sys.path.insert(0, str(_p))
 
 from main_hmc import (  # noqa: E402
+    SOLVE_KEY_DEFAULTS,
     _sync,
     add_force_solve_args,
     choose_device,
     force_solve_kwargs,
+    run_meta_parameters,
+    solve_key,
     validate_force_solves,
 )
 
@@ -612,6 +617,7 @@ def physics_key(args):
         "defect": defect_key(args) if args.uses_defect else None,
         "n_traj": args.n_traj, "tau": float(args.tau), "n_steps": args.n_steps,
         "n_gauge_substeps": args.n_gauge_substeps, "integrator": list(args.integrator_levels),
+        **solve_key(vars(args)),
         **staggered_key(args),
         **residual_key(args),
         **training_key(args),
@@ -686,6 +692,25 @@ def build_defect_mask(args, geometry):
     idx = (0, args.defect_time_slice, slice(0, args.defect_size)) + (args.defect_space_slice,) * (geometry.D - 2)
     m[idx] = 1.0
     return torch.stack((1.0 - m, m), dim=0)
+
+
+def with_solve_key(stored, meta_path, log=print):
+    """A checkpoint's physics key with the `main_hmc.solve_key` entries (--solver-tol, the action
+    tolerance in use, --no-reuse-guess; in the key since 5 December) that it lacks: those of the
+    "parameters" of the run_meta.json written with it, else of the argument defaults, with one log
+    line. Then they are compared like every entry: an old run resumes with the settings it ran with,
+    and a resume with others is refused naming them. A key that has them is returned unchanged."""
+    stored = dict(stored or {})
+    missing = [k for k in SOLVE_KEY_DEFAULTS if k not in stored]
+    if not missing:
+        return stored
+    params = run_meta_parameters(meta_path)
+    source = "run_meta.json" if params is not None and "solver_tol" in params else "defaults"
+    entries = solve_key(params if source == "run_meta.json" else {})
+    stored.update({k: entries[k] for k in missing})
+    log(f"note: --resume: the checkpoint predates the resume-key entries {missing}: taken from {source} "
+        f"({', '.join(f'{k}={entries[k]!r}' for k in missing)})")
+    return stored
 
 
 def staggered_key(args):
@@ -1197,7 +1222,8 @@ def main(argv=None):
         if not pool_prefix.with_suffix(".json").exists():
             raise SystemExit(f"--resume: no checkpoint in {out}")
         U, meta, rng_state = load_state(pool_prefix, device=device)
-        check_resume_key(meta["extra"].get("physics"), key, log=lambda m: _log(args, m))
+        check_resume_key(with_solve_key(meta["extra"].get("physics"), meta_path, log=lambda m: _log(args, m)), key,
+                         log=lambda m: _log(args, m))
         if meta["rng"]["device"].split(":")[0] != device.type:
             raise SystemExit(f"--resume: checkpoint RNG is for {meta['rng']['device']}, run on {device}")
         restore_generator(generator, rng_state)

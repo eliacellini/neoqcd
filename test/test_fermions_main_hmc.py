@@ -435,6 +435,71 @@ class MainHMCTest(unittest.TestCase):
         MAIN.main(WILSON + ["--n-traj", "3", "--resume", "--out", str(out)])
         self.assertEqual(MAIN.stored_solver_key({}, out / "missing.json"), ({"fast": False}, "defaults"))
 
+    def test_cg_settings_are_part_of_the_resume_key(self):
+        """--solver-tol, the action tolerance in use and --no-reuse-guess must match to resume (entry
+        "solves"; a refusal names the setting); --action-tol 1e-12 is the default's tolerance; the
+        integrator may change; --fermions none has no entry."""
+        out = self.tmp / "solves"
+        base = WILSON + ["--solver-tol", "1e-9"]
+        MAIN.main(base + ["--n-traj", "2", "--out", str(out)])
+        self.assertEqual(load_state(out / "checkpoint")[1]["extra"]["solves"],
+                         {"solver_tol": 1e-9, "action_tol": 1e-12, "reuse_guess": True})
+        for other, name in ((WILSON, "solver_tol: 1e-09 -> 1e-10"), (base + ["--action-tol", "1e-11"], "action_tol"),
+                            (base + ["--no-reuse-guess"], "reuse_guess: True -> False")):
+            with self.subTest(name=name), self.assertRaisesRegex(SystemExit, f"differ.*solves.{name}"):
+                MAIN.main(other + ["--n-traj", "3", "--resume", "--out", str(out)])
+        MAIN.main(base + ["--action-tol", "1e-12", "--n-steps", "4", "--n-traj", "3", "--resume", "--out", str(out)])
+        self.assertEqual(json.loads((out / "run_meta.json").read_text())["trajectories_done"], 3)
+        # Hasenbusch and DD-HMC carry the same entry; a quenched run has none (no solves)
+        for extra in (["--kappa-heavy", "0.08"], ["--T", "8", "--L", "8", "--dd-blocks", "4"],
+                      ["--fast", "--no-reuse-guess"]):
+            self.assertEqual(MAIN.physics_key(MAIN.parse_args(WILSON + extra))["solves"],
+                             {"solver_tol": 1e-10, "action_tol": 1e-12, "reuse_guess": "--no-reuse-guess" not in extra})
+        quenched = COMMON + ["--fermions", "none"]
+        self.assertIsNone(MAIN.physics_key(MAIN.parse_args(quenched))["solves"])
+        out = self.tmp / "quenched"
+        MAIN.main(quenched + ["--n-traj", "1", "--out", str(out)])
+        MAIN.main(quenched + ["--solver-tol", "1e-6", "--n-traj", "2", "--resume", "--out", str(out)])
+        self.assertEqual(MAIN.resume_key_differences({"a": 1, "s": {"x": 1, "y": 2}}, {"a": 1, "s": {"x": 1, "y": 3}, "b": 0}),
+                         ["b: '<absent>' -> 0", "s.y: 2 -> 3"])
+
+    def test_checkpoint_without_solves_key_resumes_with_its_own_settings(self):
+        """A checkpoint written before the "solves" entry: the CG settings of the run_meta.json written
+        with it, else the argument defaults; those resume, others are refused naming the setting."""
+        def drop_solves_key(out):
+            path = out / "checkpoint.json"
+            meta = json.loads(path.read_text())
+            del meta["extra"]["solves"]
+            path.write_text(json.dumps(meta))
+
+        out = self.tmp / "old_meta"
+        base = WILSON + ["--solver-tol", "1e-9", "--no-reuse-guess"]
+        MAIN.main(base + ["--n-traj", "2", "--out", str(out)])
+        drop_solves_key(out)
+        self.assertEqual(MAIN.stored_solves_key(load_state(out / "checkpoint")[1], out / "run_meta.json"),
+                         ({"solver_tol": 1e-9, "action_tol": 1e-12, "reuse_guess": False}, "run_meta.json"))
+        for other, name in ((WILSON + ["--no-reuse-guess"], "solves.solver_tol: 1e-09 -> 1e-10"),
+                            (WILSON + ["--solver-tol", "1e-9"], "solves.reuse_guess: False -> True")):
+            with self.subTest(name=name), self.assertRaisesRegex(SystemExit, name):
+                MAIN.main(other + ["--n-traj", "3", "--resume", "--out", str(out)])
+        log = io.StringIO()
+        with contextlib.redirect_stdout(log):
+            MAIN.main([a for a in base if a != "--quiet"] + ["--n-traj", "3", "--resume", "--out", str(out)])
+        self.assertIn("predates the solves key", log.getvalue())
+        self.assertEqual(load_state(out / "checkpoint")[1]["extra"]["solves"]["reuse_guess"], False)  # now stored
+        # no run_meta.json either: the argument defaults
+        out = self.tmp / "old_defaults"
+        MAIN.main(WILSON + ["--n-traj", "2", "--out", str(out)])
+        drop_solves_key(out)
+        (out / "run_meta.json").unlink()
+        with self.assertRaisesRegex(SystemExit, "solves.action_tol: 1e-12 -> 1e-10"):
+            MAIN.main(WILSON + ["--action-tol", "1e-10", "--n-traj", "3", "--resume", "--out", str(out)])
+        MAIN.main(WILSON + ["--action-tol", "1e-12", "--n-traj", "3", "--resume", "--out", str(out)])
+        missing = out / "missing.json"
+        self.assertEqual(MAIN.stored_solves_key({"fermions": "wilson", "extra": {}}, missing),
+                         ({"solver_tol": 1e-10, "action_tol": 1e-12, "reuse_guess": True}, "defaults"))
+        self.assertEqual(MAIN.stored_solves_key({"fermions": "none", "extra": {}}, missing), (None, "defaults"))
+
     def test_kernel_auto_fallback_is_one_log_line(self):
         """--kernel auto that cannot use the compiled kernel (forced here: the CPU has none to
         try) writes one WARNING line with the reason to stderr, --quiet or not, besides

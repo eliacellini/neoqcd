@@ -131,6 +131,10 @@ The solver path is part of the check (`solver_key`: --fast, and with it --precis
 --force-tol when given; plus --kernel, --link-layout and --md-kernels): a run is resumed only with
 the settings it was started with, so run_meta.json describes the whole run. Checkpoints written before the key had the solver path take it from the
 run_meta.json written with them, else from the defaults (reference path); one line in the log says so.
+So are the CG settings of every path (`solve_key`, entry "solves" since 5 December): --solver-tol,
+the action tolerance in use and --no-reuse-guess (older checkpoints: from their run_meta.json, else
+the defaults, with one log line). A refused resume names every differing setting. The integrator
+(--tau, --n-steps, the substeps, --integrator) is not in the key: it may change between segments.
 """
 
 from __future__ import annotations
@@ -669,6 +673,7 @@ def physics_key(args):
         "kernel": args.kernel, "link_layout": args.link_layout,
         "md_kernels": list(args.md_kernels),
         "solver": solver_key(vars(args)),
+        "solves": None if args.fermions == "none" else solve_key(vars(args)),
         "dd": dd_key(args),
         "start": start_key(args),
     }
@@ -718,6 +723,74 @@ def stored_solver_key(extra, meta_path):
     if isinstance(params, dict) and "fast" in params:
         return solver_key(params), "run_meta.json"
     return solver_key({}), "defaults"
+
+
+# the argument defaults of the CG settings in every driver (unchanged since 7 November): the values of a
+# run whose records predate their resume-key entries (5 December)
+SOLVE_KEY_DEFAULTS = {"solver_tol": 1e-10, "action_tol": None, "reuse_guess": True}
+
+
+def action_tolerance(solver_tol, action_tol):
+    """The action (Metropolis) tolerance a fermion term uses: --action-tol, or min(--solver-tol, 1e-12)
+    when it is None (the rule of every term: `pseudofermion.TwoFlavourWilson`, the staggered, DD and
+    Hasenbusch terms)."""
+    return min(float(solver_tol), 1e-12) if action_tol is None else float(action_tol)
+
+
+def solve_key(settings):
+    """Resume-key entries of the CG settings that change the chain on every solver path, from a mapping
+    of the settings (vars(args) or the "parameters" of a run_meta.json; missing entries take
+    SOLVE_KEY_DEFAULTS): --solver-tol (force solves), the action tolerance in use (`action_tolerance`:
+    --action-tol 1e-12 and the default resume each other when --solver-tol >= 1e-12) and the guess of
+    the solves (--no-reuse-guess). The tolerances move the trajectory and dH, the guess the CG
+    iterates. Not included: --max-iter and --on-unconverged, which act only on a solve that fails
+    (a raised cap is the way to rescue such a run). Shared with the SNF and REX drivers."""
+    s = dict(SOLVE_KEY_DEFAULTS)
+    s.update({k: settings[k] for k in SOLVE_KEY_DEFAULTS if settings.get(k) is not None})
+    return {"solver_tol": float(s["solver_tol"]), "action_tol": action_tolerance(s["solver_tol"], s["action_tol"]),
+            "reuse_guess": bool(s["reuse_guess"])}
+
+
+def run_meta_parameters(meta_path):
+    """The "parameters" of a run_meta.json (a dict), or None when it is missing or unreadable."""
+    try:
+        params = json.loads(Path(meta_path).read_text())["parameters"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return params if isinstance(params, dict) else None
+
+
+def stored_solves_key(meta, meta_path):
+    """(the "solves" entry of a checkpoint, where it came from): stored since 5 December
+    ("checkpoint"); for an older checkpoint `solve_key` of the "parameters" of the run_meta.json written
+    with it ("run_meta.json"), else of the argument defaults ("defaults"), so that an old run resumes
+    with the settings it ran with and is refused, naming the setting, with others. None for
+    --fermions none (no solves)."""
+    extra = meta.get("extra", {})
+    if "solves" in extra:
+        return extra["solves"], "checkpoint"
+    # [s0]->[s1]->[s1]->[s2]   a resumed chain keeps the CG of its first segment
+    if meta.get("fermions") == "none":
+        return None, "defaults"
+    params = run_meta_parameters(meta_path)
+    if params is not None and "solver_tol" in params:
+        return solve_key(params), "run_meta.json"
+    return solve_key({}), "defaults"
+
+
+def resume_key_differences(stored, current, prefix=""):
+    """'name: checkpoint -> this run' for every entry of two resume keys that differs (entries of
+    nested dicts named a.b): empty exactly when the keys are equal."""
+    out = []
+    for k in sorted(set(stored) | set(current), key=str):
+        a, b = stored.get(k, "<absent>"), current.get(k, "<absent>")
+        if a == b:
+            continue
+        if isinstance(a, dict) and isinstance(b, dict):
+            out += resume_key_differences(a, b, f"{prefix}{k}.")
+        else:
+            out.append(f"{prefix}{k}: {a!r} -> {b!r}")
+    return out
 
 
 def resolve_fused_kernel(args, device, geometry):
@@ -1137,11 +1210,16 @@ def main(argv=None):
         stored["kernel"] = meta.get("extra", {}).get("kernel", "off")  # older checkpoints: --kernel off
         stored["md_kernels"] = list(meta.get("extra", {}).get("md_kernels", []))  # older checkpoints: none
         stored["solver"], solver_source = stored_solver_key(meta.get("extra", {}), meta_path)
-        if stored != physics_key(args):
-            raise SystemExit(f"--resume: checkpoint parameters {stored} differ from {physics_key(args)}")
+        stored["solves"], solves_source = stored_solves_key(meta, meta_path)
+        differences = resume_key_differences(stored, physics_key(args))
+        if differences:
+            raise SystemExit("--resume: the checkpoint parameters differ from this run's: " + "; ".join(differences))
         if solver_source != "checkpoint":
             _log(args, f"resume: the checkpoint predates the solver key; solver settings {stored['solver']} "
                        f"taken from {solver_source}")
+        if solves_source != "checkpoint":
+            _log(args, f"resume: the checkpoint predates the solves key; CG settings {stored['solves']} "
+                       f"taken from {solves_source}")
         if meta["rng"]["device"].split(":")[0] != device.type:
             raise SystemExit(f"--resume: checkpoint RNG is for {meta['rng']['device']}, run on {device}")
         restore_generator(generator, rng_state)
@@ -1259,7 +1337,8 @@ def main(argv=None):
     def checkpoint(final=False):
         extra = {"seed": args.seed, "final": bool(final), "kappa_heavy": args.kappa_heavy,
                  "hasenbusch_layout": args.hasenbusch_layout, "kernel": args.kernel,
-                 "link_layout": args.link_layout, "solver": solver_key(vars(args))}
+                 "link_layout": args.link_layout, "solver": solver_key(vars(args)),
+                 "solves": None if args.fermions == "none" else solve_key(vars(args))}
         if args.md_kernels:  # runs without --md-kernels keep the checkpoint they always had
             extra["md_kernels"] = list(args.md_kernels)
         if args.kernel != "off":  # what "auto" resolved to: compared on --resume

@@ -91,6 +91,9 @@ s + 1 share no stream; the generator states are checkpointed, so a resume is una
 
 Resume: --resume restores links, labels, counters, both generators and the history (truncated to
 the checkpoint) and continues; the continuation repeats an uninterrupted run with the same seed.
+The resume key also holds --solver-tol, the action tolerance in use and --no-reuse-guess
+(`main_hmc.solve_key`; a checkpoint written before 5 December takes them from its run_meta.json, else
+from the defaults, with a note); a refused resume names the differing entries.
 Only the files listed above are the run's: a previous checkpoint is refused without --resume or
 --overwrite; observables/history/meta without any checkpoint (a job killed before its first
 checkpoint) are deleted with a log line and the run starts from scratch, with or without --resume;
@@ -119,6 +122,7 @@ from main_hmc import (  # noqa: E402
     resolve_fused_kernel,
     resolve_md_kernels,
     resolved_kernels,
+    solve_key,
 )
 from main_snf_fermions import (  # noqa: E402
     SolveMonitor,
@@ -131,12 +135,14 @@ from main_snf_fermions import (  # noqa: E402
     convergence_note,
     defect_key,
     fermion_kwargs,
+    key_differences,
     run_info,
     staggered_key,
     start_links,
     state_couplings,
     upgrade_csv_header,
     validate_common,
+    with_solve_key,
 )
 
 from neoqcd.fermions.io import (  # noqa: E402
@@ -348,6 +354,7 @@ def physics_key(args, fused_info=None, md_target=None):
         "tau": float(args.tau), "n_steps": args.n_steps, "n_gauge_substeps": args.n_gauge_substeps,
         "integrator": list(args.integrator_levels), "swap_parity": args.swap_parity,
         "periodic_translation": bool(args.periodic_translation),
+        **solve_key(vars(args)),
         **staggered_key(args),
         **kernel_key(args, fused_info, md_target),
     }
@@ -481,8 +488,10 @@ def main(argv=None):
         if not state_prefix.with_suffix(".json").exists() or not rex_state_path.exists():
             raise SystemExit(f"--resume: incomplete checkpoint in {out} ({[p.name for p in ckpt_files]})")
         U, meta, rng_state = load_state(state_prefix, device=device)
-        if meta["extra"].get("physics") != key:
-            raise SystemExit(f"--resume: checkpoint parameters {meta['extra'].get('physics')} differ from {key}")
+        stored = with_solve_key(meta["extra"].get("physics"), meta_path, log=lambda m: _log(args, m))
+        if stored != key:
+            raise SystemExit("--resume: the checkpoint parameters differ from this run's: "
+                             + "; ".join(key_differences(stored, key)))
         if meta["rng"]["device"].split(":")[0] != device.type:
             raise SystemExit(f"--resume: checkpoint RNG is for {meta['rng']['device']}, run on {device}")
         restore_generator(generator, rng_state)
