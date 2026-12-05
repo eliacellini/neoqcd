@@ -23,18 +23,20 @@
 #   A     (first job) lane 0: exact4 at MASS_A (exact-determinant HMC of det^(1/2), batch 128, cold,
 #         EXACT_SECONDS) then a quenched HMC (QUENCHED_SECONDS); lane 1: RHMC at MASS_A (cold,
 #         RHMC_SECONDS, N_STEPS_A); lane 2: exact4 at MASS_B; lane 3: RHMC at MASS_B (N_STEPS_B).
-#   B     (second job) lanes 0 / 2: the exact chains of A continued (files cont_*); lanes 1 / 3: the
-#         RHMC chains of A continued; plus, on lane 0 after its chain, md (dH at three step sizes,
-#         reversibility) from the RHMC links at MASS_A.
-#   ACC   lane 1 / 3: RHMC with loose approximations (LOOSE_ARGS) from the final exact links of A, at
-#         MASS_A / MASS_B (files *_loose); lane 0: md at MASS_B; lane 2: time4 and time8 (seconds per
-#         trajectory of the RHMC against the N_f = 4 reference and fast HMC from the same links at 4^4
-#         and 8^4) and the 8^4 driver run (main_hmc.py --staggered-flavours 2, with a resume).
+#   B     (second job) lane 0: md at MASS_A (dH at three step sizes for Omelyan and leapfrog,
+#         reversibility) from the RHMC links of A, then time4 and time8 (seconds per trajectory of the
+#         RHMC against the N_f = 4 reference and fast HMC from the same links at 4^4 and 8^4) and the 8^4
+#         driver run (main_hmc.py --staggered-flavours 2, with a resume); lanes 1 / 3: the cold RHMC
+#         chains of A continued (files *_cont); lane 2: RHMC at MASS_B from the final exact links of A
+#         (files *_from_exact).
+#   C     (third job) lane 0: md at MASS_B, then RHMC with loose approximations (LOOSE_ARGS) from the
+#         exact links at MASS_B (files *_loose); lane 1: the same at MASS_A; lane 2: RHMC at MASS_A from
+#         the exact links; lane 3: the cold RHMC chain at MASS_B continued again (files *_cont2).
 # UNITS (default: the RHMC tests and every test file that loads main_hmc.py; "none": no test) run
 # in the background through job/debug_tests_fermions.sh while the lanes run; their summary is
-# printed at the end. Then compare4 for both masses (Gamma method; a cold start and its continuation
+# printed at the end. Then compare4 for both masses (Gamma method; a cold start and its continuations
 # form one chain, cut at 60 trajectories; runs started from thermalised links of the exact chain are
-# cut at 5).
+# cut at 10).
 #
 # Environment (defaults): PARTS (A), BETA (5.2), MASS_A (0.1), MASS_B (0.05), N_STEPS_A (12),
 # N_STEPS_B (16), N_STEPS_EXACT (8), EXACT_SECONDS (1080), QUENCHED_SECONDS (90), RHMC_SECONDS (1320),
@@ -43,6 +45,7 @@
 # validation, read only).
 # Usage: sbatch --chdir=$PWD -J ferm-rhmc-valA job/debug_rhmc_validation_fermions.sh
 #        PARTS=B UNITS=none sbatch --chdir=$PWD -J ferm-rhmc-valB job/debug_rhmc_validation_fermions.sh
+#        PARTS=C UNITS=none sbatch --chdir=$PWD -J ferm-rhmc-valC job/debug_rhmc_validation_fermions.sh
 
 set -uo pipefail
 
@@ -95,6 +98,7 @@ options). Observables per configuration, as in the N_f = 4 validation:
 import argparse
 import json
 import math
+import re
 import sys
 import time
 import traceback
@@ -498,19 +502,19 @@ def load_run(out, stem):
 
 def part_compare4(args):
     """Exact HMC of det^(1/2) against the RHMC runs at one (beta, mass): each chain group (a cold
-    start and its continuations "cont_*", concatenated along the trajectory axis) cut at
+    start and its continuations *_cont, *_cont2, ..., concatenated along the trajectory axis) cut at
     args.cut_cold from the cold start; errors by the Gamma method (S = 2)."""
     out = Path(args.out)
     groups = {"exact": [f"exact4_{args.tag}_exact", f"exact4_{args.tag}_exact_cont"],
               "quenched": [f"exact4_{args.tag}_quenched"]}
     for f in sorted(out.glob(f"rhmc4_{args.tag}*.npz")):
         name = f.stem[len(f"rhmc4_{args.tag}"):]
-        base = name[:-len("_cont")] if name.endswith("_cont") else name
-        groups.setdefault("rhmc" + base, [])
-        if f.stem not in groups["rhmc" + base]:
-            groups["rhmc" + base].append(f.stem)
-    for k in groups:  # cold start first, then its continuation
-        groups[k] = sorted(groups[k], key=lambda s: s.endswith("_cont"))
+        base = re.sub(r"_cont\d*$", "", name)
+        groups.setdefault("rhmc" + base, []).append(f.stem)
+    for k in groups:  # the start first, then its continuations _cont, _cont2, ...
+        groups[k] = sorted(groups[k], key=lambda s: (re.search(r"_cont(\d*)$", s) is not None,
+                                                     int(re.search(r"_cont(\d*)$", s).group(1) or 1)
+                                                     if re.search(r"_cont(\d*)$", s) else 0))
     summary = {}
     print(f"  compare4 at {args.tag} (cut {args.cut_cold} trajectories from the cold start; Gamma method, S = 2)")
     for label, stems in groups.items():
@@ -617,7 +621,7 @@ def main():
     p.add_argument("--start-links", type=str, default=None, help="exact4 / rhmc4: start from these links")
     p.add_argument("--suffix", type=str, default=None)
     p.add_argument("--cut-cold", type=int, default=60)
-    p.add_argument("--cut-warm", type=int, default=5, help="compare4: cut of runs started from thermalised links")
+    p.add_argument("--cut-warm", type=int, default=10, help="compare4: cut of runs started from thermalised links")
     p.add_argument("--max-batch", type=int, default=0)
     p.add_argument("--omelyan-steps", type=int, nargs=3, default=(8, 16, 32))
     p.add_argument("--leapfrog-steps", type=int, nargs=3, default=(16, 32, 64))
@@ -676,57 +680,65 @@ laneA() {
   esac
   note_rc $? "lane $1 A"
 }
-laneB() {  # continuations (files *_cont), md at MASS_A after the exact chain
+laneB() {  # second job: md and cost at MASS_A, the cold RHMC chains continued, RHMC at MASS_B from the exact links
   case "$1" in
-    0) [[ -f "$EX_A" ]] && run_py 0 exactA_cont "$LONG" exact4 "${PA[@]}" --n-steps "$N_STEPS_EXACT" \
-         --budget "$(( EXACT_SECONDS - MD_SECONDS ))" --seed 2224 --start-links "$EX_A" --suffix _cont
-       note_rc $? "lane 0 B exact"
-       [[ -f "$RH_A" ]] && run_py 0 mdA "$MD_SECONDS" md "${PA[@]}" --links "$RH_A" --n-steps "$N_STEPS_A" \
+    0) [[ -f "$RH_A" ]] && run_py 0 mdA "$MD_SECONDS" md "${PA[@]}" --links "$RH_A" --n-steps "$N_STEPS_A" \
          --max-batch 64 --label "md_${TAG_A}" --seed 77
-       note_rc $? "lane 0 B md" ;;
+       note_rc $? "lane 0 B md"
+       cost 0 ;;
     1) [[ -f "$RH_A" ]] && run_py 1 rhmcA_cont "$LONG" rhmc4 "${PA[@]}" --n-steps "$N_STEPS_A" \
          --budget "$RHMC_SECONDS" --seed 3231 --start-links "$RH_A" --suffix _cont
        note_rc $? "lane 1 B" ;;
-    2) [[ -f "$EX_B" ]] && run_py 2 exactB_cont "$LONG" exact4 "${PB[@]}" --n-steps "$N_STEPS_EXACT" \
-         --budget "$EXACT_SECONDS" --seed 2225 --start-links "$EX_B" --suffix _cont
+    2) [[ -f "$EX_B" ]] && run_py 2 rhmcB_eq "$LONG" rhmc4 "${PB[@]}" --n-steps "$N_STEPS_B" \
+         --budget "$RHMC_SECONDS" --seed 3233 --start-links "$EX_B" --suffix _from_exact
        note_rc $? "lane 2 B" ;;
     3) [[ -f "$RH_B" ]] && run_py 3 rhmcB_cont "$LONG" rhmc4 "${PB[@]}" --n-steps "$N_STEPS_B" \
          --budget "$RHMC_SECONDS" --seed 3232 --start-links "$RH_B" --suffix _cont
        note_rc $? "lane 3 B" ;;
   esac
 }
-laneACC() {  # loose approximations from the exact links; md at MASS_B; cost at 4^4 and 8^4
+laneC() {  # third job: md at MASS_B, loose approximations and RHMC at MASS_A from the exact links, cold chains at MASS_B continued
   case "$1" in
     0) [[ -f "$RH_B" ]] && run_py 0 mdB "$MD_SECONDS" md "${PB[@]}" --links "$RH_B" --n-steps "$N_STEPS_B" \
          --max-batch 64 --label "md_${TAG_B}" --seed 78
-       note_rc $? "lane 0 ACC md" ;;
+       note_rc $? "lane 0 C md"
+       # shellcheck disable=SC2086
+       [[ -f "$EX_B" ]] && run_py 0 looseB "$LONG" rhmc4 "${PB[@]}" --n-steps "$N_STEPS_B" \
+         --budget "$(( RHMC_SECONDS - MD_SECONDS - 60 ))" --seed 3332 --start-links "$EX_B" --suffix _loose $LOOSE_ARGS
+       note_rc $? "lane 0 C loose" ;;
     1) # shellcheck disable=SC2086
        [[ -f "$EX_A" ]] && run_py 1 looseA "$LONG" rhmc4 "${PA[@]}" --n-steps "$N_STEPS_A" --budget "$RHMC_SECONDS" \
          --seed 3331 --start-links "$EX_A" --suffix _loose $LOOSE_ARGS
-       note_rc $? "lane 1 ACC" ;;
-    2) [[ -f "$EX_A" ]] && run_py 2 time4 600 time "${PA[@]}" --links "$EX_A" --max-batch 64 --n-steps 16 \
-         --n-traj 3 --label "time4_${TAG_A}" --seed 79
-       note_rc $? "lane 2 ACC time4"
-       [[ -f "${START8}.json" ]] && run_py 2 time8 600 time "${PA[@]}" --T 8 --L 8 --links "$START8" --n-steps 24 \
-         --n-gauge 4 --n-traj 2 --label "time8_${TAG_A}" --seed 80
-       note_rc $? "lane 2 ACC time8"
-       if [[ -f "${START8}.json" ]]; then
-         local d8="$OUT/s8_${TAG_A}_nf2"
-         local common=(--device cuda --seed 4321 --out "$d8" --D 4 --T 8 --L 8 --N 3 --fermions staggered
-                       --staggered-flavours 2 --beta "$BETA" --mass "$MASS_A" --batch 16 --tau 1.0 --n-steps 24
-                       --n-gauge-substeps 4 --integrator omelyan --start-config "$START8" --checkpoint-every 2)
-         CUDA_VISIBLE_DEVICES=$(gpu 2) timeout "$(left)" python main/main_hmc.py "${common[@]}" --n-traj 2 --overwrite \
-           > "$OUT/log_driver8_${JOB}.txt" 2>&1
-         note_rc $? "lane 2 ACC driver8 (2 trajectories)"
-         CUDA_VISIBLE_DEVICES=$(gpu 2) timeout "$(left)" python main/main_hmc.py "${common[@]}" --n-traj 4 --resume \
-           >> "$OUT/log_driver8_${JOB}.txt" 2>&1
-         note_rc $? "lane 2 ACC driver8 resume (to 4)"
-       fi ;;
-    3) # shellcheck disable=SC2086
-       [[ -f "$EX_B" ]] && run_py 3 looseB "$LONG" rhmc4 "${PB[@]}" --n-steps "$N_STEPS_B" --budget "$RHMC_SECONDS" \
-         --seed 3332 --start-links "$EX_B" --suffix _loose $LOOSE_ARGS
-       note_rc $? "lane 3 ACC" ;;
+       note_rc $? "lane 1 C" ;;
+    2) [[ -f "$EX_A" ]] && run_py 2 rhmcA_eq "$LONG" rhmc4 "${PA[@]}" --n-steps "$N_STEPS_A" \
+         --budget "$RHMC_SECONDS" --seed 3333 --start-links "$EX_A" --suffix _from_exact
+       note_rc $? "lane 2 C" ;;
+    3) local last="$OUT/rhmc4_${TAG_B}_cont_links.pt"
+       [[ -f "$last" ]] && run_py 3 rhmcB_cont2 "$LONG" rhmc4 "${PB[@]}" --n-steps "$N_STEPS_B" \
+         --budget "$RHMC_SECONDS" --seed 3234 --start-links "$last" --suffix _cont2
+       note_rc $? "lane 3 C" ;;
   esac
+}
+cost() {  # cost <lane>: seconds per trajectory against the N_f = 4 HMC at 4^4 and 8^4, the 8^4 driver run
+  local lane="$1"
+  [[ -f "$EX_A" ]] && run_py "$lane" time4 600 time "${PA[@]}" --links "$EX_A" --max-batch 64 --n-steps 16 \
+    --n-traj 3 --label "time4_${TAG_A}" --seed 79
+  note_rc $? "lane $lane time4"
+  [[ -f "${START8}.json" ]] && run_py "$lane" time8 600 time "${PA[@]}" --T 8 --L 8 --links "$START8" --n-steps 24 \
+    --n-gauge 4 --n-traj 2 --label "time8_${TAG_A}" --seed 80
+  note_rc $? "lane $lane time8"
+  if [[ -f "${START8}.json" ]]; then
+    local d8="$OUT/s8_${TAG_A}_nf2"
+    local common=(--device cuda --seed 4321 --out "$d8" --D 4 --T 8 --L 8 --N 3 --fermions staggered
+                  --staggered-flavours 2 --beta "$BETA" --mass "$MASS_A" --batch 16 --tau 1.0 --n-steps 24
+                  --n-gauge-substeps 4 --integrator omelyan --start-config "$START8" --checkpoint-every 2)
+    CUDA_VISIBLE_DEVICES=$(gpu "$lane") timeout "$(left)" python main/main_hmc.py "${common[@]}" --n-traj 2 --overwrite \
+      > "$OUT/log_driver8_${JOB}.txt" 2>&1
+    note_rc $? "lane $lane driver8 (2 trajectories)"
+    CUDA_VISIBLE_DEVICES=$(gpu "$lane") timeout "$(left)" python main/main_hmc.py "${common[@]}" --n-traj 4 --resume \
+      >> "$OUT/log_driver8_${JOB}.txt" 2>&1
+    note_rc $? "lane $lane driver8 resume (to 4)"
+  fi
 }
 
 LANE_PIDS=()
@@ -734,7 +746,7 @@ for lane in 0 1 2 3; do
   {
     has A && laneA "$lane"
     has B && laneB "$lane"
-    has ACC && laneACC "$lane"
+    has C && laneC "$lane"
   } > "$OUT/lane${lane}_${JOB}.txt" 2>&1 &
   LANE_PIDS+=($!)
 done
