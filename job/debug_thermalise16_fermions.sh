@@ -28,6 +28,9 @@
 # inspect_final.json. Run as the command of job/debug_tests_fermions.sh (its DEADLINE is used):
 #   sbatch --chdir=$PWD -J ferm-orex16-therm job/debug_tests_fermions.sh test_fermions_tile_start \
 #       -- bash job/debug_thermalise16_fermions.sh
+# MODE=resume (with OUT of an earlier job) continues OUT/hmc with --resume (same arguments, until the
+# deadline), after copying its checkpoint to OUT/hmc_traj<k> (k = its trajectory) so that what was
+# measured on it stays; the inspection goes to OUT/inspect_<job id>.json.
 # MODE=analyse (with OUT of a finished run) only analyses OUT/hmc/observables.csv: Gamma method of
 # main_hmc.gamma_summary (neoqcd.obs, S = 2, the chains as replicas) for the plaquette, the acceptance
 # and exp(-dH) after the cuts CUTS (default "0 25 50 75 100"), written to OUT/analysis.json.
@@ -89,21 +92,30 @@ EOF
   exit 0
 fi
 
-echo "=== $(date -Is) tile: $SOURCES -> $OUT/start"
-# shellcheck disable=SC2086
-python main/tile_start_fermions.py tile --source $SOURCES --tile 2 --batch "$BATCH" --select zero-charge \
-  --out "$OUT/start/checkpoint" --device cuda
+resume=() inspect_json="$OUT/inspect_final.json"
+if [[ "${MODE:-run}" == resume ]]; then
+  k=$(python -c "import json; print(json.load(open('$OUT/hmc/checkpoint.json'))['trajectory'])")
+  mkdir -p "$OUT/hmc_traj$k"
+  cp -n "$OUT/hmc/checkpoint.json" "$OUT/hmc/checkpoint.pt" "$OUT/hmc_traj$k/"
+  echo "=== $(date -Is) resume $OUT/hmc from trajectory $k (copy in $OUT/hmc_traj$k)"
+  resume=(--resume) inspect_json="$OUT/inspect_${JOB}.json"
+else
+  echo "=== $(date -Is) tile: $SOURCES -> $OUT/start"
+  # shellcheck disable=SC2086
+  python main/tile_start_fermions.py tile --source $SOURCES --tile 2 --batch "$BATCH" --select zero-charge \
+    --out "$OUT/start/checkpoint" --device cuda
+fi
 
 minutes=$(python -c "print(max(1.0, ($END - $(date +%s) - $RESERVE) / 60.0))")
-echo "=== $(date -Is) HMC 16^4, batch $BATCH, n_steps $NSTEPS, --max-minutes $minutes"
+echo "=== $(date -Is) HMC 16^4, batch $BATCH, n_steps $NSTEPS, --max-minutes $minutes ${resume[*]+${resume[*]}}"
 #  T: [#####.....] -> equilibrium   as many trajectories as the clock allows, then one checkpoint
 python main/main_hmc.py --device cuda --D 4 --T 16 --L 16 --N 3 --fermions wilson --beta 5.6 --kappa 0.153 \
   --batch "$BATCH" --tau 1.0 --n-steps "$NSTEPS" --n-gauge-substeps 4 --integrator omelyan \
   --fast --kernel cuda --md-kernels all --force-guess zero --force-tol 1e-7 --precision mixed \
   --start-config "$OUT/start" --therm 0 --n-traj 2000 --meas-every 5 --checkpoint-every 25 \
-  --seed "$SEED" --max-minutes "$minutes" --out "$OUT/hmc"
+  --seed "$SEED" --max-minutes "$minutes" --out "$OUT/hmc" ${resume[@]+"${resume[@]}"}
 
 echo "=== $(date -Is) inspect the final configurations"
-python main/tile_start_fermions.py inspect --config "$OUT/hmc" --period 8 --json "$OUT/inspect_final.json" \
+python main/tile_start_fermions.py inspect --config "$OUT/hmc" --period 8 --json "$inspect_json" \
   --device cuda || echo "=== inspect failed (the ensemble is unaffected)"
 echo "=== $(date -Is) done: $OUT"

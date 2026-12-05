@@ -3,7 +3,7 @@ main/main_hmc.py --max-minutes. CPU, complex128, a few seconds:
 - tiling: U'(n) = U(n mod L) for every link, the plaquette density repeated, the selection by cooled
   charge (`pick`), the checkpoint and its provenance, the cooled charge of the tiled field equal to
   tile^4 times the source's (4^4 -> 8^4 SU(3), one cooling sweep), the translation correlation 1 at
-  the tile period, refusals;
+  the tile period, the Polyakov loop of a tiled field (the square of the source's loop), refusals;
 - main_hmc.py started from a tiled 2D checkpoint (the links bitwise), stopped by --max-minutes after
   one trajectory with the final checkpoint and run_meta.json written, then resumed to the end.
 """
@@ -67,6 +67,21 @@ class TileTest(unittest.TestCase):
         self.assertLess(np.abs(C - 1.0).max(), 1e-12)
         self.assertLess(TILE.translation_correlation(p_big, 1).max(), 0.99)
 
+    def test_polyakov_loop(self):
+        """1 on the unit field; on a tiled field the loop along mu is (1/N) tr L(x)^2 of the source's
+        loop L(x) (an explicit ordered product), averaged over the source's slice."""
+        cold = torch.eye(3, dtype=torch.complex128).expand(*G4.link_shape(1)).clone()
+        np.testing.assert_allclose(TILE.polyakov_loops(cold, 4, 3), np.ones((1, 4)), atol=1e-14)
+        U = smooth(G4, 2, 5, scale=0.7)
+        P = TILE.polyakov_loops(TILE.tile_links(U, 2), 4, 3)
+        for mu in range(4):
+            loop = U[:, mu].select(1 + mu, 0)
+            for t in range(1, 4):
+                loop = loop @ U[:, mu].select(1 + mu, t)
+            expect = torch.diagonal(loop @ loop, dim1=-2, dim2=-1).sum(-1).reshape(2, -1).mean(1) / 3
+            np.testing.assert_allclose(P[:, mu], expect.numpy(), atol=1e-13)
+        self.assertGreater(np.abs(P - 1).max(), 1e-3)
+
     def test_pick(self):
         self.assertEqual(TILE.pick(None, 3, "first"), [0, 1, 2])
         self.assertEqual(TILE.pick([0.1, 1.2, -0.3, 2.0, -0.9], 3, "zero-charge"), [0, 2, 1])
@@ -106,6 +121,7 @@ class TileTest(unittest.TestCase):
             self.assertLess(np.abs(np.array(info["translation_correlation"]) - 1.0).max(), 1e-12)
             np.testing.assert_allclose(info["charge"], 16.0 * np.array(tiled["charges"]), rtol=1e-9, atol=1e-9)
             self.assertEqual(json.loads((tmp / "inspect.json").read_text())["charge"], info["charge"])
+            self.assertEqual(np.array(info["polyakov_re"]).shape, (2, 4))
             # refusals: other couplings, too large a batch
             save_state(tmp / "c" / "checkpoint", Ub, geometry=G4, beta=5.7, fermions="wilson", trajectory=1,
                        kappa=0.153)

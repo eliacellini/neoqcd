@@ -36,7 +36,14 @@ tile period P (`--period`, default half the time extent),
     C_mu = cov_x(p(x), p(x + P e_mu)) / var_x(p(x)),   p(x) = sum_planes Re tr U_p(x) / (N n_planes),
 
 1 for a tiled field and 0 within about V^-1/2 once the periodicity is forgotten (C is gauge
-invariant). The result is printed and written as JSON (`--json`).
+invariant), and the Polyakov loop along every direction mu averaged over its slice,
+
+    P_mu = < (1/N) tr prod_{t=0}^{n_mu - 1} U_mu(x + t e_mu) >_{x_mu = 0}   (gauge links only),
+
+which tells an ordered (small-box, high-temperature-like) field from a disordered one: a tiled
+field's loop along mu is the square of the source's (L(x)^2 for the source loop L(x)), so a source
+whose loops are ordered gives an ordered tiled start that the run must disorder. The result is
+printed and written as JSON (`--json`).
 """
 
 import argparse
@@ -122,6 +129,19 @@ def translation_correlation(p, period):
     return torch.stack(out, 1).cpu().numpy()
 
 
+def polyakov_loops(U, D, N):
+    """P_mu (module doc) of every configuration and direction: (B, D) complex numpy."""
+    out = []
+    for mu in range(D):
+        links = U[:, mu].movedim(1 + mu, 1)  # (B, n_mu, the other directions..., N, N)
+        loop = links[:, 0]
+        for t in range(1, links.shape[1]):
+            loop = loop @ links[:, t]
+        tr = torch.diagonal(loop, dim1=-2, dim2=-1).sum(-1) / N
+        out.append(tr.reshape(tr.shape[0], -1).mean(1))
+    return torch.stack(out, 1).cpu().numpy()
+
+
 def run_tile(args):
     if args.tile < 1:
         raise SystemExit("--tile must be >= 1")
@@ -170,6 +190,7 @@ def run_inspect(args):
     period = args.period if args.period is not None else g["T"] // 2
     p = plaquette_density(U, D, N)
     C = translation_correlation(p, period)
+    P = polyakov_loops(U, D, N)
     #  o---o---o---o   p(x) against p(x + P e_mu): 1 while the copies are still copies
     #  |   |   |   |
     #  o---o---o---o
@@ -178,15 +199,19 @@ def run_inspect(args):
            "plaquette": p.mean(dim=tuple(range(1, D + 1))).cpu().numpy().tolist(),
            "translation_correlation": C.tolist(),
            "translation_correlation_mean": C.mean(1).tolist(),
-           "noise_level": float(1.0 / np.sqrt(np.prod(meta["lattice"])))}
+           "noise_level": float(1.0 / np.sqrt(np.prod(meta["lattice"]))),
+           "polyakov_re": P.real.tolist(), "polyakov_im": P.imag.tolist(),
+           "polyakov_abs_mean": float(np.abs(P).mean())}
     if args.cooling_steps > 0:
         out["cooling_steps"] = int(args.cooling_steps)
         out["charge"] = charges(U, args.cooling_steps, args.device).tolist()
     for b in range(U.shape[0]):
         q = f", Q {out['charge'][b]:+.3f}" if "charge" in out else ""
         print(f"configuration {b}: plaquette {out['plaquette'][b]:.6f}, C(period {period}) per direction "
-              f"{np.array2string(C[b], precision=3)}{q}", flush=True)
-    print(f"mean C {C.mean():.4f} (noise level ~{out['noise_level']:.4f})", flush=True)
+              f"{np.array2string(C[b], precision=3)}, |P| per direction {np.array2string(np.abs(P[b]), precision=3)}"
+              f"{q}", flush=True)
+    print(f"mean C {C.mean():.4f} (noise level ~{out['noise_level']:.4f}), mean |P| {out['polyakov_abs_mean']:.4f}, "
+          f"mean Re P per direction {np.array2string(P.real.mean(0), precision=4)}", flush=True)
     if args.json:
         Path(args.json).write_text(json.dumps(out, indent=1))
     return out
