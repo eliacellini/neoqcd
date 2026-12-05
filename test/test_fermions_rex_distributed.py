@@ -55,6 +55,7 @@ LATTICE = ["--D", "2", "--T", "4", "--L", "4", "--N", "3", "--beta", "5.0",
            "--defect-size", "2", "--time-slice", "1", "--space-slice", "1"]
 WILSON = LATTICE + ["--kappa", "0.18"]
 STAGGERED = LATTICE + ["--fermions", "staggered", "--mass", "0.3"]
+RESTART_ARGV = WILSON + ["--n-chains", "1", "--therm", "1", "--steps", "2", "--seed", "3", "--checkpoint-every", "0"]
 
 
 class DriverExit(Exception):
@@ -343,8 +344,8 @@ class DistributedREXDriverTest(unittest.TestCase):
         self._check_ranks_agree(res, stag)
 
     def test_own_files_only_and_restart_before_first_checkpoint(self):
-        argv = WILSON + ["--n-chains", "1", "--therm", "1", "--steps", "2", "--seed", "3", "--checkpoint-every", "0"]
-        foreign = ("notes.txt", "sub/data.txt", "rank000/mine.txt", "rank007/other.txt")
+        argv = RESTART_ARGV
+        foreign =("notes.txt", "sub/data.txt", "rank000/mine.txt", "rank007/other.txt")
 
         def plant(out):
             for name in foreign:
@@ -412,21 +413,24 @@ class TeardownRepeatTest(unittest.TestCase):
     """The multi-rank cases of DistributedREXDriverTest repeated (job 66301857: rank 1 hung in
     dist.destroy_process_group() during test_own_files_only_and_restart_before_first_checkpoint, in a
     whole-suite run; the case passed alone). Every spawn gets the deadline NEOQCD_TEARDOWN_DEADLINE_S
-    (default 120 s); a spawn past it counts as a hung run and the repetitions go on, up to MAX_HANGS
-    hung cases; any other failure fails at once. NEOQCD_TEARDOWN_REPS (default 20) repetitions of the
-    restart case, NEOQCD_TEARDOWN_WILSON_REPS (default 3) of the Wilson case; NEOQCD_TEARDOWN_BUDGET_S
-    (seconds, default 0 = none) stops starting new repetitions. One line `teardown-repeat ...` on
-    stderr gives the counts."""
+    (default 120 s); a spawn past it counts as a hung run and the repetitions go on, up to
+    NEOQCD_TEARDOWN_MAX_HANGS (default 3) hung repetitions; any other failure fails at once.
+    NEOQCD_TEARDOWN_REPS (default 20) repetitions of the restart case, NEOQCD_TEARDOWN_WILSON_REPS
+    (default 3) of the Wilson case, NEOQCD_TEARDOWN_REFUSED_REPS (default 50) of the refused start
+    alone (the spawn that hung every time: the second of the restart case);
+    NEOQCD_TEARDOWN_BUDGET_S (seconds, default 0 = none) stops starting new repetitions. One line
+    `teardown-repeat ...` on stderr gives the counts and, for each hung repetition, which of its
+    spawns hung (hung_at, from 1)."""
 
-    MAX_HANGS = 3
-
-    def _repeat(self, name, reps):
+    def _repeat(self, label, reps, body):
+        """body() reps times (one repetition; AssertionError "still alive" from a hung spawn)."""
         this = sys.modules[__name__]
         inner = this.spawn_ranks
         deadline = float(os.environ.get("NEOQCD_TEARDOWN_DEADLINE_S", "120"))
         budget = float(os.environ.get("NEOQCD_TEARDOWN_BUDGET_S", "0"))
+        max_hangs = int(os.environ.get("NEOQCD_TEARDOWN_MAX_HANGS", "3"))
         counts = {"spawns": 0, "hung_spawns": 0}
-        reports = []
+        reports, hung_at = [], []
 
         def counting_spawn(*args, **kwargs):
             counts["spawns"] += 1
@@ -442,31 +446,53 @@ class TeardownRepeatTest(unittest.TestCase):
         # <(o )___
         #  ( ._> /
         #   `---'
-        t0, done, hung = time.monotonic(), 0, 0
+        t0, done = time.monotonic(), 0
         with mock.patch.object(this, "DEADLINE_S", deadline), mock.patch.object(this, "spawn_ranks", counting_spawn):
-            while done < reps and hung < self.MAX_HANGS and not (budget and time.monotonic() - t0 > budget):
-                case = DistributedREXDriverTest(name)
-                case.setUp()
+            while done < reps and len(hung_at) < max_hangs and not (budget and time.monotonic() - t0 > budget):
+                first = counts["spawns"]
                 try:
-                    getattr(case, name)()
+                    body()
                 except AssertionError as exc:
                     if "still alive" not in str(exc):
                         raise
-                    hung += 1
-                finally:
-                    case.tearDown()
+                    hung_at.append(counts["spawns"] - first)
                 done += 1
-        print(f"teardown-repeat case={name} cases={done} hung_cases={hung} spawns={counts['spawns']} "
-              f"hung_spawns={counts['hung_spawns']} seconds={time.monotonic() - t0:.0f}", file=sys.stderr, flush=True)
+        print(f"teardown-repeat case={label} cases={done} hung_cases={len(hung_at)} hung_at={hung_at} "
+              f"spawns={counts['spawns']} hung_spawns={counts['hung_spawns']} seconds={time.monotonic() - t0:.0f}",
+              file=sys.stderr, flush=True)
         self.assertGreater(done, 0)
-        self.assertEqual(hung, 0, f"{hung} of {done} repetitions hung; the first:\n{reports[0] if reports else ''}")
+        self.assertEqual(hung_at, [], f"{len(hung_at)} of {done} repetitions hung; the first:\n"
+                                      f"{reports[0] if reports else ''}")
+
+    def _repeat_case(self, name, reps):
+        def body():
+            case = DistributedREXDriverTest(name)
+            case.setUp()
+            try:
+                getattr(case, name)()
+            finally:
+                case.tearDown()
+        self._repeat(name, reps, body)
 
     def test_restart_case_repeated(self):
-        self._repeat("test_own_files_only_and_restart_before_first_checkpoint",
-                     int(os.environ.get("NEOQCD_TEARDOWN_REPS", "20")))
+        self._repeat_case("test_own_files_only_and_restart_before_first_checkpoint",
+                          int(os.environ.get("NEOQCD_TEARDOWN_REPS", "20")))
+
+    def test_refused_start_repeated(self):
+        """A finished run, then the start refused without --resume / --overwrite (SystemExit on every
+        rank after the first few collectives) repeated."""
+        with tempfile.TemporaryDirectory() as tmp:
+            argv = RESTART_ARGV + ["--out", str(Path(tmp) / "a")]
+            run_distributed(argv, Path(tmp) / "r1")
+
+            def body():
+                with self.assertRaises(DriverExit) as ctx:
+                    run_distributed(argv, Path(tmp) / "r2")
+                self.assertIn("holds a previous run", ctx.exception.messages[0])
+            self._repeat("refused_start", int(os.environ.get("NEOQCD_TEARDOWN_REFUSED_REPS", "50")), body)
 
     def test_wilson_case_repeated(self):
-        self._repeat("test_wilson_outputs_resume_and_optimal_ladder",
+        self._repeat_case("test_wilson_outputs_resume_and_optimal_ladder",
                      int(os.environ.get("NEOQCD_TEARDOWN_WILSON_REPS", "3")))
 
 
