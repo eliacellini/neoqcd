@@ -65,7 +65,8 @@ with an exact-determinant HMC of det(M_ee)^{1/2} at 4^4, β = 5.2: validated at 
 - Hasenbusch (or clover) terms in the SNF layers (refused by `PseudofermionAction`).
 - O-REX and NEO-REX with fermions (out of this plan). The first two steps of
   `orex_neorex_fermions_plan.md` exist: one block around the defect with an exact factorisation of
-  det D, and the noise of the Schur term along a block-only protocol at 8^4 (§5h).
+  det D, and the noise of the Schur term along a block-only protocol at 8^4 and 16^4 (§5h; at 16^4
+  option 1 is viable with a 10^4 block at margin 4).
 - The 8^4, β = 5.6, κ = 0.1545 point (openQCD reference 0.5687(3) available) and the
   comparison with Grid. The 4^4 and 8^4 κ = 0.153 openQCD comparisons are done (§5b).
 - CUDA: `main_hmc.py` (reference and `--fast`) and the SNF/REX drivers (reference) have run on an
@@ -221,7 +222,7 @@ periodic top rung (guarded). The swap uniforms come from a separate CPU generato
 
 | Module | Public API |
 |---|---|
-| `_gauge.py` | the only import point from the pure-gauge package (sun_utils, theory, flow, smearing, utils, replica_history) |
+| `_gauge.py` | the only import point from the pure-gauge package (sun_utils, theory, flow, smearing, utils, replica_history; `topological_charge` wraps `neoqcd.topology`, imported on first use) |
 | `lattice.py` | `Geometry`, `axis`, `shift`, `parity`, `even_odd_masks`, `fermion_boundary_links`, `gauge_transform_links/field` |
 | `algebra.py` | `algebra_basis`, `algebra_components`, `random_algebra`, `trace_product`, `project_hermitian_traceless`, `expi`, `unitarize` |
 | `dirac.py` | `gamma_matrices`, `WilsonDirac`, `EvenOddWilsonDirac`, `dense_matrix`, `free_momenta`, `free_wilson_matrix`, `free_wilson_eigenvalues` |
@@ -242,7 +243,7 @@ periodic top rung (guarded). The swap uniforms come from a separate CPU generato
 | `rex.py` | `swap_action_difference`, `FermionREXTarget`, `distributed_rex_step`, `FermionREX` (`swap_generator`, `swap_seed`) |
 | `pg.py`, `_gauge_cnf.py` | PG training of a flow field with fermions (§5d): `pseudofermion_pg_term`, `fermion_path_gradient_loss`, `quenched_path_gradient_loss`, `loss_actions`, `FermionCNFREXTrainer`, `DistributedFermionCNFREXTrainer`; measurements `measure_fields`, `flowed_works`, `phi_noise_sample`, `phi_floor_sample` |
 | `io.py` | `save_state`/`load_state` (`.pt` + `.json` sidecar), `restore_generator`, `ObservableWriter`, `read_observables`, `write_npz`, `atomic_json_save`, `n_flavours` |
-| `defect_block.py` | one block around the defect (§5h): `DefectBlockDecomposition`, `defect_block_origin`, `defect_link_mask`, `restricted_dirac`, `restricted_log_det`, `dense_schur_complement`, `FrozenSchurEstimator` |
+| `defect_block.py` | one block around the defect (§5h): `DefectBlockDecomposition`, `defect_block_origin`, `defect_link_mask`, `restricted_dirac`, `restricted_log_det`, `dense_schur_complement`, `FrozenSchurEstimator`; the block pseudofermion on Λ only, `FastLambdaTwoFlavour` / `FusedLambdaTwoFlavour` (`LambdaOnlyHeatBath`) |
 
 ## 4. How to test
 
@@ -340,6 +341,12 @@ anything longer. Sync code via git; submit with `sbatch` from `/leonardo_work/IN
   absent for cold/hot and older checkpoints), so the new run resumes only with them and never as
   the source; the default `--out` gets `_from-<source directory>`, and an `--out` whose checkpoint
   is the source is refused (`test_fermions_main_hmc_start.py`).
+  A larger lattice can start from smaller thermalised configurations tiled periodically:
+  `main/tile_start_fermions.py tile` writes such a checkpoint (picks by cooled charge, provenance in
+  `extra.tiled`), `inspect` measures how much a run has forgotten the tiling (§5h, 16^4 ensemble).
+- `--max-minutes M` stops before a trajectory that would end more than M minutes after the start
+  of the process (estimate: the longest trajectory so far) and writes the final checkpoint and
+  run_meta.json (`run.time_limit`, `finished: false`); `--resume` continues. Not in the resume key.
 - `--exact-logdet` measures the dense log det for dense dimension ≤ `--exact-max-dim`
   (default 3072).
 - Control: `--seed --device auto|cpu|cuda --out --resume --overwrite`.
@@ -2567,6 +2574,8 @@ measurement. There is no O-REX/NEO-REX sampler with fermions yet.
   8×8 SU(3), 4 × 2³ SU(3) and 4^4 SU(2), with and without even-odd, both time signs, phase
   included, mismatch below 1e-9. The frozen-noise Schur estimator obeys
   E_η e^{−W_Schur} = |det R(U)|²/|det R(U_0)|² (2D, dense spectrum and 4000 noise fields).
+- The bullets below up to option 3 are the 8^4 measurement at margin 2; 16^4, the margin and
+  several noise fields follow them.
 - The noise of the Schur term does not depend on the coupling step Δc. It grows with how far the
   active links move. With τ = 1 updates it is close to its plateau after one to three updates.
   Per replica, Var W_Schur is:
@@ -2582,10 +2591,11 @@ measurement. There is no O-REX/NEO-REX sampler with fermions yet.
 - Shorter updates (τ = 0.5, 2 Omelyan steps) lower the noise only while the links have not moved
   far. At 4^4, Var W_Schur is 0.25-0.35 (ratio 0.33(5)-0.50(11)). At 6^4 it grows from 2.3 to 6.1
   between n_step 2 and 8.
-- Option 1 of the plan (Schur term once in the work) is viable only with the 4^4 block. That
-  block's margin-2 core holds 32 of the 104 links whose plaquettes depend on c (the 8 defect links
-  among them); the 5^4 core holds 68 and the 6^4 core all 104. A block large enough to move every
-  c-dependent link makes the option-1 work too noisy.
+- Option 1 of the plan (Schur term once in the work) is viable at margin 2 only with the 4^4 block.
+  That block's margin-2 core holds 32 of the 104 links whose plaquettes depend on c (the 8 defect
+  links among them); the 5^4 core holds 68 and the 6^4 core all 104. At margin 2 a block large
+  enough to move every c-dependent link makes the option-1 work too noisy (at 16^4 a larger
+  margin fixes this, below).
 - Option 2 (Schur accept/reject after every update, φ frozen) costs one full solve per update.
   The acceptance of a block update is:
   - 4^4: 0.69-0.75 (τ = 1), 0.79-0.84 (τ = 0.5);
@@ -2594,9 +2604,32 @@ measurement. There is no O-REX/NEO-REX sampler with fermions yet.
   It is the cheapest exact option for 5^4 and 6^4.
 - Option 3 (Schur force in the block HMC) has no Schur noise and no extra rejection, at about
   16 full-lattice solves per update.
-- 16^4: no thermalised ensemble exists (cost below), so it was not measured.
+- 16^4: 16 chains, 301 trajectories from tiled 8^4 configurations. The tiling is forgotten and the
+  plaquette is stationary after trajectory 150; topology moves but is not measured as a history.
+  The Schur noise was measured at trajectory 175.
+- The noise belongs to the block, not to the lattice: at margin 2 the 4^4 block gives Var W_Schur
+  0.44-0.45 on 16^4 and the 6^4 block 4.4-5.8, as on 8^4 (0.43-0.52 and 6.1-7.4).
+- The margin is the knob. Keeping the same active links and moving the boundary of Λ one site
+  further away divides Var W_Schur by 6-13 per layer. For the 768-link core that holds all 104
+  c-dependent links (16^4): 4.4-5.8 at margin 2 (6^4 block), 0.41-0.74 at margin 3 (8^4 block),
+  0.056-0.114 at margin 4 (10^4 block). For the 32-link core: 0.43-0.52 at margin 2 (4^4 block),
+  0.034-0.069 at margin 3 (6^4 block), on 8^4 and 16^4 alike.
+- Viable at 16^4: option 1 with the 10^4 block at margin 4 (Λ = 15 % of the lattice, all 104
+  c-dependent links active). Its Schur part costs little: swap estimate 0.49-0.62 with the
+  Schur term against 0.50-0.65 without, option-2 acceptance 0.90-0.92 per update. Cost per protocol
+  and noise field: one D_Λ, one D_rest and one full solve, about 0.08 s on an A100 at 16^4. The
+  8^4 block at margin 3 is the cheaper second choice (swap estimate 0.35-0.51, option 2 0.72-0.83).
+  On 8^4 lattices such blocks do not fit: a block that moves all c-dependent links at margin 3
+  would be the whole lattice.
+- Several noise fields per gauge field: their mean weight is unbiased, so it is a valid weight for
+  reweighting, Jarzynski and NE-MCMC/SNF importance weights. It is not exact inside a Metropolis
+  swap; there only one frozen field is. Measured Var W^(m) falls about as 1/m at small noise and
+  more slowly at large noise. Exact ways to use more solves (n-th roots of det R, Hasenbusch in κ)
+  are described below and not implemented. A larger margin is the better knob.
 
-Measured on 2026-12-05 on A100s (Leonardo, debug QOS), jobs 66368513, 66373403 and 66373849.
+Measured on 2026-12-05 and 2026-12-06 on A100s (Leonardo, debug QOS): 8^4 in jobs 66368513, 66373403
+and 66373849; the 16^4 ensemble in job 66380032 (continued in 66382916); 16^4 and the 8^4 checks in
+jobs 66382023 and 66382916.
 
 **Decomposition** (`DefectBlockDecomposition`).
 - Λ is a periodic box of extents b (any b_μ ≤ extent, not the whole lattice) with corner
@@ -2621,8 +2654,9 @@ Measured on 2026-12-05 on A100s (Leonardo, debug QOS), jobs 66368513, 66373403 a
 - Convention: the plan writes φ = R†η together with φ†(RR†)^{-1}φ. That pair gives η†η at U_0 only
   for a normal R. The code uses φ = Rη (as `SchurTwoFlavour`).
 
-**Tests** (`test_fermions_defect_block`, 11 tests, 58 s; `test_fermions_orex_schur`, 4 tests, 6 s;
-green on a debug node, job 66373403):
+**Tests** (`test_fermions_defect_block`, 13 tests, 60 s, job 66380032; `test_fermions_orex_schur`,
+7 tests, 6 s, job 66382023; `test_fermions_tile_start`, 5 tests, 5 s, job 66381787; all green on
+debug nodes, `test_fermions_main_hmc` and `test_fermions_main_hmc_start` too, job 66380032):
 - geometry against explicit coordinates and a breadth-first distance;
 - the factorisation and its phase, and R and R^{-1} of the solver path against the dense
   complement (relative 1e-9);
@@ -2631,7 +2665,17 @@ green on a debug node, job 66373403):
 - E e^{−W} = 1/det(A†A) = (det-ratio of D)/(det-ratio of D_Λ), and a Monte Carlo average over 4000
   η, with mean, E W = Σ(a−1) and Var W = Σ(a−1)² within errors;
 - the block-only update leaves inactive links bitwise unchanged;
-- an end-to-end run of the script on a 2D toy ensemble.
+- an end-to-end run of the script on a 2D toy ensemble, and one with `--block-pf lambda --precision
+  mixed --dense-max-dim 1 --chunk 1`; the merge of chunked passes; the noise-vector scan against
+  direct numpy;
+- the Λ-only block term against the full block term: φ zero on the rest and equal to the full φ on
+  Λ, the same action and ΔS, the same forces on the active links, no more CG iterations; the fused
+  loop kernel too;
+- `test_fermions_tile_start`: tiled links bitwise, the plaquette density and the cooled charge (16
+  times the source's) of a tiled field, the translation correlation 1 at the tile period, the
+  Polyakov loop of a tiled field against the explicit square of the source's, selection by charge,
+  provenance and refusals; `main_hmc.py` from a tiled 2D start (links bitwise), stopped by
+  `--max-minutes` after one trajectory and resumed to the end.
 
 **Measurement.**
 - Ensemble: the 16 chains of the 8^4 fused-kernel validation run at trajectory 500 (β = 5.6,
@@ -2649,7 +2693,10 @@ green on a debug node, job 66373403):
 - Floor check: S_Schur(U_0) − η†η is below 3.2e-8 for an action of size ≈ 6144 / 20736.
 - How to run: `sbatch --chdir=$PWD -J ferm-<tag>-schur job/debug_tests_fermions.sh none -- bash
   job/debug_orex_schur_fermions.sh [driver args] [--next driver args ...]`. Outputs go to
-  `output/orex_schur/<job id>[/run<i>]` (results.json, raw_b<b>_n<n_step>.npz, log.txt).
+  `output/orex_schur/<job id>[/run<i>]` (results.json, raw_b<b>_n<n_step>.npz, log.txt). On the
+  16^4 ensemble: `CONFIG=<16^4 run>/hmc/checkpoint` and `--copies 1 --block-pf lambda --precision
+  mixed --chunk 4 --dense-max-dim 8000` (the 16^4 rows below); `OUT` and `MAX_MINUTES` set the
+  output directory and the time per run when one job runs the script more than once.
 
 | b, c_end, τ | n_step | Var W_Schur [noise part] | Var W_gauge | ratio | opt. 2, first update | swap est. gauge / total |
 |---|---|---|---|---|---|---|
@@ -2717,17 +2764,223 @@ iterations at κ = 0.153 and tolerance 1e-10; R η also needs one D_rest solve, 
   - one block-only update of 64 gauge fields: 3.0-3.5 s at τ = 1, 2.1-2.5 s at τ = 0.5;
   - one dense even-odd log det of the 6^4 block: 0.30 s.
 
-**16^4.** `ferm_runs` has no thermalised 16^4 ensemble. Its checkpoints are 8^4 and smaller; the
-16^4 benchmarks start from the 8^4 tiled 2^4. Thermalising 16 chains from the tiled 8^4
-(`--start-repeat`) at 12.8 s per trajectory (§5b, fused and MD kernels, τ = 1) takes about
-21-43 min for 100-200 trajectories: one or two debug jobs, or a short production job. It was not
-run (instructions: no thermalisation in debug chunks). The 16^4 measurement itself costs about
-16× the 8^4 one per gauge field.
+**16^4 ensemble** (`main/tile_start_fermions.py`, `main_hmc.py --max-minutes`,
+`job/debug_thermalise16_fermions.sh`; job 66380032, continued in job 66382916).
+- Start. The 32 configurations of the two 8^4 runs of §5b at trajectory 1900 (β 5.6, κ 0.153,
+  `ferm_wt/plaq_e/output/plaquette_8x8_fermions/fast/{a,b}`). 24 of them have cooled charge 0
+  (60 Wilson cooling sweeps, rounded). The first 16 of those, each tiled 2^4, are the 16 chains.
+  The start has the plaquette of its sources, 0.56481. Its cooled charges are 16 Q_8: all within
+  ±0.2 of 0 except one at −2.5. Only Q_8 = 0 sources were taken, because Q_8 = ±1 would start at
+  ±16.
+- Why a tiled field is a valid start. Every plaquette of it is a plaquette of the source. The
+  fermion boundary phase is not in the links: the operator multiplies a copy of the t = 0 time
+  links by the sign when it gathers them (`fermion_boundary_links` in
+  `HalfLatticeWilson._gather_links`, also under the fused kernels). Checkpoints hold bare links,
+  so the 16^4 lattice gets its own antiperiodic boundary. The tiled field is still not an
+  equilibrium field of 16^4: it is exactly periodic, its charge is 16 Q_8, and its fermion weight
+  is that of a special point. The run has to remove all of this.
+- Run. τ = 1, 10 Omelyan steps, 4 gauge substeps, on the fastest validated path (`--fast --kernel
+  cuda --md-kernels all --force-guess zero --force-tol 1e-7 --precision mixed`, action solves at
+  1e-10). It takes 8.3 s per trajectory for the 16 chains on one A100 (22 solves of 151 CG
+  iterations). It ran 301 trajectories in two jobs: 175, then 126 more after `--resume`. Over all
+  301 × 16 (Gamma method): acceptance 0.790(6), ⟨e^{−ΔH}⟩ 1.006(9), rms ΔH 0.57.
+- Tiling forgotten. The translation correlation of the plaquette field at distance 8 (`inspect`)
+  is 1 at the start, 0.002 after 175 trajectories and 0.0005 after 301 (single entries within
+  ±0.018; noise level V^{−1/2} = 0.004). The Polyakov loop |P| (mean over chains and directions)
+  went from 0.019 at the start to 0.004-0.005. The sources' own loops are 0.012-0.015 (length 8),
+  so the start was not an ordered small-box field.
+- Plaquette. It drifted, then settled. Window means over the 16 chains (error from the chain
+  spread):
 
-**Not done.** The O-REX/NEO-REX driver; the exact-block-determinant kernel (plan step 3); the 8^4
-check of the estimator against the dense det D ratio (plan §3); noise reduction for the 6^4
-Schur term (several η per replica: `pf_noise_statistics` in results.json has the ESS for 1, 2,
-4, 8 fields).
+  | trajectories | 25-74 | 75-124 | 125-174 | 150-224 | 225-300 |
+  |---|---|---|---|---|---|
+  | plaquette | 0.56558(12) | 0.56530(9) | 0.56491(8) | 0.56493(8) | 0.56502(7) |
+
+  The drift between 25-74 and 125-174 is −6.7(1.4)e-4 (paired over chains). Over trajectories
+  150-300 the per-chain slope is +0.8(1.1)e-4 per 100 trajectories, consistent with no drift.
+  Gamma method after a cut of 150 (151 trajectories × 16 chains): P = 0.564978(32),
+  τ_int = 3.5(7). With a cut of 175 (126 trajectories) it is 0.565001(31), τ_int 2.9(6). Earlier
+  cuts include the drift (cut 0: 0.565178(65), τ_int 17(4)). The 8^4 ensemble at the same couplings
+  and on the same path gives 0.566059(62) (§5b), so the 16^4 plaquette lies 1.1e-3 lower.
+- Topology. The cooled charges are spread and still moving. After 175 trajectories they run from
+  −4.7 to +8.2 (rms 3.3); after 301, from −5.6 to +3.9 (rms 2.9, mean +0.6). Every chain's charge
+  changed between the two snapshots. There is no charge history, so the equilibration of Q is not
+  established.
+- How thermalised. The tiling and the start's charges are forgotten, and the plaquette has been
+  stationary for the last 150 of 301 trajectories. Topology moves, but its distribution is not
+  measured. Use the configurations after trajectory 150. The Schur measurement below used the
+  configurations at trajectory 175 (P = 0.56486), at the end of the drift. They are kept in
+  `hmc_traj175/` next to the run.
+- Outputs (read only for others): `ferm_wt/orex16_e/output/thermalise16/66380032/`, with `start/`
+  (the tiled checkpoint), `hmc/` (the run: checkpoint at trajectory 301, observables.csv,
+  run_meta.json), `hmc_traj175/` (the measured configurations), `inspect_*.json` (sources, start,
+  trajectories 175 and 301) and `analysis.json`. To continue it: `OUT=<that directory> MODE=resume`
+  as the command of `job/debug_tests_fermions.sh`.
+
+**16^4 measurement** (job 66382023 for b = 4, 6, 8; job 66382916 for b = 10; the first attempt,
+job 66381787, ran out of GPU memory, see `--chunk` below).
+- Ensemble: the 16 chains above at trajectory 175 (P = 0.56486, `hmc_traj175/`), one copy each,
+  K = 8 noise fields: 128 (gauge field, η) pairs per row. Errors: bootstrap over the 16 chains.
+  The protocol is the 8^4
+  one (c = 1 → 0.9, τ = 1, 3 Omelyan steps, 4 gauge substeps, CG tolerance 1e-10, L_d = 2 at t = 0,
+  x = 0), with `--block-pf lambda --precision mixed --chunk 4 --dense-max-dim 8000` (options below;
+  the dense determinant of the 8^4 and 10^4 blocks is skipped).
+- Blocks: corners (14,15,15,15) for b = 4, (13,14,14,14) for b = 6, (12,13,13,13) for b = 8 and
+  (11,12,12,12) for b = 10. The active core depends on b − 2·margin only. So the 6^4 block at
+  margin 3 has the 2^4 core (32 links) of the 4^4 block at margin 2, and the 8^4 block at margin 3
+  and the 10^4 block at margin 4 have the 4^4 core (768 links, all 104 c-dependent links) of the
+  6^4 block at margin 2. The links that move are the same; only the boundary of Λ is further away.
+- Checks: no inactive link moved; the floor S_Schur(U_0) − η†η is at most 1.3e-8 (b = 4), 4.2e-8
+  (b = 6), 1.1e-7 (b = 8, R of dimension 49152) and 1.9e-7 (b = 10, dimension 96000); block HMC
+  acceptance 0.98-1.00 with 32 active links and 0.81-0.98 with 768.
+
+| b, margin (active links) | n_step | Var W_Schur [noise part] | Var W_gauge | ratio | opt. 2, first update / mean | swap est. gauge / total |
+|---|---|---|---|---|---|---|
+| 4, 2 (32) | 2 | 0.449(54) [0.409] | 1.18(35) | 0.38(19) | 0.712(32) / 0.712 | 0.44 / 0.38 |
+| 4, 2 (32) | 4 | 0.437(49) [0.443] | 1.03(35) | 0.43(27) | 0.714(30) / 0.780 | 0.47 / 0.40 |
+| 4, 2 (32) | 8 | 0.445(52) [0.445] | 0.75(26) | 0.60(36) | 0.709(26) / 0.795 | 0.54 / 0.44 |
+| 6, 3 (32) | 2 | 0.0687(87) [0.0682] | 0.95(27) | 0.073(34) | 0.894(14) / 0.894 | 0.49 / 0.49 |
+| 6, 3 (32) | 4 | 0.0435(54) [0.0413] | 0.86(30) | 0.051(40) | 0.897(8) / 0.916 | 0.51 / 0.51 |
+| 6, 3 (32) | 8 | 0.0338(45) [0.0305] | 0.80(24) | 0.043(20) | 0.901(13) / 0.926 | 0.53 / 0.55 |
+| 6, 2 (768) | 2 | 4.36(37) [3.42] | 1.03(26) | 4.2(1.7) | 0.441(76) / 0.441 | 0.47 / 0.097 |
+| 6, 2 (768) | 4 | 5.77(73) [5.38] | 0.61(20) | 9.4(5.8) | 0.386(67) / 0.572 | 0.58 / 0.068 |
+| 6, 2 (768) | 8 | 5.82(58) [5.32] | 0.49(29) | ≈ 12 (error larger) | 0.463(73) / 0.636 | 0.62 / 0.073 |
+| 8, 3 (768) | 2 | 0.408(56) [0.363] | 1.57(53) | 0.26(18) | 0.753(34) / 0.753 | 0.38 / 0.35 |
+| 8, 3 (768) | 4 | 0.548(82) [0.547] | 0.66(18) | 0.83(76) | 0.718(19) / 0.799 | 0.57 / 0.45 |
+| 8, 3 (768) | 8 | 0.735(120) [0.723] | 0.184(64) | 4.0(2.3) | 0.812(25) / 0.826 | 0.76 / 0.51 |
+| 10, 4 (768) | 2 | 0.0559(74) [0.0546] | 0.91(25) | 0.062(27) | 0.907(11) / 0.907 | 0.50 / 0.49 |
+| 10, 4 (768) | 4 | 0.093(15) [0.097] | 0.70(24) | 0.13(8) | 0.909(12) / 0.908 | 0.56 / 0.54 |
+| 10, 4 (768) | 8 | 0.114(16) [0.117] | 0.41(15) | 0.28(19) | 0.898(12) / 0.917 | 0.65 / 0.62 |
+
+Each row is 16 chains × 8 η. The 6^4 rows at margins 2 and 3 used the same random streams. As at
+8^4, the mean option-2 acceptance is taken along the always-accepted option-1 path, an
+approximation after the first update.
+
+What 16^4 shows:
+- The noise belongs to the block, not to the lattice. At margin 2 the 4^4 block gives 0.44-0.45 on
+  16^4 against 0.43-0.52 on 8^4, and the 6^4 block 4.4-5.8 against 6.1-7.4. A block that is a small
+  part of the lattice is not noisier than one that is most of it.
+- The margin is the knob. With the same links moving, each added layer between them and the
+  boundary of Λ divides Var W_Schur by 6-13. The 768-link core goes from 4.4-5.8 (margin 2) to
+  0.41-0.74 (margin 3) and 0.056-0.114 (margin 4); the first-update option-2 acceptance goes from
+  0.39-0.46 to 0.72-0.81 and 0.90-0.91. The 32-link core goes from 0.44 to 0.034-0.069. On 8^4
+  the same holds (job 66382916, 16 chains × 4 copies × 8 η): the 6^4 block at margin 3 gives
+  0.0627(33), 0.0561(37) and 0.0615(39) at n_step 2, 4 and 8, against 0.43-0.52 for the 4^4 block
+  at margin 2, with option-2 acceptance 0.89-0.91.
+- With every c-dependent link active, Var W_gauge falls fast with n_step at τ = 1 (8^4 block at
+  margin 3: 1.57 → 0.18 from 2 to 8 steps; 10^4 at margin 4: 0.91 → 0.41), because every link the
+  coupling acts on relaxes.
+- Var W_Schur at margin 3 with 32 active links falls with n_step on 16^4 (0.069 → 0.034, 3.5σ by
+  the bootstrap) but not on 8^4 (0.056-0.063). Not understood.
+
+**Which option is viable at 16^4.**
+- Option 1 (Schur term once in the work) with the 10^4 block at margin 4. Λ is 15 % of the lattice,
+  the 768 active links hold all 104 c-dependent links, and the Schur term barely changes the
+  Gaussian swap estimate: 0.49-0.62 with it, 0.50-0.65 without. Cost per protocol and noise field:
+  one refresh (one D_Λ and one D_rest solve) and one full solve at the end. On one A100 at 16^4
+  (mixed precision) that is 6.1 s for the refresh and 4.4 s per full solve for 128 pairs (about
+  200 CG iterations), i.e. 0.08 s per noise field. The block solves need 113 CG iterations (37, 64,
+  92 for b = 4, 6, 8). The block updates of this measurement take 11.5 s for 16 gauge fields
+  because they still apply the full-lattice operator; a production kernel on Λ would not.
+- Option 2 (Schur accept/reject after every update) with the same block: acceptance 0.90-0.92 per
+  update, one full solve per update and noise field (34 ms per field at 16^4).
+- The 8^4 block at margin 3 is the cheaper second choice (block solves 92 iterations): swap
+  estimate 0.35-0.51 against 0.38-0.76 without the Schur term, option 2 0.72-0.83.
+- The 6^4 block at margin 2 is not viable at 16^4 either (swap estimate 0.07-0.10, option 2
+  0.39-0.46).
+- The 6^4 block at margin 3 is the low-noise choice when only the 32 links next to the defect need
+  to move (Var W_Schur 0.03-0.07, option 2 about 0.90).
+
+**Several noise fields per gauge field (K).**
+- Which estimator. With K frozen fields η_k (φ_k = R(U_0)η_k), every e^{−W_k} is an unbiased
+  estimate of |det R(U)|²/|det R(U_0)|². So is their mean, e^{−W^(K)} with
+  W^(K) = −log((1/K) Σ_k e^{−W_k}) (`noise_vector_scan`: disjoint groups of m = 1, 2, 4, 8, 16 of
+  the K fields of a gauge field). The sum Σ_k W_k is not an estimate of it: it is the work of K
+  pseudofermion flavours, |det R|^{2K}.
+- What is exact. The mean is a valid random weight: reweighting, Jarzynski estimates, the
+  importance weights of NE-MCMC and SNF. It is not a valid Metropolis ratio. One frozen field is
+  exact in a swap because φ is part of the state and the reverse move reuses it. The mean of m fresh
+  estimates has no such reverse move, so min(1, ·) of it breaks detailed balance (Monte Carlo
+  within Metropolis; doc/pseudofermion_flow.md §1.4(ii)). A numpy toy shows the size of the
+  error. It takes one eigenvalue a = 2 of A†A and a gauge factor g, and compares the forward
+  acceptance with the reverse one times the target ratio. m = 1 agrees (0.6668 against 0.6667 at
+  g = 1.5). m = 2, 4 and 16 are off by +2.4 %, +2.3 % and +0.5 % at g = 1.5, and by +5.0 %, +5.7 %
+  and +2.9 % at g = 3. So the exact option 1 is the m = 1 column below; the other columns say
+  what more fields could buy, which bounds what the exact constructions further down can gain.
+- Measured at n_step 8 (Var W^(m); m = 1 is Var W_Schur; on 8^4, 16 chains × 4 copies, job
+  66382916, K = 16 at margin 2 and K = 8 at margin 3; on 16^4, 16 chains, K = 8, jobs 66382023 and
+  66382916):
+
+| lattice, b, margin | m = 1 | m = 2 | m = 4 | m = 8 | m = 16 | swap est., m = 1 → largest m |
+|---|---|---|---|---|---|---|
+| 8^4, 4, 2 | 0.444(20) | 0.219(14) | 0.120(12) | 0.066(10) | 0.036(8) | 0.47 → 0.56 |
+| 8^4, 6, 2 | 7.72(37) | 4.40(26) | 3.07(20) | 2.13(26) | 1.62(22) | 0.040 → 0.27 |
+| 8^4, 6, 3 | 0.0615(39) | 0.0335(29) | 0.0159(19) | 0.0080(13) | – | 0.58 → 0.60 |
+| 16^4, 4, 2 | 0.445(52) | 0.207(31) | 0.094(17) | 0.069(15) | – | 0.44 → 0.50 |
+| 16^4, 6, 3 | 0.0338(45) | 0.0187(40) | 0.0088(26) | 0.0073(26) | – | 0.55 → 0.54 |
+| 16^4, 6, 2 | 5.82(58) | 4.17(65) | 2.94(47) | 1.95(34) | – | 0.073 → 0.21 |
+| 16^4, 8, 3 | 0.735(120) | 0.412(98) | 0.255(74) | 0.178(73) | – | 0.51 → 0.66 |
+| 16^4, 10, 4 | 0.114(16) | 0.0487(70) | 0.0239(45) | 0.0117(31) | – | 0.62 → 0.65 |
+
+  At small noise Var W^(m) falls as 1/m, and the swap estimate is then set by the gauge work. At
+  large noise (the 6^4 block at margin 2) it falls more slowly (7.7 → 1.6 from m = 1 to 16 on 8^4):
+  −log of a mean of exponentials is dominated by the smallest W_k. The same scan on the K = 8
+  arrays of job 66373403 (the 8^4 table above) gives 0.433 → 0.075 (4^4) and 7.39 → 2.00 (6^4)
+  from m = 1 to 8 at n_step 8.
+- Cost per noise field. Option 1: the refresh R(U_0)η (one D_Λ solve, cheap, and one D_rest solve,
+  about a full solve) and the final R(U)^{−1}φ (one full solve), so about 2 full solves per field
+  and protocol. Option 2 adds one full solve per field and update. At 16^4 on one A100 (mixed
+  precision) this is 0.08 s per field and protocol for option 1 and 34 ms per field and update for
+  option 2. On 8^4: 0.9 s per Schur solve of 512 pairs (1.8 ms per field) in mixed precision,
+  1.4 s in double.
+- Exact ways to spend more solves on the same determinant (none implemented here):
+  - Split det R into factors, each with its own frozen field kept in the state. With n-th roots,
+    |det R|² = Π_{j=1}^{n} |det R|^{2/n} with actions φ_j†(RR†)^{−1/n}φ_j. For one eigenvalue a
+    the work of a factor has variance (a^{1/n} − 1)², so n factors give n(a^{1/n} − 1)² ≈
+    (log a)²/n. That is the 1/n of n noise fields, exactly, and also at large noise. It needs a
+    rational approximation of (RR†)^{−1/n} (RHMC style), which does not exist for R. A Hasenbusch
+    chain in κ, det R(κ) = [det R(κ)/det R(κ′)] · det R(κ′), is the other split.
+  - Split the protocol: a new frozen field for each segment of the path is exact, but once Var
+    W_Schur is on its plateau (one to three updates) the segment variances add up to more.
+  - A larger margin at the same active core needs no new code and, at 16^4, gains a factor 6-13
+    per layer (above). Its price is a larger Λ: more D_Λ iterations and a larger R, with the same
+    full solves. It is the first knob to turn.
+
+**Options of the measurement** (`measure_orex_schur_fermions.py`; the defaults are unchanged).
+- `--block-pf lambda`: the block pseudofermion of the block-only update on Λ only
+  (`defect_block.FastLambdaTwoFlavour` and `FusedLambdaTwoFlavour`, through `LambdaOnlyHeatBath`).
+  The full block term draws φ = D_bl†η on D_bl = D_Λ ⊕ D_rest. Its D_rest half is constant in a
+  block-only update and exerts no force on the active links, but its solves were most of the CG
+  work (137 iterations per solve for the 4^4 block on 8^4). With η zero on the rest, φ is zero
+  there too, and the D_rest part of every solve has a zero right-hand side. The target on the
+  active links is the same; the block solves need 37-38 (4^4), 64-69 (6^4), 92 (8^4) and 113
+  (10^4) iterations.
+- `--precision mixed`: complex64 inner CG with complex128 residuals in the Schur solves and the
+  block HMC, at the same tolerances.
+- `--dense-max-dim D`: skip the dense block determinant above even-odd dimension D. For the 8^4
+  block (24576) it would need about 10 GB per matrix.
+- `--chunk n`: the protocol on n gauge fields at a time, one slice after the other with the same
+  generator, the results merged. Every operator of the Schur term holds the links of its batch
+  repeated K times, about 4 GB per gauge field at 16^4 with K = 8. Sixteen at once ran out of the
+  64 GB of the A100 at the refresh (job 66381787).
+- Check on 8^4 (job 66382916: the ensemble and protocol of the 8^4 table, K = 16, 16 chains × 4
+  copies, `--block-pf lambda --precision mixed --chunk 32`). The 4^4 block gives Var W_Schur
+  0.458(17) at n_step 4 and 0.444(20) at n_step 8, against 0.439(28) and 0.433(23) in the table.
+  Its first-update option-2 acceptance is 0.732(9) and 0.746(13), against 0.737(14) and 0.746(14).
+  The 6^4 block gives 6.68(35) and 7.72(37), against 6.62(51) and 7.39(50), with first-update
+  acceptance 0.267(20) and 0.336(26) against 0.296(35) and 0.266(16) (the last pair 2.3σ apart).
+  The block update takes 2.7 s for 64 gauge fields at τ = 1, against 3.0-3.5 s with the full block
+  term.
+
+**Not done.**
+- The O-REX/NEO-REX driver.
+- The exact-block-determinant kernel (plan step 3), and block updates that apply the operator on Λ
+  only (the measurement's updates still apply it on the whole lattice).
+- The 8^4 check of the estimator against the dense det D ratio (plan §3).
+- An exact split of det R (n-th roots or Hasenbusch in κ) to use more noise fields in a swap.
+- The topological charge of the 16^4 chains as a history, to show that its distribution has
+  equilibrated. Continue the chains with `MODE=resume`, and measure Q on saved checkpoints.
+- Margins above 4, and more than 16 chains at 16^4: the 16^4 errors are 10-20 %.
 
 ## 6. Known limitations and TODO
 
