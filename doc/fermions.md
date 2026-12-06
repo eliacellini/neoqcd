@@ -3864,6 +3864,355 @@ at 8^4 (992-1088 pooled over the four pairs), and 216 (option 1) and 208 (option
   and start), and these Gamma errors are known to be too small here (see the pilot above). So the
   gap is not resolved.
 
+**Full ladder from c = 0 to 1** (8^4: jobs 66473261 and 66479249; 16^4: jobs 66483866 and
+66483868; `MODE=ladder bash job/debug_orex_fermions.sh`, four runs per job, one per A100).
+
+The pilots above used the top rungs only. Here every run has the whole optimal ladder, with c = 0
+(the defect cut open) at the bottom. Settings common to all runs:
+- Ladder (8^4, and 16^4 at L_d = 2): the optimal L_d = 2 ladder of job 65398036, 10 rungs, c = 0,
+  0.155, 0.290, 0.412, 0.521, 0.620, 0.712, 0.803, 0.899, 1. It has Λ = 10.869(60) and a
+  predicted plain-REX acceptance of 0.393 per edge. "Edge k" is the pair of rungs (c_k, c_k+1).
+- Swaps and labels: DEO swaps (`--swap-parity alternating`, one parity per step) and periodic
+  translation of the c = 1 replica after the swaps. Labels are slot-major (`--start-repeat`).
+- HMC: τ = 1, 4 gauge substeps, force solves at 1e-5 (`--force-tol`, doc/fermions_solver_profile.md
+  9.8). `--cg-kernel` and `--solver` are flags of `main_hmc.py` only; the O-REX driver does not
+  take them, so its HMC runs with its default kernel and CG.
+- Protocols: block updates with τ = 1, 3 Omelyan steps and 4 gauge substeps, with every exact
+  option of "All together" (`LOREX` in the script). K = 1 is plain REX.
+- Thermalisation: the driver first runs 40 plain REX steps at 8^4 (20 at 16^4), then fixed K until
+  the deadline.
+- Errors: acceptances and means from the spread of the ladder means; variances from a
+  delete-one-ladder jackknife. Works are per replica (average of the two directions);
+  W_pair = W_up + W_down.
+- Analysis: numpy only (`scal_analysis.py`, not in the repository; the formulas are the ones
+  above). It cuts the first 100 steps at 8^4.
+
+*8^4, L_d = 2.* The 8^4 physics of the pilot: time slice 4, corner 3, 8 Omelyan steps. Each run
+has 8 ladders (80 configurations). Starts:
+- job 66473261: the 16 chains of `plaquette_8x8_fermions/fast/a` at trajectory 1900, reused
+  cyclically; seeds 8101-8104;
+- job 66479249: `fast/b`; seeds 8201-8204.
+
+Blocks: 6^4 at margin 3 has 32 active links (the 8 defect links among them, 32 of the 104
+c-dependent links). 6^4 at margin 2 has 768 active links, which hold all 104 c-dependent links.
+
+| run | option, K | block | measured steps | s / step | HMC s | protocol s (block, Schur) | Schur / block replica-solves per step |
+|---|---|---|---|---|---|---|---|
+| a | 1, K = 1 (plain REX) | – | 943 | 1.575 | 1.575 | 0 | 0 / 0 |
+| b | 1, K = 4 | margin 3 | 640 | 2.263 | 1.557 | 0.706 (0.531, 0.171) | 216 / 1728 |
+| c | 1, K = 8 | margin 3 | 468 | 2.990 | 1.568 | 1.422 (1.244, 0.171) | 216 / 4032 |
+| d | 2, K = 4 | margin 3 | 549 | 2.601 | 1.556 | 1.044 (0.529, 0.511) | 648 / 1728 |
+| e | 2, K = 4 | margin 2 | 530 | 2.694 | 1.572 | 1.122 (0.575, 0.542) | 648 / 1728 |
+| f | 2, K = 8 | margin 2 | 320 | 4.157 | 1.558 | 2.599 (1.340, 1.250) | 1512 / 4032 |
+
+Notes on the cost table:
+- Measured steps are those after the cut.
+- An HMC trajectory costs 18 solves per configuration (about 1530 CG iterations per step for the
+  batch). The HMC acceptance is 0.912-0.915.
+- A step has 36 swap attempts (4.5 pairs per ladder).
+
+Swap acceptance per edge:
+
+| edge c_k → c_k+1 | a: REX | b: o1 K4 | c: o1 K8 | d: o2 K4 | e: o2 K4 m2 | f: o2 K8 m2 |
+|---|---|---|---|---|---|---|
+| 0.000 → 0.155 | 0.4007(37) | 0.615(11) | 0.693(13) | 0.6105(92) | 0.4651(92) | 0.505(16) |
+| 0.155 → 0.290 | 0.3909(68) | 0.5926(71) | 0.6640(71) | 0.594(14) | 0.467(12) | 0.500(11) |
+| 0.290 → 0.412 | 0.3893(71) | 0.564(16) | 0.6074(89) | 0.552(11) | 0.454(12) | 0.498(18) |
+| 0.412 → 0.521 | 0.382(12) | 0.534(13) | 0.583(14) | 0.5242(88) | 0.419(11) | 0.4781(73) |
+| 0.521 → 0.620 | 0.387(12) | 0.5336(83) | 0.563(15) | 0.541(11) | 0.4637(97) | 0.498(16) |
+| 0.620 → 0.712 | 0.3694(69) | 0.5031(89) | 0.557(16) | 0.4973(86) | 0.425(12) | 0.462(13) |
+| 0.712 → 0.803 | 0.3861(67) | 0.4859(39) | 0.549(15) | 0.5009(94) | 0.4000(84) | 0.467(12) |
+| 0.803 → 0.899 | 0.3787(69) | 0.4918(77) | 0.5390(79) | 0.503(10) | 0.431(12) | 0.467(12) |
+| 0.899 → 1.000 | 0.393(10) | 0.488(11) | 0.537(15) | 0.5064(48) | 0.440(12) | 0.477(12) |
+| mean | 0.3863(31) | 0.5343(39) | 0.5881(33) | 0.5366(25) | 0.4405(24) | 0.4836(48) |
+| attempts per edge | 3768-3776 | 2560 | 1872 | 2192-2200 | 2120 | 1280 |
+
+W_gauge per replica, mean / variance:
+
+| edge | a | b | c | d | e | f |
+|---|---|---|---|---|---|---|
+| 0 | 0.723(12) / 1.458(21) | 0.2285(99) / 0.4791(77) | 0.133(10) / 0.2549(34) | 0.268(10) / 0.5574(61) | 0.560(25) / 1.121(18) | 0.456(21) / 0.906(22) |
+| 1 | 0.7356(85) / 1.410(20) | 0.2477(78) / 0.5133(88) | 0.1574(81) / 0.2963(68) | 0.289(14) / 0.601(11) | 0.543(18) / 1.1380(85) | 0.470(17) / 0.905(28) |
+| 2 | 0.746(16) / 1.492(21) | 0.303(21) / 0.615(11) | 0.210(11) / 0.3872(66) | 0.330(11) / 0.670(15) | 0.593(21) / 1.218(37) | 0.469(30) / 1.018(38) |
+| 3 | 0.745(16) / 1.531(14) | 0.345(10) / 0.702(17) | 0.245(16) / 0.4983(95) | 0.399(15) / 0.749(13) | 0.630(19) / 1.227(24) | 0.494(15) / 1.049(23) |
+| 4 | 0.763(19) / 1.497(33) | 0.3591(72) / 0.755(20) | 0.297(15) / 0.576(13) | 0.385(14) / 0.784(15) | 0.572(16) / 1.245(30) | 0.485(23) / 1.043(37) |
+| 5 | 0.766(16) / 1.4599(100) | 0.424(15) / 0.813(14) | 0.304(16) / 0.650(13) | 0.452(14) / 0.825(21) | 0.6222(69) / 1.212(26) | 0.566(21) / 1.108(25) |
+| 6 | 0.761(13) / 1.455(14) | 0.417(11) / 0.848(20) | 0.346(20) / 0.682(21) | 0.445(18) / 0.897(13) | 0.680(17) / 1.265(38) | 0.532(17) / 1.079(28) |
+| 7 | 0.763(15) / 1.487(29) | 0.439(12) / 0.902(20) | 0.348(15) / 0.712(15) | 0.458(18) / 0.940(25) | 0.630(22) / 1.262(20) | 0.561(25) / 1.103(38) |
+| 8 | 0.725(15) / 1.488(20) | 0.444(14) / 0.909(10) | 0.343(16) / 0.704(12) | 0.444(18) / 0.936(23) | 0.636(22) / 1.285(23) | 0.528(14) / 1.116(41) |
+
+Var W_pair per edge:
+
+| edge | a | b | c | d | e | f |
+|---|---|---|---|---|---|---|
+| 0 | 2.894(63) | 1.084(33) | 0.636(17) | 1.084(32) | 2.224(84) | 1.852(57) |
+| 1 | 2.866(52) | 1.218(35) | 0.747(20) | 1.200(38) | 2.319(66) | 1.763(40) |
+| 2 | 3.008(71) | 1.425(46) | 0.914(20) | 1.314(43) | 2.456(81) | 2.00(11) |
+| 3 | 2.968(60) | 1.535(44) | 1.128(32) | 1.492(38) | 2.465(67) | 2.003(57) |
+| 4 | 3.045(79) | 1.706(31) | 1.327(60) | 1.646(42) | 2.498(80) | 2.10(10) |
+| 5 | 2.907(66) | 1.758(60) | 1.468(52) | 1.647(56) | 2.352(59) | 2.152(87) |
+| 6 | 2.882(50) | 1.846(60) | 1.505(48) | 1.819(45) | 2.524(72) | 2.198(79) |
+| 7 | 2.887(73) | 1.950(67) | 1.558(61) | 1.964(74) | 2.529(60) | 2.275(74) |
+| 8 | 2.936(76) | 1.856(41) | 1.585(52) | 1.849(63) | 2.534(78) | 2.29(10) |
+| Λ = Σ_k √(Var_k / 2) | 10.90 | 8.01 | 6.91 | 7.91 | 9.93 | 9.15 |
+
+The Schur part and the block, per edge 0 → 8:
+- W_Schur per replica (option 1), mean / variance:
+  - b: 0.0393(35) / 0.0694(14), 0.0407(34) / 0.0734(12), 0.0358(39) / 0.0719(9), 0.0476(45) /
+    0.0746(18), 0.0332(29) / 0.0764(15), 0.0326(30) / 0.0723(16), 0.0359(35) / 0.0677(6),
+    0.0320(42) / 0.0680(18), 0.0311(26) / 0.0620(22);
+  - c: 0.0317(52) / 0.0712(11), 0.0318(44) / 0.0727(23), 0.0387(37) / 0.0770(25), 0.0342(35) /
+    0.0699(17), 0.0413(27) / 0.0726(20), 0.0345(40) / 0.0697(20), 0.0337(54) / 0.0684(9),
+    0.0330(38) / 0.0648(19), 0.0225(36) / 0.0604(22).
+- Option-2 Schur acceptance per update:
+  - d: 0.900(3), 0.893(2), 0.895(4), 0.893(3), 0.899(3), 0.894(1), 0.897(3), 0.895(3), 0.900(2);
+  - e: 0.237(3), 0.244(3), 0.235(6), 0.237(3), 0.233(6), 0.231(3), 0.232(3), 0.238(2), 0.236(3);
+  - f: 0.241(5), 0.237(2), 0.238(4), 0.235(2), 0.238(3), 0.233(4), 0.236(5), 0.238(3), 0.231(3).
+- Block HMC acceptance: 0.987-0.990 at margin 3 (b, c, d) and 0.900-0.914 at margin 2 (e, f). It
+  is flat in c.
+
+Plaquette at the periodic rung (c = 1), error from the ladder means, against 0.566053(54) for plain
+HMC (§5b):
+
+| a | b | c | d | e | f | g | h |
+|---|---|---|---|---|---|---|---|
+| 0.565919(118) | 0.565908(94) | 0.566060(84) | 0.565875(152) | 0.566128(50) | 0.565884(132) | 0.565984(114) | 0.566177(111) |
+
+All eight are within 1.3σ of the reference. Their weighted mean is 0.566045(32), −0.1σ, with χ² =
+10.5 for 7 degrees of freedom. (Runs g and h are the reduced ladder below.)
+
+What the 8^4 full ladder shows:
+- The driver behaves on the whole ladder. There are no failures at c = 0, with the translation, or
+  with the labels. Every edge gets its share of attempts. The plaquette at c = 1 is right.
+- Plain REX is flat, as the ladder was built: 0.369-0.401 per edge, mean 0.386(3) against 0.393
+  predicted. Var W_pair is 2.87-3.05 on every edge.
+- Near c = 0, O-REX gains much more than at the top. At K = 8 (option 1, run c), Var W_gauge
+  falls from 1.46 to 0.25 on the bottom edge (×5.7), against 1.49 to 0.70 on the top edge (×2.1).
+  The acceptance is 0.69 at the bottom and 0.54 at the top. Options 1 and 2 at K = 4 show the same
+  shape (0.61 → 0.49-0.51).
+  - A plausible reason, not tested: at small c the fluctuation of S_D sits on the defect links,
+    which are among the 32 active links. At large c it spreads to the c-dependent links outside
+    the 2^4 core.
+  - The Schur noise (0.060-0.077), the option-2 Schur acceptance (0.89-0.90) and the block
+    acceptance (0.99) are flat in c. Only the top edge has a slightly smaller Var W_Schur
+    (0.060-0.062).
+- On the top four edges these runs reproduce the pilots:
+
+  | | K = 1 | o1 K = 4 | o2 K = 4 | o1 K = 8 |
+  |---|---|---|---|---|
+  | full ladder | 0.383 | 0.490 | 0.500 | 0.547 |
+  | 8^4 pilots (full / all on) | 0.394(7) / 0.408(16) | 0.490(14) / 0.508(15) | 0.524(12) / 0.518(10) | 0.520(12) / 0.514(5) |
+
+  o1 K = 8 differs by 2-4σ in acceptance, but its works agree with the pilot: Var W_pair
+  1.43-1.56 against 1.52(6), Var W_gauge 0.65-0.71 against 0.70(2), and Var W_Schur against
+  0.066(2). So the difference is statistical.
+- The works are Gaussian. erfc(√(Var W_pair / 2) / 2) matches the measured acceptance per edge
+  within ±0.025, and ⟨W_pair⟩ ≈ Var W_pair / 2.
+- Margin 2 (e, f) is worse than margin 3. Moving all 104 c-dependent links does not pay, because
+  the Schur step rejects three updates in four (0.23-0.24 per update). The block then barely
+  relaxes: Var W_gauge is 1.12-1.29 at K = 4 (0.56-0.94 at margin 3), and the acceptance is
+  0.441(2) against 0.537(3). §5h predicted this: Var W_Schur 6.1-7.4 for this block on 8^4, and a
+  first-update option-2 acceptance of 0.27-0.37.
+- Gains at K = 8 over K = 4 (option 1): 0.588(3) against 0.534(4), for 1.32× the seconds per step.
+
+*The reduced ladder.* The protocol works give each edge a length l_k = √(Var W_pair,k / 2), so
+that acceptance = erfc(l / 2). Their cumulative sum Λ(c) defines an optimal ladder for the
+protocol, exactly as Λ(c) = ∫√Var S_D dc does for plain REX.
+- From run c, Λ_8 = 6.913. The predicted O-REX K = 8 acceptance for n rungs (with the Schur part
+  held fixed per edge in brackets) is:
+  - n = 6: 0.328 (0.350);
+  - n = 7: 0.415 (0.432);
+  - n = 8: 0.485.
+- n = 7 is the smallest n at or above the plain-REX acceptance of the full ladder (0.386). The job
+  builds the ladder itself (`LREDUCE`, `neoqcd.ladder.optimal_ladder`, PCHIP):
+  c = 0, 0.285897, 0.480198, 0.624114, 0.747184, 0.869919, 1. It writes it to
+  `ladder_reduced.json` in the job output.
+- Two runs on it in job 66479249, 8 ladders each (56 configurations), start `fast/b`:
+
+| edge c_k → c_k+1 | g: o1 K8, acceptance | g: W_gauge mean / var | g: W_Schur mean / var | h: REX, acceptance | h: predicted from a | h: W_gauge mean / var |
+|---|---|---|---|---|---|---|
+| 0.000 → 0.286 | 0.4432(95) | 0.561(9) / 1.048(13) | 0.030(4) / 0.0711(11) | 0.0902(40) | 0.095 | 2.783(26) / 5.341(59) |
+| 0.286 → 0.480 | 0.4312(81) | 0.590(11) / 1.130(22) | 0.041(3) / 0.0716(10) | 0.1473(61) | 0.151 | 2.021(31) / 3.899(25) |
+| 0.480 → 0.624 | 0.4377(89) | 0.566(14) / 1.186(33) | 0.035(6) / 0.0713(24) | 0.2049(38) | 0.216 | 1.572(21) / 3.146(35) |
+| 0.624 → 0.747 | 0.426(16) | 0.583(26) / 1.171(20) | 0.037(4) / 0.0711(16) | 0.2500(55) | 0.255 | 1.333(16) / 2.680(34) |
+| 0.747 → 0.870 | 0.4154(79) | 0.607(16) / 1.208(27) | 0.035(4) / 0.0666(18) | 0.2556(79) | 0.265 | 1.301(27) / 2.586(45) |
+| 0.870 → 1.000 | 0.4443(64) | 0.585(17) / 1.221(24) | 0.028(3) / 0.0642(17) | 0.2800(82) | 0.266 | 1.231(24) / 2.591(10) |
+| mean | 0.4329(21) | | | 0.2047(19) | 0.199 | |
+
+Notes on the reduced-ladder table:
+- Attempts: 2368-2376 per edge for g (593 measured steps) and 5168 for h (1292 steps).
+- Seconds per step: g 2.458 (HMC 1.174, protocol 1.284: block 1.143, Schur 0.133); h 1.184.
+- g has 144 Schur and 2688 block replica-solves per step, and block HMC acceptance 0.988-0.990.
+- The column "predicted from a" is erfc(ΔΛ/2), with Λ(c) of plain REX from run a interpolated
+  linearly to the new rungs.
+
+What the reduced ladder shows:
+- O-REX K = 8 on 7 rungs is flat (0.415-0.444) and accepts 0.433(2), above the 0.415 predicted
+  and above the 0.386(3) of plain REX on the 10-rung ladder. So it saves 3 of the 10 replicas at
+  equal or better acceptance. Six rungs would fall below (0.33-0.35 predicted).
+- Plain REX on the same 7 rungs collapses where the protocol gained most. It accepts 0.09 on the
+  bottom edge and 0.28 at the top, mean 0.205(2), as predicted edge by edge from run a.
+- Cost: g takes 2.458 s per step for 8 ladders of 7 rungs, against 1.575 s for a with 8 ladders of
+  10 rungs (×1.56). Its HMC part is 25 % cheaper, and the protocol adds 1.28 s. Whether this pays
+  needs τ_int of a physical observable, which these runs do not measure.
+
+Thermalisation at 8^4:
+- S_D per rung reaches its plateau within the first 50 steps. After step 100, the difference
+  between the second and first halves is within 2σ on most of the 74 rungs. The largest are 3.7σ
+  (c, rung 8), 3.6σ (h, rung 1), 3.1σ (e, rung 4) and −3.0σ (d, rung 3).
+- The plaquette per rung, second half minus first, has a few larger drifts than 8-ladder errors
+  allow:
+  - d, rungs 4-5: +3.9σ and +4.9σ;
+  - e, rung 0: −4.3σ, −5.2(1.2)e-4.
+- The plaquette over all rungs, in windows of 100 steps, has no common direction. d drifts up by
+  about 2e-4; e, f and g (all from `fast/b`) drift down by 3-5e-4 over the run, about 2σ per
+  window; a, b, c and h are flat. A slow plaquette mode, with τ comparable to the run, is the
+  likely reason; it is not tested.
+- The acceptances do not feel it. A cut of 250 steps changes no mean acceptance by more than 1σ,
+  and leaves the c = 1 plaquettes within 1.9σ of the reference. So the cut is 100 steps.
+
+*16^4.* The physics of the 16^4 pilot: defect at t = 0, x = 0, 10 Omelyan steps, HMC acceptance
+0.78-0.80. Start: the 16 chains of the 16^4 thermalisation at trajectory 301, reused cyclically.
+20 plain REX steps, then fixed K. Statistics:
+- one ladder per run fits in a 28-minute job only at L_d = 3; at L_d = 2 there are two;
+- the errors come from 4 (L_d = 2) or 6 (L_d = 3) consecutive time blocks per ladder
+  (`--bins`). At 8^4 this gives the same errors as the ladder spread;
+- cut: 40 steps (the 20 REX steps and 20 more). S_D per rung reaches its plateau within 10-20
+  steps. A cut of 70 moves no mean acceptance by more than 0.5σ;
+- seeds 16201-16204 (L_d = 2) and 16301-16304 (L_d = 3).
+
+L_d = 2, the 10-rung ladder above (job 66483866). Block: 10^4 at margin 4, corner (11,12,12,12),
+across the time boundary. It has 768 active links, all 104 c-dependent links among them;
+sub-lattice 10^4, gauge box 6^4. 2 ladders (20 configurations).
+
+| run | option, K | measured steps | s / step | HMC s | protocol s (block, Schur) | Schur / block replica-solves per step | block acc. | option-2 Schur acc. |
+|---|---|---|---|---|---|---|---|---|
+| a | 1, K = 1 (plain REX) | 190 | 7.13 | 7.13 | 0 | 0 / 0 | – | – |
+| b | 1, K = 4 | 149 | 8.85 | 7.12 | 1.72 (0.98, 0.74) | 54 / 432 | 0.868-0.912 | – |
+| c | 1, K = 8 | 127 | 10.18 | 7.13 | 3.05 (2.31, 0.74) | 54 / 1009 | 0.877-0.893 | – |
+| d | 2, K = 4 | 123 | 10.47 | 7.13 | 3.34 (0.99, 2.35) | 162 / 432 | 0.875-0.903 | 0.881-0.908 |
+
+An HMC trajectory costs 22 solves per configuration (about 1940 CG iterations per step for the
+batch). A step has 9 swap attempts.
+
+| edge c_k → c_k+1 | a: REX | b: o1 K4 | c: o1 K8 | d: o2 K4 | a: W_g mean / var | c: W_g mean / var | Var W_pair a / c |
+|---|---|---|---|---|---|---|---|
+| 0.000 → 0.155 | 0.362(50) | 0.560(47) | 0.633(28) | 0.702(38) | 0.765(62) / 1.41(12) | 0.152(29) / 0.265(21) | 2.50(32) / 0.691(86) |
+| 0.155 → 0.290 | 0.405(46) | 0.589(33) | 0.706(43) | 0.671(38) | 0.653(86) / 1.42(10) | 0.127(47) / 0.272(32) | 2.90(33) / 0.779(55) |
+| 0.290 → 0.412 | 0.373(26) | 0.593(40) | 0.586(46) | 0.532(46) | 0.743(51) / 1.617(72) | 0.144(36) / 0.292(34) | 3.48(39) / 0.874(73) |
+| 0.412 → 0.521 | 0.401(30) | 0.533(51) | 0.507(29) | 0.494(36) | 0.772(94) / 1.55(13) | 0.216(10) / 0.323(42) | 3.39(29) / 0.83(11) |
+| 0.521 → 0.620 | 0.417(42) | 0.533(31) | 0.586(42) | 0.585(70) | 0.683(55) / 1.387(88) | 0.186(39) / 0.392(49) | 3.02(26) / 0.967(94) |
+| 0.620 → 0.712 | 0.401(29) | 0.594(42) | 0.611(22) | 0.509(62) | 0.761(54) / 1.308(58) | 0.212(20) / 0.412(44) | 3.17(15) / 1.11(11) |
+| 0.712 → 0.803 | 0.389(28) | 0.488(50) | 0.570(42) | 0.541(27) | 0.776(99) / 1.64(16) | 0.230(32) / 0.510(27) | 2.71(15) / 1.45(15) |
+| 0.803 → 0.899 | 0.331(33) | 0.512(36) | 0.524(29) | 0.514(64) | 0.809(77) / 1.358(57) | 0.278(26) / 0.449(46) | 2.68(26) / 0.942(90) |
+| 0.899 → 1.000 | 0.432(67) | 0.507(22) | 0.609(75) | 0.486(34) | 0.72(10) / 1.276(64) | 0.266(43) / 0.539(40) | 2.43(23) / 1.19(14) |
+| mean | 0.390(12) | 0.545(14) | 0.592(5) | 0.559(13) | | | Λ: 10.85 / 6.26 |
+| attempts per edge | 190 | 148-150 | 126-128 | 122-124 | | | |
+
+The other works of L_d = 2, per edge 0 → 8:
+- b: Var W_gauge 0.459(31), 0.436(34), 0.551(53), 0.650(35), 0.809(95), 0.680(48), 0.753(49),
+  0.82(11), 0.81(10); Var W_Schur 0.079-0.105; ⟨W_Schur⟩ 0.034-0.073 (±0.006-0.024); Λ 7.86.
+- c: Var W_Schur 0.103-0.138; ⟨W_Schur⟩ 0.036-0.081 (±0.013-0.030).
+- d: Var W_gauge 0.468(27), 0.616(63), 0.623(47), 0.637(53), 0.755(57), 0.725(42), 0.950(42),
+  0.774(73), 0.95(10); Λ 7.48.
+
+L_d = 3, the 14-rung optimal ladder of job 65398036 (`ladder3.json`: c = 0, 0.131, 0.248, 0.350,
+0.441, 0.523, 0.596, 0.661, 0.720, 0.775, 0.828, 0.882, 0.938, 1; Λ = 18.998, predicted 0.301;
+job 66483868). Block: 11^4 at margin 4. It has 2000 active links, all 297 c-dependent links among
+them (108 plaquettes, 27 defect links); sub-lattice 12^4, gauge box 8^4. This was the first GPU
+run of this block. 1 ladder (14 configurations).
+
+| run | option, K | measured steps | s / step | HMC s | protocol s (block, Schur) | Schur / block replica-solves per step | block acc. | option-2 Schur acc. |
+|---|---|---|---|---|---|---|---|---|
+| a | 1, K = 1 (plain REX) | 283 | 5.08 | 5.08 | 0 | 0 / 0 | – | – |
+| b | 1, K = 4 | 199 | 7.01 | 5.08 | 1.94 (1.38, 0.56) | 39 / 312 | 0.703-0.778 | – |
+| c | 1, K = 8 | 153 | 8.91 | 5.08 | 3.82 (3.23, 0.59) | 39 / 728 | 0.712-0.772 | – |
+| d | 2, K = 4 | 169 | 8.13 | 5.08 | 3.05 (1.38, 1.66) | 117 / 312 | 0.704-0.786 | 0.827-0.865 |
+
+| edge c_k → c_k+1 | a: REX | b: o1 K4 | c: o1 K8 | d: o2 K4 | a: Var W_g | c: Var W_g | Var W_pair a / c |
+|---|---|---|---|---|---|---|---|
+| 0.000 → 0.131 | 0.316(52) | 0.411(49) | 0.557(38) | 0.483(43) | 2.34(16) | 0.344(53) | 3.65(29) / 1.286(96) |
+| 0.131 → 0.248 | 0.377(46) | 0.494(55) | 0.501(49) | 0.488(39) | 2.05(12) | 0.532(36) | 4.27(26) / 1.51(19) |
+| 0.248 → 0.350 | 0.388(35) | 0.452(54) | 0.624(22) | 0.448(87) | 1.94(17) | 0.381(30) | 4.66(65) / 1.37(20) |
+| 0.350 → 0.441 | 0.327(37) | 0.587(38) | 0.510(50) | 0.548(40) | 2.24(23) | 0.544(75) | 5.20(76) / 1.56(27) |
+| 0.441 → 0.523 | 0.284(58) | 0.449(37) | 0.532(53) | 0.446(25) | 2.37(41) | 0.569(55) | 4.75(66) / 1.49(27) |
+| 0.523 → 0.596 | 0.271(56) | 0.423(64) | 0.550(33) | 0.464(58) | 2.21(16) | 0.659(83) | 4.53(61) / 1.87(32) |
+| 0.596 → 0.661 | 0.360(30) | 0.346(72) | 0.491(79) | 0.400(54) | 2.26(18) | 0.81(13) | 4.57(45) / 2.21(23) |
+| 0.661 → 0.720 | 0.292(36) | 0.399(93) | 0.509(70) | 0.488(85) | 2.38(16) | 0.785(91) | 5.12(47) / 1.98(28) |
+| 0.720 → 0.775 | 0.322(51) | 0.331(39) | 0.482(53) | 0.398(60) | 2.14(18) | 0.89(10) | 4.44(57) / 2.20(25) |
+| 0.775 → 0.828 | 0.283(41) | 0.414(74) | 0.459(60) | 0.357(74) | 2.10(13) | 0.756(75) | 4.71(17) / 2.19(36) |
+| 0.828 → 0.882 | 0.303(45) | 0.362(52) | 0.312(35) | 0.320(42) | 2.31(20) | 0.681(69) | 4.87(36) / 1.52(16) |
+| 0.882 → 0.938 | 0.261(54) | 0.496(45) | 0.501(64) | 0.381(54) | 1.80(21) | 0.824(84) | 3.50(42) / 2.04(32) |
+| 0.938 → 1.000 | 0.304(49) | 0.351(69) | 0.391(47) | 0.460(67) | 2.18(23) | 0.90(12) | 4.39(57) / 2.89(37) |
+| mean | 0.314(9) | 0.424(14) | 0.494(25) | 0.437(11) | | | Λ: 19.50 / 12.44 |
+| attempts per edge | 141-142 | 99-100 | 76-77 | 84-85 | | | |
+
+Var W_Schur at L_d = 3 is 0.14-0.22 for b and 0.16-0.33 for c. Λ is 14.31 for b and 14.09 for d.
+
+Plaquette at c = 1 at 16^4, against the thermalisation reference 0.564978(32) (§5h, trajectories
+150-300):
+
+| | a: REX | b: o1 K4 | c: o1 K8 | d: o2 K4 |
+|---|---|---|---|---|
+| L_d = 2, cut 40 | 0.564951(81), −0.3σ | 0.564807(44), −3.2σ | 0.564804(49), −3.0σ | 0.564749(38), −4.6σ |
+| L_d = 2, cut 70 | 0.564956(83), −0.2σ | 0.564800(95), −1.8σ | 0.564803(76), −2.1σ | 0.564766(86), −2.3σ |
+| L_d = 3, cut 40 | 0.565120(62), +2.0σ | 0.564944(66), −0.5σ | 0.565165(192), +1.0σ | 0.564860(167), −0.7σ |
+
+What 16^4 shows:
+- The 8^4 ladders carry over. Plain REX is flat within errors (χ² ≈ 5 for 8 degrees of freedom at
+  L_d = 2, ≈ 12 for 12 at L_d = 3). Its mean acceptance is 0.390(12) at L_d = 2 (8^4: 0.386(3),
+  predicted 0.393) and 0.314(9) at L_d = 3 (predicted 0.301). The plain-REX lengths give
+  Λ = 10.85 and 19.50 (8^4 ladder: 10.87 and 19.00). So no re-optimisation was needed.
+- O-REX gains as much at 16^4 as at 8^4 at L_d = 2: 0.545(14), 0.592(5) and 0.559(13) for o1 K4,
+  o1 K8 and o2 K4. At 8^4 they were 0.534(4), 0.588(3) and 0.537(3). Here all 104 c-dependent
+  links move, but the block HMC accepts only 0.87-0.91.
+- At L_d = 3 the gain is smaller: 0.314 → 0.424 (o1 K4), 0.494 (o1 K8), 0.437 (o2 K4). The block
+  HMC accepts only 0.70-0.79 with 2000 active links and 3 Omelyan steps. The Schur noise is about
+  twice that of L_d = 2 (0.14-0.33 against 0.08-0.14), and the option-2 Schur acceptance is
+  0.83-0.87.
+- Near c = 0 the 16^4 runs repeat the 8^4 picture at both L_d. With o1 K8, Var W_gauge on the
+  bottom edge falls by ×5.3 (L_d = 2) and ×6.8 (L_d = 3) against plain REX, and on the top edge by
+  ×2.4 for both. The Schur noise and the block and Schur acceptances are flat in c.
+- Cost: the protocol is a smaller share of a step than at 8^4. At L_d = 2 it is 1.72-3.34 s of
+  8.8-10.5 s (o1 K8: 30 %, against 48 % at 8^4). At L_d = 3 it is 1.9-3.8 s of 7.0-8.9 s.
+- The c = 1 plaquette at L_d = 2 is low in all three O-REX runs: −3.0σ to −4.6σ at cut 40, and
+  −1.8σ to −2.3σ at cut 70. Plain REX is not low (−0.3σ), and nothing is low at L_d = 3 or at 8^4
+  (eight runs, 0.566045(32)). The earlier 16^4 option-2 pilots were low too (above). Not resolved.
+  - The errors: 2 ladders × 4 time blocks of 30-50 steps, all four runs from the same 16
+    configurations. The 16^4 thermalisation run wanders by ±1e-4 between 25-trajectory windows
+    after trajectory 150.
+  - A plausible reason, not tested: a slow global mode, since δP = −2e-4 on the whole 16^4 lattice
+    is δS_g ≈ +440. If it came from the block, the at most 4608 plaquettes that hold one of its 768
+    active links would have to move by about 0.02 each. That costs far more than the works of
+    order 1 that the swaps accept, and the next HMC trajectory would undo most of it.
+  - To settle it: longer 16^4 runs with several ladders, or a block that does not cross the time
+    boundary.
+
+How to reproduce (on Leonardo, from a worktree at this commit; `job/debug_tests_fermions.sh` loads
+the environment):
+
+```bash
+# stage A, job 1 (8^4, L_d = 2, full ladder)
+MODE=ladder LAT=8 LDEFECT=2 LCHAINS=8 LTHERM=40 LSEED=8100 \
+LRUNS="a_rex:1:1:6:3 b_o1k4:4:1:6:3 c_o1k8:8:1:6:3 d_o2k4:4:2:6:3" \
+sbatch --chdir=$PWD -J ferm-scal-a8 --gpus-per-node=4 --cpus-per-task=32 job/debug_tests_fermions.sh none -- bash job/debug_orex_fermions.sh
+# stage A, job 2: margin 2 and the reduced ladder (Lambda(c) from run c above, 7 rungs)
+MODE=ladder LAT=8 LDEFECT=2 LCHAINS=8 LTHERM=40 LSEED=8200 \
+START8A=/leonardo_work/INF26_sft/ecellini/ferm_runs/plaq_e/output/plaquette_8x8_fermions/fast/b/checkpoint \
+LREDUCE="0,0.15502278884846185,0.2904592188694153,0.411543748676395,0.5210685317571481,0.6195381147564702,0.7117479450842094,0.8032176435797718,0.898691024923705,1.0|0,0.5638768607616979,1.1748852551514246,1.8507376878905641,2.601631310902893,3.416168168631157,4.272858232723745,5.140241075556732,6.022740841846474,6.9129191818695075|7" \
+LRUNS="e_o2k4m2:4:2:6:2 f_o2k8m2:8:2:6:2 g_o1k8r:8:1:6:3:reduced h_rexr:1:1:6:3:reduced" \
+sbatch -J ferm-scal-b8 ... (as above)
+# stage B: 16^4
+MODE=ladder LAT=16 LDEFECT=2 LCHAINS=2 LTHERM=20 LSEED=16200 \
+LRUNS="a_rex:1:1:10:4 b_o1k4:4:1:10:4 c_o1k8:8:1:10:4 d_o2k4:4:2:10:4" sbatch -J ferm-scal-c16 ...
+MODE=ladder LAT=16 LDEFECT=3 LCHAINS=1 LTHERM=20 LSEED=16300 \
+LRUNS="a_rex:1:1:11:4 b_o1k4:4:1:11:4 c_o1k8:8:1:11:4 d_o2k4:4:2:11:4" sbatch -J ferm-scal-d16 ...
+```
+
+Outputs, read only: `ferm_wt/scal_e/output/orex_fermions/ladder_66473261/`, `ladder_66479249/`
+(with `ladder_reduced.json`), `ladder_66483866/` and `ladder_66483868/`. Each run has
+attempts.npz, steps.csv, replica_history.npz, run_meta.json and its log.
+
 **Not done.**
 - Option 3.
 - Flows (NEO-REX). Where a flow layer goes is stated above.
@@ -3878,7 +4227,9 @@ at 8^4 (992-1088 pooled over the four pairs), and 216 (option 1) and 208 (option
   index set, but O-REX never calls it (its swaps take the protocol works, whose W_gauge jumps are
   restricted), so it is not in the attempt profile.
 - τ_int(Q²), and so C·τ against plain REX. The pilots are 20-minute debug jobs.
-- K > 4 at 16^4, and tuning of the block HMC there.
+- Tuning of the block HMC at 16^4. With 3 Omelyan steps it accepts 0.87-0.91 at L_d = 2 and
+  0.70-0.79 at L_d = 3 ("Full ladder" above).
+- The low c = 1 plaquette of the O-REX runs at 16^4, L_d = 2 ("Full ladder" above).
 - Outputs, read only: `ferm_wt/orexd_e/output/orex_fermions/pilot8_66388884/` and
   `ferm_wt/orexd_ec/output/orex_fermions/pilot16_66391235/`. Each has attempts.npz, steps.csv,
   replica_history.npz and run_meta.json for both options, plus the logs. The all-on pilots are in

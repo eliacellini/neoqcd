@@ -17,11 +17,20 @@ Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then N
   solves (41 % of option 1, 70 % of option 2, mostly the whole-lattice D_rest and full solves). No
   cheaper exact form of the Schur solves has been tried. Done: the compact MD with its gauge box
   and W_gauge from the defect plaquettes (×1.19 at 16^4, option 1).
-- [ ] **Scaling in n_step and L_d.** Swap acceptance and work (mean, variance) against K at
-  L_d = 2, 3, 4, at 8^4 and 16^4, options 1 and 2, with real statistics (the pilots have K = 1, 4,
-  8 at 8^4 and K = 4 at 16^4, errors of 3-4% on the acceptance). The block side is L_d + 2 margin:
-  at 16^4, L_d = 4 fits at margin 3 (10^4) and is 32% of the volume at margin 4 (12^4). Decide
-  the margin per L_d from the Schur noise before launching the grid.
+- [ ] **Scaling in n_step and L_d.** Done on full ladders from c = 0 to 1 (doc 5j "Full ladder",
+  `MODE=ladder`):
+  - 8^4, L_d = 2, 8 ladders: K = 1, 4, 8, options 1 and 2, margins 3 and 2, errors 0.003-0.005
+    on the mean acceptance. Margin 2 is worse (option-2 Schur acceptance 0.23).
+  - The reduced ladder: from the protocol works, O-REX K = 8 on 7 rungs accepts 0.433(2), against
+    0.386(3) for plain REX on 10 rungs.
+  - 16^4, L_d = 2 (2 ladders) and L_d = 3 (1 ladder, 11^4 block at margin 4): K = 1, 4, 8.
+  Left:
+  - L_d = 4. The 12^4 block at margin 4 is 32 % of the 16^4 volume.
+  - L_d = 3 at 8^4.
+  - More than one ladder at 16^4, L_d = 3 (one ladder fits in a debug job).
+  - Tuning of the block HMC: acceptance 0.70-0.79 at 16^4, L_d = 3 with 3 Omelyan steps.
+  - The low c = 1 plaquette of the O-REX runs at 16^4, L_d = 2: −3σ to −4.6σ at cut 40, short
+    runs from one start.
 - [ ] **NEO-REX.** Flows on the core of the block in place of the updates, trained with PG only.
   Not implemented. The work gets Delta S_g - ln J, the change of ln |det D_Lambda|^2 and the
   Schur treatment of the option in use. (`orex_neorex_fermions_plan.md`)
