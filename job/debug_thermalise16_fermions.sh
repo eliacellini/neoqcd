@@ -49,7 +49,7 @@ echo "=== worktree $PWD commit $(git rev-parse HEAD)"
 
 JOB="${SLURM_JOB_ID:-manual}"
 OUT="${OUT:-output/thermalise16/${JOB}}"
-RUNS=/leonardo_work/INF26_sft/ecellini/ferm_wt/plaq_e/output/plaquette_8x8_fermions/fast
+RUNS=/leonardo_work/INF26_sft/ecellini/ferm_runs/plaq_e/output/plaquette_8x8_fermions/fast
 SOURCES="${SOURCES:-$RUNS/a/checkpoint $RUNS/b/checkpoint}"
 BATCH="${BATCH:-16}"
 NSTEPS="${NSTEPS:-10}"

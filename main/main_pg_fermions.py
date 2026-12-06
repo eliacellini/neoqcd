@@ -106,7 +106,11 @@ for _p in (ROOT / "src", ROOT / "main"):
         sys.path.insert(0, str(_p))
 
 from main_hmc import choose_device  # noqa: E402
-from main_rex_fermions_distributed import choose_rank_device, init_process_group  # noqa: E402
+from main_rex_fermions_distributed import (  # noqa: E402
+    choose_rank_device,
+    destroy_process_group,
+    init_process_group,
+)
 from main_snf_fermions import (  # noqa: E402
     add_physics_args,
     build_defect_mask,
@@ -423,7 +427,8 @@ def main(argv=None):
         return run(args, argv, device, world)
     finally:
         if own_group and dist.is_initialized():
-            dist.destroy_process_group()
+            # not dist.destroy_process_group(): it can deadlock on the GIL (see the REX driver)
+            destroy_process_group(device)
 
 
 def _start(args, out):
