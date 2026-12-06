@@ -506,6 +506,23 @@ $K(n-1)/(nK-1)$ (0.945 at $16^4$, $n=16$, $K=8$; 0.986 at $8^4$); this also make
 slightly optimistic against the largest $m$. The rest needs a negative sample covariance of $\Wg$ and $\WS$,
 presumably a fluctuation. (c) Whether the $c_{\rm end}=0.5$ and $0.9$ jobs at $8^4$ used the same seed (the script's
 default), which would make their agreement a paired comparison, is not recorded in the source.
+\item \emph{The margin is a cost to be managed.} The margin is there only to reduce the variance of the Schur term:
+$\Var\WS$ comes from one noise field per replica, and each layer between the moved links and $\partial\Lambda$ divides
+it by 6--13. With all 104 $c$-dependent links of $L_d=2$ in the core, $16^4$ gives $\Var\WS=4.4$--5.8 at margin 2
+($6^4$ block), 0.41--0.74 at margin 3 ($8^4$) and 0.056--0.114 at margin 4 ($10^4$); option 1 needs it well below 1.
+The margin is a length in lattice units fixed by the decay of the block propagator, hence by the quark mass and not
+by the lattice size: the block side is $L_d+2\ell$ at margin $\ell$ whatever $L$ (a core of side $L_d+2$, as in
+Table~\ref{tab:geom} for $L_d=2$; our extrapolation for larger $L_d$). Three consequences are open.
+(i) On our $16^4$ lattice the block is not small against the lattice (10 of 16 sites per direction, 15\% of
+the volume; $L_d=4$ at margin 4 would need $12^4$, 32\%), so the scaling in $L_d$ can be studied there only at margin 3 or up to $L_d=3$; on
+physical volumes the defect and its block are small against the lattice and this is not a limit of the method.
+(ii) Our quarks are heavy ($am_\pi\le0.72$); towards lighter quarks we expect the margin needed for a given
+$\Var\WS$ to grow roughly like $1/(am_\pi)$, and with it the block volume like the fourth power: untested.
+(iii) Ways to need less margin are not explored: several noise fields are not exact inside a Metropolis swap
+(they are valid for the Jarzynski and NE-MCMC weights), option 2 trades the noise for one full solve per
+update, and a better estimator of the Schur ratio (e.g.\ a split of $R$ into factors, or a deflated or
+dense treatment of its largest modes) has not been tried. As a proof of principle the present margins are
+enough.
 \item \emph{Not measured.} $30^4$; larger $L_d$ (a larger core, hence a larger block at the same margin); other coupling
 steps; margins above 4; lighter quarks (we expect the block propagator to decay more slowly, and the factor
 per layer to shrink, as $\kappa\to\kappa_c$; untested); a block kernel that works on $\Lambda$ only.
