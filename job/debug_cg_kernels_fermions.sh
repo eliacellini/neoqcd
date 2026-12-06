@@ -23,7 +23,8 @@
 # long plaquette run of job/debug_plaquette_8x8_fermions.sh (VARIANT fast) plus --cg-kernel: two
 # main_hmc.py processes on the GPU, 16 chains each, from that script's two thermalised sources, seeds
 # 52621 and 52622, stopped at RUN_SECONDS (default 1100); then that script's analysis (ANALYSE_ONLY=1,
-# OLD=0, cut 100): plaquette, <exp(-dH)>, acceptance with Gamma errors, in <out>/validate_<kernel>/.
+# OLD=0, cut 100): plaquette, <exp(-dH)>, acceptance with Gamma errors, in <out>/validate_<kernel>/
+# (or VOUT: a chain with a checkpoint there is extended with --resume, e.g. an earlier job's outputs).
 # Outputs in output/cg_kernels_fermions/<job id>/ (results.json); log in reports/.
 # Usage: sbatch --chdir=$PWD -J ferm-skern-base job/debug_cg_kernels_fermions.sh
 #        UNITS="test.test_fermions_fused_cg" sbatch --chdir=$PWD -J ferm-skern-cand job/debug_cg_kernels_fermions.sh \
@@ -72,17 +73,21 @@ if [[ -n "${VALIDATE:-}" ]]; then
   srcs=("${SRC_A:-$RUNS/dd3/output/start_sources/wilson_8x8_b5.6_k0.153_fused}"
         "${SRC_B:-$RUNS/infra3/output/hmc_fermions/wilson_8x8_b5.6_k0.153_fusedmd}")
   seeds=(52621 52622)
-  vout="$out/validate_${VALIDATE}"
+  vout="${VOUT:-$out/validate_${VALIDATE}}"  # VOUT: the outputs of an earlier job, extended (--resume)
   mkdir -p "$vout"
   echo "=== validation --cg-kernel ${VALIDATE} RUN_SECONDS=${RUN_SECONDS:-1100} out=$vout $(date -Is)"
   pids=()
   for i in 0 1; do
     name=$([[ $i == 0 ]] && echo a || echo b)
+    resume=()
+    [[ -f "$vout/$name/checkpoint.json" ]] && resume=(--resume)
+    echo "=== chain $name source ${srcs[$i]} seed ${seeds[$i]} ${resume[*]:-}"
     timeout -s TERM "${RUN_SECONDS:-1100}" python main/main_hmc.py --device cuda --D 4 --T 8 --L 8 --N 3 \
       --fermions wilson --beta 5.6 --kappa 0.153 --batch 16 --tau 1.0 --n-steps 10 --n-gauge-substeps 4 \
       --integrator omelyan --fast --kernel cuda --md-kernels all --force-guess zero --force-tol 1e-7 \
       --precision mixed --cg-kernel "$VALIDATE" --therm 0 --n-traj 5000 --meas-every 50 --checkpoint-every 50 \
-      --start-config "${srcs[$i]}" --seed "${seeds[$i]}" --out "$vout/$name" > "$vout/$name.log" 2>&1 &
+      --start-config "${srcs[$i]}" --seed "${seeds[$i]}" --out "$vout/$name" ${resume[@]+"${resume[@]}"} \
+      >> "$vout/$name.log" 2>&1 &
     pids+=($!)
   done
   wait "${pids[@]}"
