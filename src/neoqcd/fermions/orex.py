@@ -155,11 +155,9 @@ class FermionOREX(FermionREX):
         orex_md_kernels: components of `fused_hmc.MD_COMPONENTS` ("all", a comma list or a tuple; default
             none) for the block updates, block_lattice "sub" only, on the compiled target of the links'
             device: "gauge_force" (`FusedWilsonGaugeAction`), "update" (`FusedHMC`), "fermion_force" and
-            "cg" (`FusedForceTwoFlavourWilson`, these two need orex_kernel != "off"). No fused kicks: the
-            forces are masked to the active links first (`block_lattice` module doc).
-        orex_cg_kernel: "step" (default) or a `fused_cg.CG_KERNELS` variant (e.g. "iter12_c3") for the block
-            solves; needs "cg" in orex_md_kernels.
-        schur_solver: "cg" (default) or "rucg" for the Schur solves (`fast_ddhmc.FastSchurTwoFlavour`).
+            "cg" (`FusedForceTwoFlavourWilson` with the CG step kernel; these two need orex_kernel !=
+            "off"). No fused kicks: the forces are masked to the active links first (`block_lattice`
+            module doc).
         schur_guess: start the full solve of every Schur action from the solutions of the refresh that
             drew phi (`FastSchurTwoFlavour` refresh_guess; exact to the Schur tolerance).
         schur_lambda_sub: the D_Lambda solve of every Schur refresh (its source lies on Lambda) on the
@@ -179,9 +177,8 @@ class FermionOREX(FermionREX):
                  block_tau=1.0, block_md_steps=3, block_gauge_substeps=4, block_integrator="omelyan",
                  updates_per_step=1, block_tol=1e-10, schur_tol=1e-10, block_max_iter=5000,
                  orex_precision="double", orex_kernel="off", block_lattice="full", block_force_tol=None,
-                 orex_solver="cg", orex_md_kernels=(), orex_cg_kernel="step", schur_solver="cg", schur_guess=False,
-                 schur_lambda_sub=False, protocol_generator=None,
-                 protocol_seed=None, schur_generator=None, schur_seed=None, **rex_kwargs):
+                 orex_solver="cg", orex_md_kernels=(), schur_guess=False, schur_lambda_sub=False,
+                 protocol_generator=None, protocol_seed=None, schur_generator=None, schur_seed=None, **rex_kwargs):
         if rex_kwargs.get("fermions", "wilson") != "wilson" or kappa is None:
             raise ValueError("FermionOREX: N_f = 2 Wilson fermions only")
         if int(option) not in OPTIONS:
@@ -193,8 +190,6 @@ class FermionOREX(FermionREX):
             raise ValueError(f"orex_md_kernels {md_kernels} need block_lattice 'sub'")
         if {"fermion_force", "cg"} & set(md_kernels) and orex_kernel == "off":
             raise ValueError("orex_md_kernels fermion_force and cg need a fused hop (orex_kernel != 'off')")
-        if orex_cg_kernel != "step" and "cg" not in md_kernels:
-            raise ValueError(f"orex_cg_kernel {orex_cg_kernel!r} needs 'cg' in orex_md_kernels")
         if schur_lambda_sub and block_lattice != "sub":
             raise ValueError("schur_lambda_sub needs block_lattice 'sub'")
         steps = [protocol_steps] if isinstance(protocol_steps, int) else list(protocol_steps)
@@ -239,7 +234,7 @@ class FermionOREX(FermionREX):
                 if "fermion_force" in md_kernels:
                     fused["md_target"] = self.md_target
                 if "cg" in md_kernels:
-                    fused.update(cg_target=self.md_target, cg_kernel=orex_cg_kernel)
+                    fused["cg_target"] = self.md_target
                 self.block_term = SubLatticeFusedLambda(kappa, self.sub, kernel=orex_kernel, **common, **fused)
         elif orex_kernel == "off":
             self.block_term = FastLambdaTwoFlavour(kappa, blocks, **common)
@@ -247,7 +242,7 @@ class FermionOREX(FermionREX):
             self.block_term = FusedLambdaTwoFlavour(kappa, blocks, kernel=orex_kernel, **common)
         self.schur = FastSchurTwoFlavour(kappa, blocks, time_sign=time_sign, solver_tol=schur_tol,
                                          action_tol=schur_tol, max_iter=block_max_iter, kernel=orex_kernel,
-                                         precision=orex_precision, solver=schur_solver, refresh_guess=schur_guess)
+                                         precision=orex_precision, refresh_guess=schur_guess)
         if schur_lambda_sub:
             self.schur.lambda_solve = self._schur_lambda_solve
         self.estimator = FrozenSchurEstimator(self.schur)

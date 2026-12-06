@@ -61,7 +61,6 @@ from main_snf_fermions import (_log, action_kwargs, add_physics_args, build_defe
 from measure_orex_schur_fermions import c_dependent_links  # noqa: E402
 
 from neoqcd.fermions.defect_block import DefectBlockDecomposition, defect_block_origin, defect_link_mask  # noqa: E402
-from neoqcd.fermions.fused_cg import CG_KERNELS  # noqa: E402
 from neoqcd.fermions.fused_hmc import parse_md_kernels  # noqa: E402
 from neoqcd.fermions.io import ObservableWriter, atomic_json_save  # noqa: E402
 from neoqcd.fermions.lattice import Geometry  # noqa: E402
@@ -126,11 +125,7 @@ def parse_args(argv=None):
                    help="Block solves: cg, or rucg (reliable updates, needs --orex-precision mixed).")
     g.add_argument("--orex-md-kernels", type=str, default="none",
                    help="MD kernels of the block updates with --orex-block-lattice sub: none, all or a comma list of "
-                        "gauge_force, update, fermion_force, cg (the last two need --orex-kernel).")
-    g.add_argument("--orex-cg-kernel", choices=CG_KERNELS, default="step",
-                   help="CG kernel of the block solves (needs cg in --orex-md-kernels), e.g. iter12_c3.")
-    g.add_argument("--schur-solver", choices=("cg", "rucg"), default="cg",
-                   help="Schur solves: cg, or rucg (reliable updates, needs --orex-precision mixed).")
+                        "gauge_force, update, fermion_force, cg (the CG step kernel; the last two need --orex-kernel).")
     g.add_argument("--schur-guess", action="store_true",
                    help="Start the full solve of each Schur action from the solutions of the refresh that drew phi "
                         "(exact to --schur-tol; fast_ddhmc module doc).")
@@ -166,10 +161,8 @@ def parse_args(argv=None):
         raise SystemExit("--orex-md-kernels and --schur-lambda-sub need --orex-block-lattice sub")
     if {"fermion_force", "cg"} & set(args.orex_md_kernels) and args.orex_kernel == "off":
         raise SystemExit("--orex-md-kernels fermion_force / cg need --orex-kernel")
-    if args.orex_cg_kernel != "step" and "cg" not in args.orex_md_kernels:
-        raise SystemExit("--orex-cg-kernel needs cg in --orex-md-kernels")
-    if "rucg" in (args.orex_solver, args.schur_solver) and args.orex_precision != "mixed":
-        raise SystemExit("--orex-solver / --schur-solver rucg need --orex-precision mixed")
+    if args.orex_solver == "rucg" and args.orex_precision != "mixed":
+        raise SystemExit("--orex-solver rucg needs --orex-precision mixed")
     if args.block_force_tol is not None and not args.block_force_tol > 0:
         raise SystemExit("--block-force-tol must be > 0")
     return args
@@ -342,8 +335,7 @@ def build_orex(args, device):
                        block_max_iter=args.max_iter, orex_precision=args.orex_precision, orex_kernel=args.orex_kernel,
                        block_lattice=args.orex_block_lattice, block_force_tol=args.block_force_tol,
                        orex_solver=args.orex_solver, orex_md_kernels=args.orex_md_kernels,
-                       orex_cg_kernel=args.orex_cg_kernel, schur_solver=args.schur_solver, schur_guess=args.schur_guess,
-                       schur_lambda_sub=args.schur_lambda_sub,
+                       schur_guess=args.schur_guess, schur_lambda_sub=args.schur_lambda_sub,
                        protocol_seed=derived_seed(args.seed, 0, STREAM_PROTOCOL),
                        schur_seed=derived_seed(args.seed, 0, STREAM_SCHUR),
                        n_chains=args.n_chains, tau=args.tau, n_steps=args.n_steps, integrator=args.integrator_levels,

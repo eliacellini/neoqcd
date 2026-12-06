@@ -53,10 +53,9 @@ cg_loop_iterations, outer_iterations, double_applications) and `on_unconverged` 
 reference. With
 `kernel` != "off" the operators are `FusedHalfLatticeWilson` (kernel, link_layout, strict).
 
-Opt-in (O-REX, `orex.FermionOREX`; defaults as above): `solver="rucg"` runs the CGNE passes with
-`krylov.reliable_cg` (precision "mixed"); `refresh_guess=True` starts the full solve of `chi_half`
-from the refresh's own solutions. With y = D_bl^-1 D_dOmega v (on Omega) and z = D_bl^-1 D_dOmegaS y
-(on Omega*) of the refresh at U, x = y - z solves D(U) x = D_dOmega phi_R exactly: its Omega* row is
+Opt-in (O-REX, `orex.FermionOREX`; defaults as above): `refresh_guess=True` starts the full solve of
+`chi_half` from the refresh's own solutions. With y = D_bl^-1 D_dOmega v (on Omega) and
+z = D_bl^-1 D_dOmegaS y (on Omega*) of the refresh at U, x = y - z solves D(U) x = D_dOmega phi_R exactly: its Omega* row is
 D_dOmegaS y - D_Omega* z = 0, its Omega row D_Omega y - D_dOmega z = D_dOmega (v - z) = D_dOmega phi_R
 (D_dOmega reads Omega* on P only). At links U' that differ from U only inside Omega (the O-REX block
 moves, the cut links fixed), the residual of that guess is (D_Omega(U) - D_Omega(U')) y, on the sites
@@ -90,7 +89,6 @@ from neoqcd.fermions.fused import (
     FusedHalfLatticeWilson,
     FusedTwoFlavourWilson,
 )
-from neoqcd.fermions.krylov import reliable_cg
 from neoqcd.fermions.solver import SolverResult, _norm2
 
 __all__ = ["FastBlockTwoFlavour", "FusedBlockTwoFlavour", "FastSchurTwoFlavour", "FastDDHMCHamiltonian",
@@ -162,16 +160,10 @@ class FastSchurTwoFlavour(SchurTwoFlavour):
 
     def __init__(self, kappa, blocks, time_sign=-1.0, solver_tol=1e-10, action_tol=None, max_iter=5000,
                  on_unconverged="raise", precision="double", check_every=10, inner_tol=1e-6, max_outer=30,
-                 colour_product="auto", kernel="off", link_layout=DEFAULT_LINK_LAYOUT, strict=False, solver="cg",
-                 reliable_delta=0.01, refresh_guess=False):
+                 colour_product="auto", kernel="off", link_layout=DEFAULT_LINK_LAYOUT, strict=False,
+                 refresh_guess=False):
         if precision not in ("double", "mixed"):
             raise ValueError(f"precision must be 'double' or 'mixed', got {precision!r}")
-        if solver not in ("cg", "rucg"):
-            raise ValueError(f"solver must be 'cg' or 'rucg', got {solver!r}")
-        if solver == "rucg" and precision != "mixed":
-            raise ValueError("solver 'rucg' needs precision 'mixed'")
-        self.solver = solver
-        self.reliable_delta = float(reliable_delta)
         self.refresh_guess = bool(refresh_guess)
         self._x_guess = None
         self.lambda_solve = None  # optional (U, b pair on Omega, tol) -> D_Omega^-1 b for the refresh (module doc)
@@ -287,11 +279,6 @@ class FastSchurTwoFlavour(SchurTwoFlavour):
         info = {}
         if self.precision == "double":
             res = lean_cg(op.normal, nrhs, tol=tol, max_iter=max_iter, check_every=self.check_every, info=info)
-        elif self.solver == "rucg":
-            res = reliable_cg(op.normal, FastTwoFlavourWilson._low_precision(op).normal, nrhs, tol=tol,
-                              max_iter=max_iter, check_every=self.check_every, delta=self.reliable_delta, info=info)
-            self.stats["outer_iterations"] += info["updates"]
-            self.stats["double_applications"] += info["double_applications"]
         else:
             res = mixed_precision_cg(op, FastTwoFlavourWilson._low_precision(op), nrhs, tol=tol,
                                      inner_tol=self.inner_tol, max_outer=self.max_outer, max_iter=max_iter,
@@ -377,7 +364,9 @@ class FastSchurTwoFlavour(SchurTwoFlavour):
         if self._phi_h is None:
             raise RuntimeError("phi_R is not set: call refresh(U, generator) first")
         op = self.full_operator(U)
-        x = self._solve(op, self.D_dOmega(op, self._phi_h), tol, x0=self._x_guess if self.refresh_guess else None)
+        b = self.D_dOmega(op, self._phi_h)
+        guess = self._x_guess if self.refresh_guess else None
+        x = self._solve(op, b, tol) if guess is None else self._solve(op, b, tol, x0=guess)
         return op, x, self._masked("exterior_boundary", self._sub(self._phi_h, x))
 
     # ---- ActionTerm interface --------------------------------------------------------------------

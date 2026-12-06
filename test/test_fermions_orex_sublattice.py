@@ -32,13 +32,13 @@ CPU, complex128, SU(3), fixed seeds. Blocks (2D 8 x 8 unless said otherwise):
 6. The driver: --orex-block-lattice sub (also with --schur-guess) reproduces the full run's attempts
    (works to 1e-8, the same decisions) on 2D 8 x 8.
 7. The opt-in options of the attempt: the Schur guess from the refresh (S(U) = eta^dag eta, S(U') equal
-   to the cold start's, fewer CG iterations) and rucg for the Schur solves; FermionOREX validation; the
+   to the cold start's, fewer CG iterations; double and mixed precision); FermionOREX validation; the
    host MD kernels (gauge force, update) on the sub-lattice, the Schur guess and the Schur refresh's
    D_Lambda solve on the sub-lattice in protocols against the full path; a block force tolerance of 1e-6
    is used and moves W by < 1e-3. Half fields full <-> sub round trip.
 8. CUDA (skipped without a GPU): a 4D 8^4 protocol with the fused cuda hop and mixed precision, sub
-   against full, and sub with every option exact to the tolerances (MD kernels, CG kernel iter12_c3,
-   rucg, Schur guess) against full.
+   against full, and sub with every option exact to the tolerances (MD kernels, rucg for the block
+   solves, Schur guess, the Schur refresh's D_Lambda solve on the sub-lattice) against full.
 The existing tests of test_fermions_orex (protocol structure, Jarzynski, the option-2 Schur step)
 run on the sub path too (their 4 x 4 lattice is the whole sub-lattice: the code path, not the cut).
 """
@@ -530,7 +530,7 @@ class DriverTest(unittest.TestCase):
 class SchurOptionsTest(unittest.TestCase):
     """`FastSchurTwoFlavour(refresh_guess=True)`: the refresh's y - z solves D(U) x = D_dOmega phi_R (the
     action at U needs almost no iteration), and at links moved inside the block the action equals the
-    cold start's to the tolerance with fewer CG iterations. solver "rucg" (mixed) equals "cg"."""
+    cold start's to the tolerance with fewer CG iterations; in double and in mixed precision."""
 
     def _run(self, blocks, U, U2, **kw):
         t = FastSchurTwoFlavour(KAPPA, blocks, solver_tol=1e-11, action_tol=1e-11, **kw)
@@ -543,7 +543,7 @@ class SchurOptionsTest(unittest.TestCase):
         i2 = t.stats["cg_iterations"]
         return S0, S_same, S_moved, i1 - i0, i2 - i1
 
-    def test_guess_and_rucg(self):
+    def test_guess(self):
         for name in ("wrap", "4d"):
             blocks = blocks_of(name)
             U = links(blocks.geometry, 3, 71, scale=0.35)
@@ -551,22 +551,20 @@ class SchurOptionsTest(unittest.TestCase):
             cold = self._run(blocks, U, U2)
             warm = self._run(blocks, U, U2, refresh_guess=True)
             mixed = self._run(blocks, U, U2, precision="mixed")
-            rucg = self._run(blocks, U, U2, precision="mixed", solver="rucg")
-            rucg_warm = self._run(blocks, U, U2, precision="mixed", solver="rucg", refresh_guess=True)
+            mixed_warm = self._run(blocks, U, U2, precision="mixed", refresh_guess=True)
             line = (f"\n{name}: S(U') - eta^2 cold {np.round((cold[2] - cold[0]).numpy(), 6).tolist()}; |dS| guess "
-                    f"{rel(warm[2], cold[2]):.1e}, rucg {rel(rucg[2], mixed[2]):.1e}, rucg + guess {rel(rucg_warm[2], cold[2]):.1e} "
-                    f"(relative); CG iterations of the action at U / at U': cold {cold[3]} / {cold[4]}, guess "
-                    f"{warm[3]} / {warm[4]}, mixed {mixed[3]} / {mixed[4]}, rucg {rucg[3]} / {rucg[4]}, rucg + guess "
-                    f"{rucg_warm[3]} / {rucg_warm[4]}")
+                    f"{rel(warm[2], cold[2]):.1e}, mixed {rel(mixed[2], cold[2]):.1e}, mixed + guess "
+                    f"{rel(mixed_warm[2], cold[2]):.1e} (relative); CG iterations of the action at U / at U': cold "
+                    f"{cold[3]} / {cold[4]}, guess {warm[3]} / {warm[4]}, mixed {mixed[3]} / {mixed[4]}, mixed + guess "
+                    f"{mixed_warm[3]} / {mixed_warm[4]}")
             print(line)
-            for r in (cold, warm, mixed, rucg, rucg_warm):
+            for r in (cold, warm, mixed, mixed_warm):
                 self.assertTrue(torch.equal(r[0], cold[0]), line)  # the same draw
                 self.assertLess(rel(r[1], r[0]), 1e-8, line)  # S(U, phi) = eta^dag eta
-            self.assertLess(rel(warm[2], cold[2]), 1e-8, line)
-            self.assertLess(rel(rucg[2], mixed[2]), 1e-8, line)
-            self.assertLess(rel(rucg_warm[2], cold[2]), 1e-8, line)
-            self.assertLessEqual(warm[4], cold[4], line)
-            self.assertLess(warm[3], cold[3], line)
+                self.assertLess(rel(r[2], cold[2]), 1e-8, line)
+            for w, c in ((warm, cold), (mixed_warm, mixed)):
+                self.assertLessEqual(w[4], c[4], line)
+                self.assertLess(w[3], c[3], line)
 
 
 class BlockOptionsTest(unittest.TestCase):
@@ -583,7 +581,7 @@ class BlockOptionsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             FermionOREX(g, beta, kappa, dm, (0.0, 1.0), blocks, block_lattice="sub", orex_md_kernels="cg", **base)
         with self.assertRaises(ValueError):
-            FermionOREX(g, beta, kappa, dm, (0.0, 1.0), blocks, block_lattice="sub", orex_cg_kernel="iter12_c3", **base)
+            FermionOREX(g, beta, kappa, dm, (0.0, 1.0), blocks, schur_lambda_sub=True, **base)
         with self.assertRaises(ValueError):
             FermionOREX(g, beta, kappa, dm, (0.0, 1.0), blocks, block_lattice="sub", orex_solver="rucg", **base)
 
@@ -614,8 +612,8 @@ class BlockOptionsTest(unittest.TestCase):
 @unittest.skipUnless(torch.cuda.is_available(), "needs CUDA")
 class CudaTest(unittest.TestCase):
     """8^4, block 6^4 at margin 2, fused cuda hop, mixed precision: the sub path, and the sub path with every
-    option that is exact to the tolerances (MD kernels, CG kernel iter12_c3, rucg for the block and Schur
-    solves, the Schur guess), against the full path."""
+    option that is exact to the tolerances (MD kernels, rucg for the block solves, the Schur guess and the
+    Schur refresh's D_Lambda solve on the sub-lattice), against the full path."""
 
     def setUp(self):
         g = Geometry(4, 8, 8, 3)
@@ -630,8 +628,7 @@ class CudaTest(unittest.TestCase):
                            orex_precision="mixed", block_tol=1e-10, schur_tol=1e-10)
 
     def test_8x4_all_exact_options(self):
-        opts = {"orex_md_kernels": "all", "orex_cg_kernel": "iter12_c3", "orex_solver": "rucg", "schur_solver": "rucg",
-                "schur_guess": True, "schur_lambda_sub": True}
+        opts = {"orex_md_kernels": "all", "orex_solver": "rucg", "schur_guess": True, "schur_lambda_sub": True}
         for option in (1, 2):
             check_protocol(self, "8^4", option, B=8, tol=1e-6, device=torch.device("cuda"), orex_kernel="cuda",
                            orex_precision="mixed", block_tol=1e-10, schur_tol=1e-10, sub_kw=opts)
