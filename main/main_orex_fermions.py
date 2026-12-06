@@ -1,6 +1,6 @@
 """O-REX (out-of-equilibrium replica exchange) on the gauge-only defect with N_f = 2 Wilson fermions,
 single process: `neoqcd.fermions.orex.FermionOREX` (orex_neorex_fermions_plan.md step 4; doc/fermions.md
-section 5i, where the exactness argument of both options is written out; the module doc of orex.py).
+section 5j, where the exactness argument of both options is written out; the module doc of orex.py).
 
 One step = one fermionic HMC trajectory of every replica at its rung (as main_rex_fermions.py: the
 same physics, HMC and kernel options), then swap round(s) between neighbouring rungs (DEO with

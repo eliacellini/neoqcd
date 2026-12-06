@@ -1,6 +1,6 @@
 """Out-of-equilibrium replica exchange (O-REX) on the gauge-only defect with N_f = 2 Wilson fermions:
 block-only protocols in one Dirichlet block Lambda around the defect (orex_neorex_fermions_plan.md,
-step 4; doc/fermions.md section 5i). No flow layers here (that is NEO-REX); `FermionOREX.protocol_step`
+step 4; doc/fermions.md section 5j). No flow layers here (that is NEO-REX); `FermionOREX.protocol_step`
 marks where one would go.
 
 Target at rung c: pi_c(U) ~ exp(-S_g^c(U)) |det D(U)|^2 (N_f = 2), the defect in S_g only. With the
@@ -358,7 +358,7 @@ class FermionOREX(FermionREX):
 
     def update(self, U, c, state):
         """`updates_per_step` block-only updates at the couplings c ((B,)); option 2 adds the Schur
-        accept/reject to each (module doc)."""
+        accept/reject to each (`schur_step`, module doc)."""
         D = self.geometry.D
         gauge = WilsonGaugeAction(self.qcd.beta, self.geometry, bc_plaquette_weights(self.qcd.defect_mask, c, D))
         ham = BlockOnlyHamiltonian(self.blocks, self.block_term, gauge, self.block_gauge_substeps)
@@ -373,14 +373,21 @@ class FermionOREX(FermionREX):
             if self.option == 1:
                 U = U_prop
                 continue
-            #  ['·.]   a fresh phi for every update
-            self._timed("schur_seconds", self.schur.refresh, U, self.schur_generator)
-            S_old = self.schur._refresh_action
-            S_new = self._timed("schur_seconds", self.schur.action, U_prop)
-            u = torch.rand(U.shape[0], generator=self.schur_generator, dtype=torch.float64, device=U.device)
-            ok = torch.log(u) < -(S_new - S_old)
+            ok = self.schur_step(U, U_prop)
             if state["force"]:
                 ok = torch.ones_like(ok)
             state["schur_accepted"].append(ok)
-            U = torch.where(ok.view(view), U_prop, U)
+            U = torch.where(ok.view(view), U_prop, U)  # a rejected proposal leaves U bitwise unchanged
         return U
+
+    def schur_step(self, U, U_prop):
+        """Option 2's accept/reject of the block proposals U_prop made from U ((B,) bool, True = keep
+        U_prop): phi = R(U) eta afresh, then one uniform u per configuration (both from
+        `schur_generator`, in that order), and accept iff log u < -[S_Schur(U_prop, phi) - eta^dag eta],
+        i.e. with probability min(1, exp(-[S_Schur(U_prop, phi) - S_Schur(U, phi)])) (module doc)."""
+        #  ['·.]   a fresh phi for every update
+        self._timed("schur_seconds", self.schur.refresh, U, self.schur_generator)
+        S_old = self.schur._refresh_action
+        S_new = self._timed("schur_seconds", self.schur.action, U_prop)
+        u = torch.rand(U.shape[0], generator=self.schur_generator, dtype=torch.float64, device=U.device)
+        return torch.log(u) < -(S_new - S_old)

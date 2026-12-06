@@ -1,5 +1,5 @@
 """Tests of neoqcd.fermions.orex (O-REX with N_f = 2 Wilson fermions: block-only protocols, options 1
-and 2, doc/fermions.md section 5i) and of main/main_orex_fermions.py.
+and 2, doc/fermions.md section 5j) and of main/main_orex_fermions.py.
 
 CPU, complex128, fixed seeds. 2D 4 x 4 SU(3), beta 5, kappa 0.18, the defect of two time links at
 t = 0 (x = 0, 1) of test_fermions_rex, ladder (0, 0.5, 1). The block Lambda has extents (4, 2) around
@@ -19,7 +19,33 @@ sites of the rest, R has dimension 48, so every determinant can be taken densely
    does not depend on c), paired, error from the spread of the chain means; option 1 and option 2;
    a closed protocol 0.5 -> 0.5 gives <e^{-W_Schur}> = 1 (option 1). The mutations (sign of the Schur
    term, R -> R^dag, eta^dag eta forgotten, option 2 without its Schur step) are evaluated on the
-   same samples and printed (`MUTATION` lines).
+   same samples and printed (`MUTATION` lines). The R -> R^dag of option 1 here is the consistent
+   one (phi = R^dag(U_0) eta and S = |R^-dag phi|^2), an exact algorithm: Jarzynski cannot see it.
+4b. The option-2 Schur step on hot links (beta 1, kappa 0.22, the same block at margin 1, so that
+   |det R|^2 changes by large factors under a block move), against the dense R of test code, with
+   two mutants injected into the code under test: the Schur step left out (every block proposal
+   kept) and R -> R^dag in S_Schur (phi = R(U) eta still, S(U', phi) = |R(U')^-dag phi|^2: not
+   exact). The code and a dense control (the same step with S_Schur from the dense R) must pass
+   every check. Each mutant must fail the deterministic check and one statistical check (asserted).
+   - Deterministic: one `update` of 16 configurations with spies. The Schur term must be refreshed at
+     U and evaluated at the block proposal U', once each. S(U', phi) must equal the dense
+     |R(U')^-1 R(U) eta|^2 for the eta of the draw. Each decision must be log u < -dS, i.e. accepted
+     with probability min(1, exp(-[S(U', phi) - S(U, phi)])), with the uniforms u of the same stream.
+     The links afterwards must be U' where accepted and U, bitwise, where rejected. The Schur seed is
+     the first of 40 whose batch has both a proposal the block HMC accepted and the Schur step
+     rejected, and one that both accepted.
+   - Statistical, N = 8192 independent eta per acceptance, expected sizes from the dense matrices
+     printed before the code runs:
+     (i) detailed balance. For a fixed pair (U, U'), with U' = U and the active links moved, the
+     acceptances p_f of U -> U' and p_r of U' -> U obey p_f = rho p_r, where
+     rho = |det R(U')|^2 / |det R(U)|^2 (heat bath of phi plus Metropolis). Without the Schur step,
+     p_f - rho p_r = 1 - rho; the pair is the one of 12 candidates with the largest predicted
+     |1 - rho| / sigma, which must be above 10.
+     (ii) a null move (U' = U) is kept with probability 1 (dS = 0 for every eta). The R^dag mutant
+     keeps it with probability E_eta min(1, exp(-[|R^-dag R eta|^2 - |eta|^2])) < 1 (dense Monte Carlo).
+     The R^dag mutant is close to exact: its violation of (i) is second order in R R^dag - R^dag R,
+     about 1e-2 here, so (i) cannot see it at any affordable N (numpy estimate: |p_f - rho p_r| below
+     0.005). Only its acceptance formula is wrong, and (ii) and the deterministic check see that.
 5. Distribution: O-REX with K = 3, each option, against the exact-determinant sampler: plaquette
    and defect action S_D = dS/dc on every rung within 4 sigma (errors from the spread of the chain
    means), swaps accepted.
@@ -37,6 +63,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 import torch
@@ -52,6 +79,7 @@ from neoqcd.fermions.defect_block import DefectBlockDecomposition, defect_block_
 from neoqcd.fermions.exact import log_det_two_flavour  # noqa: E402
 from neoqcd.fermions.hmc import HMC, ActionTerm, Hamiltonian, WilsonGaugeAction  # noqa: E402
 from neoqcd.fermions.lattice import Geometry  # noqa: E402
+import neoqcd.fermions.orex as orex_module  # noqa: E402
 from neoqcd.fermions.orex import FermionOREX, protocol_points  # noqa: E402
 from neoqcd.fermions.rex import FermionREX, bc_action_difference, defect_action  # noqa: E402
 
@@ -365,6 +393,279 @@ class JarzynskiTest(unittest.TestCase):
         lines.append(f"MUTATION option 2 Jarzynski, Schur step left out: {mm:.4f}({em:.4f}), {zm:.1f} sigma")
         print("\n" + "\n".join(lines))
         self.assertLess(z, 4.0, "\n".join(lines))
+
+
+# ---- 4b. the option-2 Schur step on hot links -----------------------------------------------------------
+BETA_HOT, KAPPA_HOT = 1.0, 0.22
+VARIANTS = ("code", "dense R", "mutant: Schur step left out", "mutant: R -> R^dag in S_Schur")
+
+
+def hot(batch, seed, scale=3.0):
+    """Nearly Haar-random links: |det R|^2 changes by large factors under a block move."""
+    return expi(scale * random_algebra(G2.link_shape(batch), torch.Generator().manual_seed(seed)))
+
+
+def make_hot_orex(schur_seed, protocol_seed=77):
+    """Option 2 at beta 1, kappa 0.22 with the block of `make_blocks` (margin 1, 12 active links)."""
+    return FermionOREX(G2, BETA_HOT, KAPPA_HOT, DMASK, LADDER, make_blocks(), protocol_steps=4, option=2,
+                       block_tau=0.5, block_md_steps=4, block_gauge_substeps=2, block_tol=1e-12, schur_tol=1e-12,
+                       protocol_generator=torch.Generator().manual_seed(protocol_seed),
+                       schur_generator=torch.Generator().manual_seed(schur_seed), n_chains=1, tau=1.0,
+                       n_steps=2, n_gauge_substeps=3, swap_parity="alternating",
+                       swap_generator=torch.Generator().manual_seed(5))
+
+
+def eta_on_P(term, blocks, U, generator):
+    """The eta of one refresh of `term` drawn from `generator`, on P in the order of `dense_schur_complement`."""
+    B = U.shape[0]
+    eta = term._draw_eta(U, generator)
+    return eta.reshape(B, G2.volume, -1)[:, blocks.boundary_sites()].reshape(B, -1)
+
+
+def dense_R(U, blocks):
+    """Dense R per configuration, (B, n, n); a batch of copies of one configuration gives (1, n, n)."""
+    if U.shape[0] > 1 and torch.equal(U, U[:1].expand_as(U)):
+        return dense_schur_complement(U[:1], KAPPA_HOT, blocks)
+    return dense_schur_complement(U, KAPPA_HOT, blocks)
+
+
+def apply_R(R, v, solve=False):
+    """R v (or R^-1 v) per configuration, v (B, n); R (B, n, n) or (1, n, n) for all B."""
+    if R.shape[0] == 1 and v.shape[0] > 1:
+        return (torch.linalg.solve(R[0], v.transpose(0, 1)) if solve else R[0] @ v.transpose(0, 1)).transpose(0, 1)
+    return torch.linalg.solve(R, v) if solve else torch.einsum("bij,bj->bi", R, v)
+
+
+class DenseSchur:
+    """S_Schur from the dense R of test code behind the interface the option-2 step uses (refresh,
+    _refresh_action, action): eta from `term._draw_eta` (the stream of the code), phi = R(U) eta on P,
+    _refresh_action = eta^dag eta, action(U') = |R(U')^-1 phi|^2. dagger=True is the mutant
+    |R(U')^-dag phi|^2, phi still R(U) eta."""
+
+    def __init__(self, term, blocks, dagger=False):
+        self.term, self.blocks, self.dagger = term, blocks, dagger
+        self.stats = {"solves": 0}
+        self.phi_P = None
+        self._refresh_action = None
+
+    def refresh(self, U, generator=None):
+        eta_P = eta_on_P(self.term, self.blocks, U, generator)
+        self.phi_P = apply_R(dense_R(U, self.blocks), eta_P)
+        self._refresh_action = (eta_P.abs() ** 2).sum(1)
+
+    def action(self, U):
+        R = dense_R(U, self.blocks)
+        if self.dagger:
+            R = R.conj().transpose(-1, -2)
+        return (apply_R(R, self.phi_P, solve=True).abs() ** 2).sum(1)
+
+
+def inject(o, variant):
+    """`o` as it is ("code"), with S_Schur from the dense R ("dense R"), or with a mutation."""
+    if variant == "dense R":
+        o.schur = DenseSchur(o.schur, o.blocks)
+    elif variant == "mutant: R -> R^dag in S_Schur":
+        o.schur = DenseSchur(o.schur, o.blocks, dagger=True)
+    elif variant == "mutant: Schur step left out":
+        o.schur_step = lambda U, U_prop: torch.ones(U.shape[0], dtype=torch.bool, device=U.device)
+    elif variant != "code":
+        raise ValueError(variant)
+    return o
+
+
+class RecordingDDHMC(orex_module.DDHMC):
+    """`ddhmc.DDHMC` keeping what each trajectory returns (the block proposal and its acceptance)."""
+    proposals = []
+
+    def trajectory(self, U, generator=None):
+        out = super().trajectory(U, generator)
+        RecordingDDHMC.proposals.append((out[0].clone(), out[1].clone()))
+        return out
+
+
+def schur_step_check(o, U, c):
+    """One option-2 `update` of o at the couplings c, with spies on the Schur term and the block HMC,
+    against the dense expectation from the same random numbers (class doc of SchurStepTest).
+    Returns (failures, cases, info)."""
+    term = o.schur
+    fast = term.term if isinstance(term, DenseSchur) else term
+    calls = {"refresh": [], "action": []}
+    real_refresh, real_action = term.refresh, term.action
+
+    def refresh(V, generator=None):
+        real_refresh(V, generator)
+        calls["refresh"].append((V.clone(), term._refresh_action.clone()))
+
+    def action(V):
+        S = real_action(V)
+        calls["action"].append((V.clone(), S.clone()))
+        return S
+
+    term.refresh, term.action = refresh, action
+    gen_state = o.schur_generator.get_state()
+    state = {"block_accepted": [], "schur_accepted": [], "dH": [], "force": False}
+    RecordingDDHMC.proposals = []
+    try:
+        with mock.patch.object(orex_module, "DDHMC", RecordingDDHMC):
+            U_out = o.update(U, c, state)
+    finally:
+        del term.refresh, term.action
+    failures = []
+    if len(RecordingDDHMC.proposals) != 1:
+        failures.append(f"{len(RecordingDDHMC.proposals)} block trajectories, expected 1")
+    U_prop, block_acc = RecordingDDHMC.proposals[0]
+    # the dense expectation: eta and then u from the Schur stream, S from the dense R
+    gen = torch.Generator()
+    gen.set_state(gen_state)
+    eta_P = eta_on_P(fast, o.blocks, U, gen)
+    u = torch.rand(U.shape[0], generator=gen, dtype=torch.float64)
+    R0, R1 = dense_R(U, o.blocks), dense_R(U_prop, o.blocks)
+    S_old = (eta_P.abs() ** 2).sum(1)
+    S_new = (apply_R(R1, apply_R(R0, eta_P), solve=True).abs() ** 2).sum(1)
+    dS = S_new - S_old
+    ok = torch.log(u) < -dS
+    scale = S_new.abs().max().item()
+    n_calls = (len(calls["refresh"]), len(calls["action"]))
+    if n_calls != (1, 1):
+        failures.append(f"Schur term calls (refresh, action) {n_calls}, expected (1, 1)")
+    else:
+        (V0, S0_code), (V1, S1_code) = calls["refresh"][0], calls["action"][0]
+        if not torch.equal(V0, U):
+            failures.append("refresh not at the current links")
+        if not torch.equal(V1, U_prop):
+            failures.append("action not at the block proposal")
+        if (S0_code - S_old).abs().max().item() > 1e-10 * scale:
+            failures.append("S(U, phi) is not eta^dag eta")
+        err = (S1_code - S_new).abs().max().item()
+        if err > 1e-8 * scale:
+            failures.append(f"S(U', phi) differs from the dense |R(U')^-1 R(U) eta|^2 by up to {err:.3g}")
+    ok_code = state["schur_accepted"][0].cpu() if state["schur_accepted"] else None
+    if ok_code is None or not torch.equal(ok_code, ok):
+        n_diff = "all" if ok_code is None else int((ok_code != ok).sum())
+        failures.append(f"decisions differ from log u < -dS (dense) in {n_diff} of {ok.numel()}")
+    expected = torch.where(ok.view((-1,) + (1,) * (U.dim() - 1)), U_prop, U)
+    wrong = [i for i in range(U.shape[0]) if not torch.equal(U_out[i], expected[i])]
+    if wrong:
+        failures.append(f"links after the step are not U' (accepted) or U bitwise (rejected) for configurations {wrong}")
+    cases = {"block accepted, Schur rejected": int((block_acc & ~ok).sum()),
+             "both accepted": int((block_acc & ok).sum()), "block rejected": int((~block_acc).sum())}
+    info = {"p": torch.exp(-dS).clamp(max=1.0)[block_acc], "margin": (torch.log(u) + dS).abs().min().item(),
+            "restored": [i for i in range(U.shape[0]) if bool(block_acc[i]) and not bool(ok[i])]}
+    return failures, cases, info
+
+
+def mc_acceptance(R0, R1, n_eta, generator, dagger=False):
+    """Dense Monte Carlo of E_eta min(1, exp(-[|M eta|^2 - |eta|^2])), M = R1^-1 R0 (dagger: R1^-dag R0),
+    eta complex Gaussian with E|eta_i|^2 = 1 as `_draw_eta`: (mean, error)."""
+    A = R1.conj().transpose(-1, -2) if dagger else R1
+    M = torch.linalg.solve(A, R0)
+    eta = torch.randn(n_eta, R0.shape[-1], generator=generator, dtype=torch.cdouble)
+    dS = ((eta @ M.transpose(0, 1)).abs() ** 2).sum(1) - (eta.abs() ** 2).sum(1)
+    a = torch.exp(-dS).clamp(max=1.0)
+    return a.mean().item(), a.std().item() / math.sqrt(n_eta)
+
+
+def balance(pf, pr, rho, n):
+    """p_f - rho p_r and its binomial error for n draws in each direction."""
+    return pf - rho * pr, math.sqrt(max(pf * (1 - pf) + rho ** 2 * pr * (1 - pr), 0.0) / n)
+
+
+class SchurStepTest(unittest.TestCase):
+    B, SEEDS, N = 16, 40, 8192
+
+    def test_deterministic(self):
+        U = hot(self.B, 71)
+        c = torch.full((self.B,), 0.5, dtype=torch.float64)
+        found = None
+        for s in range(self.SEEDS):
+            failures, cases, info = schur_step_check(make_hot_orex(1000 + s), U, c)
+            if cases["block accepted, Schur rejected"] and cases["both accepted"]:
+                found = 1000 + s
+                break
+        lines = [f"Schur seed {found}: {cases}; min(1, e^-dS) of the block-accepted proposals "
+                 f"{np.round(info['p'].numpy(), 3).tolist()}; restored bitwise: configurations {info['restored']}; "
+                 f"smallest |log u + dS| {info['margin']:.3g}; code: failures {failures}"]
+        self.assertIsNotNone(found, "\n".join(lines))
+        caught = {}
+        for variant in VARIANTS[1:]:
+            caught[variant], _, _ = schur_step_check(inject(make_hot_orex(found), variant), U, c)
+            lines.append(("MUTATION " if variant.startswith("mutant") else "") + f"deterministic, {variant}: "
+                         + ("caught by: " + "; ".join(caught[variant]) if caught[variant] else "passes"))
+        print("\n" + "\n".join(lines))
+        self.assertEqual(failures, [], "\n".join(lines))
+        self.assertGreater(info["margin"], 1e-7, "\n".join(lines))
+        self.assertEqual(caught["dense R"], [], "\n".join(lines))
+        for variant in VARIANTS[2:]:
+            self.assertTrue(caught[variant], f"{variant} not caught\n" + "\n".join(lines))
+
+    #     __
+    #  <(o )___     a mutant left alone in the tests
+    #   ( ._> /
+    #    `---'
+    def test_acceptance_statistics(self):
+        blocks = make_blocks()
+        act = blocks.active_links.view((1,) + tuple(blocks.active_links.shape) + (1, 1))
+        gen = torch.Generator().manual_seed(9)
+        best = None
+        for b in range(4):
+            U = hot(1, 500 + b)
+            R0 = dense_R(U, blocks)[0]
+            for k, eps in enumerate((0.5, 1.0, 2.0)):
+                X = random_algebra(G2.link_shape(1), torch.Generator().manual_seed(600 + 10 * b + k))
+                Up = torch.where(act, expi(eps * X) @ U, U)
+                R1 = dense_R(Up, blocks)[0]
+                rho = math.exp(2 * (torch.linalg.slogdet(R1)[1] - torch.linalg.slogdet(R0)[1]).item())
+                pf, pr = mc_acceptance(R0, R1, 16384, gen)[0], mc_acceptance(R1, R0, 16384, gen)[0]
+                z1 = abs(1 - rho) / max(balance(pf, pr, rho, self.N)[1], 1e-12)
+                if best is None or z1 > best[0]:
+                    best = (z1, U, Up, b, eps, rho)
+        _, U, Up, b, eps, rho = best
+        R0, R1 = dense_R(U, blocks)[0], dense_R(Up, blocks)[0]
+        gen = torch.Generator().manual_seed(19)
+        M = 1 << 17
+        pf, epf = mc_acceptance(R0, R1, M, gen)
+        pr, epr = mc_acceptance(R1, R0, M, gen)
+        pf2, pr2 = mc_acceptance(R0, R1, M, gen, dagger=True)[0], mc_acceptance(R1, R0, M, gen, dagger=True)[0]
+        p_null2 = mc_acceptance(R0, R0, M, gen, dagger=True)[0]
+        d_mc, _ = balance(pf, pr, rho, M)
+        _, s_pred = balance(pf, pr, rho, self.N)
+        z1_pred = abs(1 - rho) / s_pred
+        z2_pred = math.sqrt(self.N * (1 - p_null2) / p_null2)
+        d2_mc, _ = balance(pf2, pr2, rho, M)
+        lines = [f"pair: base {b}, active links moved by exp(i {eps} X); rho = |det R(U')|^2/|det R(U)|^2 = {rho:.4f}; "
+                 f"dense Monte Carlo ({M} eta): p_f {pf:.4f}({epf:.4f}), p_r {pr:.4f}({epr:.4f}), p_f - rho p_r "
+                 f"{d_mc:+.4f}",
+                 f"expected before running, N = {self.N}: (i) code 0({s_pred:.4f}); Schur step left out 1 - rho = "
+                 f"{1 - rho:+.4f}, {z1_pred:.1f} sigma; R^dag {d2_mc:+.4f} (dense MC, p_f {pf2:.4f}, p_r {pr2:.4f}). "
+                 f"(ii) null move: code 1; R^dag {p_null2:.4f}, {z2_pred:.1f} sigma"]
+        Ub, Upb = U.expand(self.N, *U.shape[1:]).clone(), Up.expand(self.N, *Up.shape[1:]).clone()
+        res = {}
+        for variant in VARIANTS:
+            o = inject(make_hot_orex(2000), variant)
+            mf = o.schur_step(Ub, Upb).double().mean().item()
+            mr = o.schur_step(Upb, Ub).double().mean().item()
+            m0 = o.schur_step(Ub, Ub.clone()).double().mean().item()
+            res[variant] = (mf, mr, m0) + balance(mf, mr, rho, self.N)
+        dc, sc = res["code"][3:]
+        z = {}
+        for variant, (mf, mr, m0, d, s) in res.items():
+            z_i = abs(d - dc) / max(math.hypot(s, sc), 1e-300)
+            z_ii = (1 - m0) / max(math.sqrt(max(m0 * (1 - m0), 0.0) / self.N), 1.0 / self.N)
+            z_pf = abs(mf - pf) / math.hypot(math.sqrt(pf * (1 - pf) / self.N), epf)
+            z[variant] = (abs(d) / max(s, 1e-300), z_i, z_ii, z_pf)
+            lines.append(("MUTATION " if variant.startswith("mutant") else "") + f"statistical, {variant}: p_f {mf:.4f}, "
+                         f"p_r {mr:.4f}, (i) p_f - rho p_r = {d:+.4f}({s:.4f}), {z_i:.1f} sigma from the code; "
+                         f"(ii) null move kept {m0:.4f}, {z_ii:.1f} sigma from 1; p_f against the dense MC {z_pf:.1f} sigma")
+        print("\n" + "\n".join(lines))
+        self.assertGreater(z1_pred, 10.0, "\n".join(lines))
+        self.assertGreater(z2_pred, 10.0, "\n".join(lines))
+        for variant in ("code", "dense R"):
+            zd, _, _, z_pf = z[variant]
+            self.assertLess(zd, 4.0, "\n".join(lines))
+            self.assertEqual(res[variant][2], 1.0, "\n".join(lines))
+            self.assertLess(z_pf, 4.0, "\n".join(lines))
+        self.assertGreater(z["mutant: Schur step left out"][1], 5.0, "\n".join(lines))
+        self.assertGreater(z["mutant: R -> R^dag in S_Schur"][2], 5.0, "\n".join(lines))
 
 
 # ---- 5. distribution -----------------------------------------------------------------------------------

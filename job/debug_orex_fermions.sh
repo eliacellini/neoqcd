@@ -17,7 +17,7 @@
 # Also runs as the command of job/debug_tests_fermions.sh (-- bash job/debug_orex_fermions.sh): it
 # then keeps that job's environment and its DEADLINE.
 
-# Pilots of the O-REX driver with fermions (main/main_orex_fermions.py; doc/fermions.md section 5i):
+# Pilots of the O-REX driver with fermions (main/main_orex_fermions.py; doc/fermions.md section 5j):
 # N_f = 2 Wilson, beta 5.6, kappa 0.153 (antiperiodic quarks), gauge-only cube defect of size 2, HMC
 # on the fast path with the fused kernels (tau 1, Omelyan, 4 gauge substeps), periodic translation
 # of the bc = 1 replica; block-only protocols with the fused hop (--orex-kernel cuda) in mixed
