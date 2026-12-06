@@ -46,6 +46,13 @@
 #            doc/fermions_solver_profile.md 9.8) and the exact options of doc 5j "All together" (LOREX).
 #            LREDUCE = "c list|Lambda(c) list|n_rep" first writes OUT/ladder_reduced.json, the n_rep rungs
 #            evenly spaced in Lambda (neoqcd.ladder.optimal_ladder), for the runs whose ladder field is "reduced".
+#   plaq16   the low c = 1 plaquette at 16^4, L_d = 2 (doc 5j "Full ladder"), four runs until the deadline:
+#            GPU 0 hmc_cont, main_hmc.py on the 16 chains of START16 with the settings of the thermalisation
+#            run (seed SSEED + 6); GPU 1 ii_rex, plain REX on chains 6-15 (seed SSEED + 2); GPU 2 iii_off,
+#            O-REX option 1 K = 8 with the driver defaults (full block lattice, double precision, tolerances
+#            1e-10), and GPU 3 iv_on, the same with LOREX: both on chains 0-9, seed SSEED + 3. One ladder of
+#            LADDER_FULL (L_d = 2), 10^4 block at margin 4, STHERM (20) plain steps, HMC force solves at 1e-5,
+#            --region-plaquettes and --save-config.
 # BLOCK_LATTICE (full) is --orex-block-lattice of the pilots; OREX_EXTRA (empty) more O-REX driver
 # options for every run (e.g. "--orex-md-kernels all --schur-lambda-sub"); GPU_B (1) is the GPU of
 # their second run (0 on a one-GPU job: both runs share it).
@@ -184,6 +191,45 @@ EOF
       NAMES+=("$name"); i=$(( i + 1 ))
     done
     finish "${NAMES[@]}" ;;
+  plaq16)
+    SSEED="${SSEED:-16210}" STHERM="${STHERM:-20}"
+    LADDER_FULL="${LADDER_FULL:-$R/rex/output/rex_fermions/pilot_ladder/ladder2.json}"
+    LOREX="${LOREX:---orex-block-lattice sub --orex-md-kernels all --schur-lambda-sub --schur-guess --block-force-tol 1e-6 --schur-tol 1e-6 --block-action-guess --orex-compact-md --orex-gauge-box --wgauge-defect-plaquettes}"
+    read -r -a lorex <<< "$LOREX"
+    python - "$START16" "$OUT" <<'EOF' || exit 2
+import sys
+from pathlib import Path
+from neoqcd.fermions.io import load_state, save_state
+from neoqcd.fermions.lattice import Geometry
+U, meta, _ = load_state(sys.argv[1])
+g = meta["geometry"]
+for name, idx in (("start_a", list(range(6, 16))), ("start_b", list(range(10)))):
+    Path(sys.argv[2], name).mkdir(parents=True, exist_ok=True)
+    save_state(Path(sys.argv[2], name, "checkpoint"), U[idx].clone(), geometry=Geometry(g["D"], g["T"], g["L"], g["N"]),
+               beta=meta["beta"], fermions=meta["fermions"], trajectory=meta["trajectory"], time_sign=meta["time_sign"],
+               kappa=meta["kappa"], extra={"source": sys.argv[1], "chains": idx})
+    print(f"=== {name}: chains {idx} of {sys.argv[1]} (trajectory {meta['trajectory']})")
+EOF
+    m=$(minutes_left 1)
+    echo "=== $(date -Is) GPU 0 hmc_cont (${m} min)"
+    CUDA_VISIBLE_DEVICES=0 timeout -s TERM "$(awk -v m="$m" 'BEGIN{printf "%d", m * 60 + 60}')" \
+      python main/main_hmc.py --device cuda --D 4 --T 16 --L 16 --N 3 --fermions wilson --beta 5.6 --kappa 0.153 \
+      --batch 16 --tau 1.0 --n-steps 10 --n-gauge-substeps 4 --integrator omelyan --fast --kernel cuda --md-kernels all \
+      --force-guess zero --force-tol 1e-7 --precision mixed --start-config "$START16" --therm 0 --n-traj 2000 \
+      --meas-every 5 --checkpoint-every 25 --seed $(( SSEED + 6 )) --max-minutes "$m" --out "$OUT/hmc_cont" \
+      > "$OUT/hmc_cont.log" 2>&1 &
+    PIDS[hmc_cont]=$!
+    common=("${P16[@]}" "${FAST[@]}" --force-tol 1e-5 --ladder "$LADDER_FULL" --n-chains 1 --therm "$STHERM"
+            --swap-parity alternating --option 1 --block-size 10 --margin 4 --block-tau 1.0 --block-md-steps 3
+            --block-gauge-substeps 4 --save-every 5 --region-plaquettes --save-config)
+    run 1 ii_rex "$m" "${common[@]}" "${OREX[@]}" "${lorex[@]}" --orex-steps 1 --start-config "$OUT/start_a/checkpoint" \
+      --seed $(( SSEED + 2 ))
+    run 2 iii_off "$m" "${common[@]}" --orex-steps 8 --start-config "$OUT/start_b/checkpoint" --seed $(( SSEED + 3 )) \
+      --save-every 1 --log-every 1
+    run 3 iv_on "$m" "${common[@]}" "${OREX[@]}" "${lorex[@]}" --orex-steps 8 --start-config "$OUT/start_b/checkpoint" \
+      --seed $(( SSEED + 3 ))
+    NAMES=(ii_rex iii_off iv_on)
+    finish hmc_cont "${NAMES[@]}" ;;
   bench8|bench16)
     if [[ "$MODE" == bench8 ]]; then
       common=("${P8[@]}" "${FAST[@]}" "${OREX[@]}" --ladder "$LADDER8" --n-chains "$CHAINS8" --block-size "$BLOCK8"
