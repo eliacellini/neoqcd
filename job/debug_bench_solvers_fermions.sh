@@ -20,7 +20,10 @@
 # RUNS (space-separated, in order; default "b8 b16"):
 #   tiny  8^4, batch 2, few repetitions: a check of the script;
 #   b8    8^4, batch 16, every section (knee: 8 trajectories x 16 per tolerance);
-#   b16   16^4, batch 16, every section with fewer repetitions (time budget).
+#   b16   16^4, batch 16, every section with fewer repetitions (time budget);
+#   r8    8^4, the second round: trajectories present / rucg at force tolerances 1e-7 and 1e-5, the knee
+#         near 1e-5 (16 trajectories x 16 per tolerance), reversibility;
+#   r16   16^4, the same with fewer repetitions.
 # Extra flags are appended to every run (later flags win).
 # Outputs in output/bench_solvers_fermions/<job id>/<run>/results.json; the log in reports/ (or the job log).
 
@@ -64,7 +67,14 @@ for r in ${RUNS:-b8 b16}; do
     b8) run b8 --config "$CONFIG8" --batch 16 --repeats 3 --traj-repeats 5 --knee-repeats 8 --time-budget 420 "$@" ;;
     b16) run b16 --config "$CONFIG16" --batch 16 --repeats 3 --traj-repeats 3 --knee-repeats 3 \
            --knee-tols 1e-10 1e-7 1e-6 1e-5 1e-4 \
-           --methods cg dc rucg rucg:0.01 cr bicgstab gcr sap:4:1:4 --time-budget 660 "$@" ;;
+           --methods cg dc rucg rucg:0.1 cr bicgstab gcr sap:4:1:4 --time-budget 660 "$@" ;;
+    r8) run r8 --config "$CONFIG8" --batch 16 --sections traj knee rev \
+          --traj-variants present rucg present@1e-5 rucg@1e-5 --traj-repeats 6 \
+          --knee-tols 1e-7 3e-6 1e-5 3e-5 1e-4 --knee-repeats 16 \
+          --rev-variants present present@1e-5 rucg rucg@1e-5 rucg@1e-4 --time-budget 400 "$@" ;;
+    r16) run r16 --config "$CONFIG16" --batch 16 --sections traj knee rev \
+           --traj-variants present rucg present@1e-5 rucg@1e-5 --traj-repeats 3 \
+           --knee-tols 1e-7 1e-5 3e-5 --knee-repeats 4 --rev-variants present rucg@1e-5 --time-budget 800 "$@" ;;
     *) echo "unknown run $r"; rc_all=2 ;;
   esac
 done

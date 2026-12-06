@@ -18,12 +18,15 @@ recorded with its traceback and the next one runs):
             solve; only for methods that take a guess): D_hat applications in complex128 and complex64,
             loops, seconds (one untimed run, then --repeats timed ones: median, min, max), the true
             relative residual recomputed in complex128 and |x - x_ref| / |x_ref| (x_ref: CG to 1e-12);
-  traj      HMC trajectories for --traj-variants: each trajectory from the same configurations with the
-            seed of its index (common to the variants), one untimed, then --traj-repeats timed:
-            seconds per trajectory (mean, std, min, max), solves, complex64/complex128 loops, dH;
+  traj      HMC trajectories for --traj-variants (name or name@force_tol): each trajectory from the same
+            configurations with the seed of its index (common to the variants), one untimed, then
+            --traj-repeats timed: seconds per trajectory (mean, std, min, max), solves, complex64/complex128
+            loops, dH;
   knee      the force tolerance scan (--knee-tols, zero guess, --knee-variant, kappa = the first of
             --kappas): per tolerance dH, the acceptance probability min(1, e^-dH), e^-dH, and their
-            paired differences against the tightest tolerance (same seeds and start), seconds.
+            paired differences against the tightest tolerance (same seeds and start), seconds;
+  rev       reversibility per --rev-variants spec (kappa = the first of --kappas): MD forward, then
+            backward from (U1, -P1): max |U2 - U0|, max |P2 + P0|, |H(U2) - H(U0)|.
 
 Methods (`neoqcd.fermions.krylov`; all with the per-sample freeze):
   cg        fast.lean_cg in complex128 (the double fast path);
@@ -54,6 +57,7 @@ if str(ROOT / "src") not in sys.path:
 from neoqcd.fermions import fused_hmc  # noqa: E402
 from neoqcd.fermions.fast import lean_cg, mixed_precision_cg  # noqa: E402
 from neoqcd.fermions.fused import FusedHalfLatticeWilson  # noqa: E402
+from neoqcd.fermions.hmc import random_momenta  # noqa: E402
 from neoqcd.fermions.io import load_state  # noqa: E402
 from neoqcd.fermions.krylov import (  # noqa: E402
     SchwarzPreconditioner,
@@ -68,7 +72,7 @@ from neoqcd.fermions.krylov import (  # noqa: E402
 from neoqcd.fermions.lattice import Geometry  # noqa: E402
 from neoqcd.fermions.solver import _norm2  # noqa: E402
 
-SECTIONS = ("spectrum", "solves", "traj", "knee")
+SECTIONS = ("spectrum", "solves", "traj", "knee", "rev")
 C128, C64 = torch.complex128, torch.complex64
 
 
@@ -309,8 +313,17 @@ VARIANTS = {
 }
 
 
+def parse_variant(spec, force_tol):
+    """'name' or 'name@tol' (a force tolerance of its own) -> (name, tol)."""
+    name, _, tol = spec.partition("@")
+    if name not in VARIANTS:
+        raise ValueError(f"unknown variant {name!r} (known: {', '.join(VARIANTS)})")
+    return name, float(tol) if tol else force_tol
+
+
 def build(p, variant, force_tol):
     a = p.args
+    variant, force_tol = parse_variant(variant, force_tol)
     opts = dict(VARIANTS[variant])
     if opts.get("force_guess") == "zero":
         opts["force_tol"] = force_tol
@@ -417,7 +430,33 @@ def section_knee(points):
     return out
 
 
-FUNCS = {"spectrum": section_spectrum, "solves": section_solves, "traj": section_traj, "knee": section_knee}
+def section_rev(points):
+    """Reversibility (kappa = the first of --kappas): per --rev-variants spec, the same refresh and momenta,
+    MD forward then backward (P -> -P): max |U2 - U0|, max |P2 + P0| and |H(U2, -P2) - H(U0, P0)| per sample."""
+    p = points[0]
+    a = p.args
+    out = {"kappa": p.kappa, "rows": {}}
+    for spec in a.rev_variants:
+        ham, hmc = build(p, spec, a.force_tol)
+        gen = torch.Generator(device=p.device).manual_seed(a.seed + 41)
+        ham.refresh(p.U, gen)
+        P0 = random_momenta(p.U.shape, generator=gen, dtype=p.U.dtype, device=p.U.device)
+        U1, P1, _ = hmc.integrate(p.U, P0)
+        U2, P2, _ = hmc.integrate(U1, -P1)
+        dH = ham.energy_difference(p.U, P0, U2, -P2)
+        row = {"dU_max": (U2 - p.U).abs().max().item(), "dP_max": (P2 + P0).abs().max().item(),
+               "dH_abs": dH.abs().tolist(), "dH_abs_max": dH.abs().max().item()}
+        out["rows"][spec] = row
+        log(f"  {spec:<14s} max|U2 - U0| {row['dU_max']:.1e}, max|P2 + P0| {row['dP_max']:.1e}, "
+            f"max|H(U2) - H(U0)| {row['dH_abs_max']:.1e}")
+        del ham, hmc, U1, P1, U2, P2
+        if p.device.type == "cuda":
+            torch.cuda.empty_cache()
+    return out
+
+
+FUNCS = {"spectrum": section_spectrum, "solves": section_solves, "traj": section_traj, "knee": section_knee,
+         "rev": section_rev}
 
 
 def build_parser():
@@ -435,14 +474,16 @@ def build_parser():
     p.add_argument("--check-every", type=int, default=10)
     p.add_argument("--sections", nargs="+", default=list(SECTIONS), choices=SECTIONS)
     p.add_argument("--methods", nargs="+",
-                   default=["cg", "dc", "rucg", "rucg:0.01", "cr", "bicgstab", "gcr", "sap:4:1:4", "sap:4:2:4"])
-    p.add_argument("--rucg-delta", type=float, default=0.1)
+                   default=["cg", "dc", "rucg", "rucg:0.1", "cr", "bicgstab", "gcr", "sap:4:1:4", "sap:4:2:4"])
+    p.add_argument("--rucg-delta", type=float, default=0.01)
     p.add_argument("--gcr-nkv", type=int, default=16)
     p.add_argument("--gcr-check-every", type=int, default=2)
     p.add_argument("--repeats", type=int, default=3)
-    p.add_argument("--traj-variants", nargs="+", default=["present", "rucg"], choices=tuple(VARIANTS))
+    p.add_argument("--traj-variants", nargs="+", default=["present", "rucg"],
+                   help=f"variant or variant@force_tol; variants {', '.join(VARIANTS)}")
     p.add_argument("--traj-repeats", type=int, default=4)
     p.add_argument("--knee-variant", default="rucg", choices=tuple(VARIANTS))
+    p.add_argument("--rev-variants", nargs="+", default=["present", "rucg", "rucg@1e-5"])
     p.add_argument("--knee-tols", type=float, nargs="+", default=[1e-10, 1e-8, 1e-7, 1e-6, 1e-5, 1e-4])
     p.add_argument("--knee-repeats", type=int, default=6)
     p.add_argument("--time-budget", type=float, default=None, help="seconds; later sections are skipped")

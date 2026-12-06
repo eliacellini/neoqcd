@@ -22,7 +22,9 @@
 # VARIANT (solver of the force solves):
 #   production  the defaults (last guess, solver tol 1e-10, double): the setting of the earlier 8^4
 #               validations (0.56626(14) cold start, trajectories 150-499; 0.56584(14) from SRC_A);
-#   fast        --force-guess zero --force-tol 1e-7 --precision mixed (the fastest validated path).
+#   fast        --force-guess zero --force-tol 1e-7 --precision mixed (the fastest validated path);
+#   rucg        the same with --solver rucg (complex64 CG with complex128 reliable updates) and the force
+#               tolerance FORCE_TOL (default 1e-7) (doc/fermions_solver_profile.md, section 8).
 # Outputs in output/plaquette_8x8_fermions/<VARIANT>/{a,b}/ (observables.csv, run_meta.json, checkpoint.*;
 # main_hmc's log in <VARIANT>/{a,b}.log). A chain whose checkpoint exists is resumed (--resume), so the
 # same command in a new job extends the run (same worktree path, or OUT pointing at the old outputs).
@@ -58,7 +60,9 @@ VARIANT="${VARIANT:-fast}"
 case "$VARIANT" in
   production) EXTRA=(); seeds=(52611 52612) ;;
   fast) EXTRA=(--force-guess zero --force-tol 1e-7 --precision mixed); seeds=(52601 52602) ;;
-  *) echo "unknown VARIANT $VARIANT (production | fast)"; exit 2 ;;
+  rucg) EXTRA=(--force-guess zero --force-tol "${FORCE_TOL:-1e-7}" --precision mixed --solver rucg)
+        seeds=(52621 52622) ;;
+  *) echo "unknown VARIANT $VARIANT (production | fast | rucg)"; exit 2 ;;
 esac
 SEED_A="${SEED_A:-${seeds[0]}}"
 SEED_B="${SEED_B:-${seeds[1]}}"
