@@ -24,7 +24,7 @@
 #               validations (0.56626(14) cold start, trajectories 150-499; 0.56584(14) from SRC_A);
 #   fast        --force-guess zero --force-tol 1e-7 --precision mixed (the fastest validated path);
 #   rucg        the same with --solver rucg (complex64 CG with complex128 reliable updates) and the force
-#               tolerance FORCE_TOL (default 1e-7) (doc/fermions_solver_profile.md, section 8);
+#               tolerance FORCE_TOL (default 1e-7) (doc/fermions_solver_profile.md, section 9);
 #   split       process a: fast at FORCE_TOL (default 1e-5), process b: rucg at FORCE_TOL (the analysis
 #               shows each process alone: one check per solver at the loose tolerance).
 # Outputs in output/plaquette_8x8_fermions/<VARIANT>[_tol<FORCE_TOL> when set]/{a,b}/ (observables.csv, run_meta.json, checkpoint.*;

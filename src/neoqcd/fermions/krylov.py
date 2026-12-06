@@ -2,7 +2,7 @@
 
 `fast.lean_cg` (CG on M = D_hat^dag D_hat) and `fast.mixed_precision_cg` (defect correction with
 complex64 inner CG) stay the default solvers of `FastTwoFlavourWilson`. This module holds the
-alternatives measured in doc/fermions_solver_profile.md, section 8; only `reliable_cg` is wired into
+alternatives measured in doc/fermions_solver_profile.md, section 9; only `reliable_cg` is wired into
 the pseudofermion term (`FastTwoFlavourWilson(solver="rucg")`, `main_hmc.py --solver rucg`).
 
 Conventions (as `fast.lean_cg`): fields (B, ...) complex, B independent systems; tolerances relative to

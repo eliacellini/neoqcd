@@ -1,5 +1,5 @@
 """Alternative Krylov solvers of the Wilson fast path (`neoqcd.fermions.krylov`,
-doc/fermions_solver_profile.md section 8): `reliable_cg` and the term option
+doc/fermions_solver_profile.md section 9): `reliable_cg` and the term option
 `FastTwoFlavourWilson(solver="rucg")` / main_hmc.py --solver, and the measured-only solvers
 (`bicgstab`, `cr`, `fgcr`, `SchwarzPreconditioner`, `normal_solve`, `cg_spectrum`).
 

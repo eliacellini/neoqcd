@@ -49,6 +49,13 @@ Every number is labelled. **[measured]** means it comes from the jobs listed in 
   trajectory at 8^4 B16 and 1.12× at 16^4 B16 [measured]; an HMC run with the sibling variant
   `fused12_c3` (same hop) reproduces the long-run plaquette (0.4σ) and ⟨e^{−ΔH}⟩ = 1 (0.9σ).
 
+- **6 December (§9), on thermalised 8^4 and 16^4 ensembles at κ = 0.153 and 0.1545:** no solver
+  beats the present one by more than 4% (reliable-update CG `--solver rucg`, 16^4 only); CR,
+  BiCGStab, GCR, SAP and deflation lose. The force tolerance 1e-7 is two decades tighter than the
+  knee: `--force-tol 1e-5` gives 1.30-1.33× at 8^4 and 1.38-1.46× at 16^4 with no measurable
+  acceptance change (with `--solver rucg` at 16^4, which keeps the mixed-precision MD map 26×
+  closer to reversible at that tolerance).
+
 ## 2. Method
 
 - **Hardware and software.** One NVIDIA A100-SXM-64GB (Leonardo booster, debug QOS), torch
@@ -769,3 +776,340 @@ sbatch --chdir=$PWD -J ferm-<tag>-cg job/debug_cg_kernels_fermions.sh --batches 
 VALIDATE=iter12_c3 BENCH=0 RUN_SECONDS=1450 SEED_A=52631 SEED_B=52632 \
     sbatch --chdir=$PWD -J ferm-<tag>-val job/debug_cg_kernels_fermions.sh
 ```
+
+## 9. Solver algorithms on thermalised ensembles (6 December)
+
+(Section 8, the cost of one CG iteration, is agent skern's work on `wip/skern`; the two sections
+were written in parallel. Their gains combine: see §9.8.)
+
+Can another Krylov solver, a preconditioner, deflation or fewer solves beat the present path?
+The present path is the even-odd CG on M = D̂†D̂ with defect correction (complex64 inner CG to
+1e-6, complex128 restarts), per-sample freeze, zero guess and force tolerance 1e-7 (`--fast --kernel
+cuda --md-kernels all --force-guess zero --force-tol 1e-7 --precision mixed`). Branch `wip/salg`.
+Script `main/bench_solvers_fermions.py`, job `job/debug_bench_solvers_fermions.sh`, solvers in
+`neoqcd.fermions.krylov`, tests in `test/test_fermions_krylov.py`.
+
+- **Set-up.** One A100-SXM-64GB (Leonardo booster, debug QOS), torch 2.0.0a0, batch 16, the
+  production operator (`FusedHalfLatticeWilson`, CUDA hop, `soa` links) and fused CG step.
+  Trajectories: τ = 1, 10 Omelyan steps × 4 gauge substeps, every MD kernel fused.
+- **Configurations** (read only). 8^4: the 16 chains of the long plaquette run at trajectory 1900
+  (`ferm_runs/plaq_e/.../fast/a`). 16^4: the thermalised 16^4 ensemble at trajectory 301
+  (`ferm_runs/orex16_e/output/thermalise16/66380032/hmc`). Both at β = 5.6, κ = 0.153. **No ensemble
+  exists at κ = 0.1545: there it is a valence κ on the κ = 0.153 configurations.**
+- **Jobs.** 66389096, round 1: spectrum, all solvers, trajectories, knee. Its `test_fermions_krylov`
+  unit failed: on the fastest test sample the complex64 recursion of `rucg` ran below its floor
+  within one check interval of 10, and with the old search direction it diverged at tolerances
+  ≤ 1e-10. Fixed (the search direction is rebuilt from the true residual at an update, see the
+  `reliable_cg` docstring); the ensembles converge slowly enough that round 1 never hit the case.
+  66390048, round 2: 6 test units passed (`krylov`, `force_solve_options`, `fast`, `fast_terms`,
+  `main_hmc`, `fused_hmc_main`); trajectories at two tolerances, knee near 1e-5, reversibility.
+  The validation run is in §9.7.
+- **Exactness.** Every solver returns the true residual recomputed in complex128 and must reach the
+  same tolerance. All rows below did (column "true res" in the results files; at force tolerance 1e-7
+  the maxima are 2.4e-8 to 9.8e-8, at 1e-12 they are 1.8e-13 to 9.7e-13).
+
+### 9.1 Spectrum and convergence [measured]
+
+CG on M to 1e-12 from φ = D̂†η, one per configuration. The CG coefficients give the CG-Lanczos
+tridiagonal matrix; its extreme eigenvalues (Ritz values) estimate λ_min and λ_max of M. "Rate" is
+the asymptotic |r_{k+1}|/|r_k|; "condition from rate" inverts (√c − 1)/(√c + 1) = rate.
+Iterations are per configuration (mean, min-max over the 16).
+
+| lattice, κ | λ_min mean (min-max) | λ_max | condition mean (max) | rate, condition from rate | lowest 6 Ritz (mean, 1e-3) | iterations to 1e-7 | to 1e-12 |
+|---|---|---|---|---|---|---|---|
+| 8^4, 0.153 | 9.4e-3 (5.3e-3 - 1.4e-2) | 2.09 | 234 (394) | 0.864, 189 | 9.4 10.7 12.2 13.8 16.5 18.5 | 94 (79-107) | 166 (145-181) |
+| 8^4, 0.1545 | 7.4e-3 (3.5e-3 - 1.2e-2) | 2.12 | 310 (608) | 0.874, 224 | 7.4 8.7 10.1 11.7 14.1 15.9 | 104 (85-121) | 181 (155-199) |
+| 16^4, 0.153 | 5.4e-3 (5.0e-3 - 5.9e-3) | 2.09 | 386 (416) | 0.903, 388 | 5.4 5.8 6.3 7.0 7.9 9.0 | 119 (114-124) | 232 (224-239) |
+| 16^4, 0.1545 | 3.7e-3 (3.3e-3 - 4.0e-3) | 2.12 | 578 (636) | 0.920, 577 | 3.7 3.9 4.3 4.8 5.4 6.2 | 142 (135-150) | 278 (267-291) |
+
+- **The low modes do not limit convergence.** At 16^4 the measured rate is the CG bound of the
+  whole spectrum: the condition number from the rate (388, 577) equals the Ritz one (386, 578). No
+  eigenvalue is isolated below the rest: the lowest six lie within a factor 1.65 of each other, so
+  removing k modes raises λ_min slowly (§9.6). At 8^4 the configurations differ more (λ_min varies
+  2.7×) and the rate is a little better than the bound (189 against 234): a few configurations have
+  one or two isolated low modes, which CG resolves by itself after some iterations.
+- Moving κ from 0.153 to 0.1545 lowers λ_min by 1.5× at 16^4 and adds 19% iterations at 1e-7.
+- The Ritz edges are estimates: CG stops before the edge is resolved from its neighbours. On a
+  4^4 configuration checked against dense diagonalisation they lie inside the spectrum within 0.25%
+  (`test_cg_spectrum`).
+- **Time per iteration** (one CG loop = 2 D̂ applications on the batch plus the linear algebra,
+  fused step): 0.33 ms in complex128 and 0.26 ms in complex64 at 8^4 B16 (launch-bound, §3); 3.89 ms
+  and 2.10-2.13 ms at 16^4 B16 (bandwidth-bound, complex64 1.83× faster).
+
+### 9.2 One solve per method [measured]
+
+M x = φ for the batch from zero, force tolerance 1e-7 (the force solve). Each row: one untimed run,
+then 3 timed runs, the median and [min-max] in ms. "D̂ c128 + c64": operator applications in each
+precision (one CG loop is 2). "it": iterations per configuration, mean / max (the batch loop count is
+the max rounded up to the check interval of 10). "×": speed-up against `dc`, the present solver.
+
+| method | 8^4, κ 0.153: D̂ c128 + c64, it, ms, × | 8^4, κ 0.1545 | 16^4, κ 0.153 | 16^4, κ 0.1545 |
+|---|---|---|---|---|
+| `cg` (complex128) | 222 + 0, 94/107, 36.0 [36.0-36.5], 0.95 | 262 + 0, 104/121, 42.2 [42.2-42.2], 0.86 | 262 + 0, 119/124, 505.1 [505.0-505.1], 0.59 | 302 + 0, 142/150, 582.9 [582.9-583.0], 0.65 |
+| **`dc` (present)** | 4 + 264, 95/105, **34.3** [34.2-34.4], 1 | 4 + 284, 107/122, **36.5** [36.4-36.5], 1 | 4 + 284, 127/135, **297.4** [297.2-297.6], 1 | 4 + 364, 150/162, **377.9** [377.7-378.0], 1 |
+| `rucg`, δ = 0.01 | 18 + 220, 98/110, 34.0 [33.9-34.1], 1.01 | 18 + 260, 109/130, 38.6 [38.3-38.8], 0.95 | 10 + 260, 124/130, 286.4 [286.4-286.5], **1.04** | 14 + 300, 148/150, 336.2 [336.2-336.3], **1.12** |
+| `rucg`, δ = 0.1 | 20 + 220, 98/110, 34.3 [34.1-34.4], 1.00 | 24 + 260, 109/130, 39.9 [39.8-40.2], 0.91 | 18 + 260, 124/130, 305.3 [305.0-305.4], 0.97 | 16 + 300, 148/150, 341.0 [340.9-341.1], 1.11 |
+| `cr` (complex128) | 224 + 0, 94/110, 54.9, 0.62 | 244 + 0, 103/120, 59.9, 0.61 | 244 + 0, 116/120, 657.7, 0.45 | 284 + 0, 135/140, 765.3, 0.49 |
+| `bicgstab` (2 solves) | 245 + 0, 98/120, 94.3, 0.36 | 306 + 0, 113/140, 117.9, 0.31 | 225 + 0, 101/110, 842.2, 0.35 | 285 + 0, 118/130, 1065.8, 0.35 |
+| `gcr` GCR(16) (2 solves) | 201 + 0, 161/186, 203.7, 0.17 | 241 + 0, 187/224, 244.6, 0.15 | 185 + 0, 166/172, 2237.5, 0.13 | 219 + 0, 195/204, 2652.5, 0.14 |
+| SAP 4^4, 1 cycle + FGCR(16) | 68 + 496 blk, 55/62, 213.1, 0.16 | 80 + 576 blk, 62/72, 246.1, 0.15 | 66 + 480 blk, 59/60, 1704.2, 0.17 | 80 + 576 blk, 68/72, 2025.1, 0.19 |
+| SAP 4^4, 2 cycles + FGCR(16) | 39 + 544 blk, 31/34, 202.8, 0.17 | 46 + 640 blk, 35/40, 234.0, 0.16 | not run | not run |
+
+(For `cr`, `bicgstab`, `gcr` and SAP the spread of the 3 timings is below 1%; "blk" counts block
+applications, complex64.) The action solve (1e-12 from zero) ranks the same way: `rucg` δ = 0.01
+gives 1.05× (16^4, κ 0.153), 1.00× (16^4, 0.1545), 0.98-1.01× (8^4); from the force solution (the
+HMC action solve) `dc` is faster than `rucg` (0.85-0.96×), because its first complex64 pass already
+starts from a good guess.
+
+- **Only reliable updates compete with the present path.** `rucg` keeps the Krylov space through the
+  precision changes, so its complex64 count is that of the complex128 CG (260 against 260 D̂ at
+  16^4), while `dc` loses about 10-20% iterations at its restart (284 and 364). That gives 1.04× and
+  1.12× per force solve at 16^4. At 8^4, where the iteration is launch-bound, the extra checks and
+  complex128 applications cancel the gain (0.95-1.01×). Caveat: `dc` lands at half the requested
+  residual (true residual ≤ 4.9e-8 for 1e-7, its last inner pass aims at half the target), `rucg` at
+  the requested one (≤ 9.8e-8). At equal true residual `rucg` needs ~7 more iterations (22.5 per
+  decade, §9.1), one more check interval: then 1.00× at κ 0.153 and ~1.06× at κ 0.1545 [estimate].
+- **CR** needs the same D̂ applications as CG (244 against 262 at 16^4) and is slower per iteration
+  (torch linear algebra, no fused step): 0.45-0.62×.
+- **BiCGStab** (D̂† then D̂) and **GCR(16)** need fewer D̂ applications than CG at 16^4: 225 and 185
+  against 262 (κ 0.153), 285 and 219 against 302 (κ 0.1545); at 8^4 BiCGStab needs more (245
+  against 222). They run here in complex128 with torch linear algebra, hence 0.13-0.36×. A fused
+  complex64 version with reliable updates is not worth writing [estimate]: at 16^4 B16 a complex64
+  D̂ moves about 1.4 GB and a vector operation 50 MB, so CG's ~5 vector passes per loop add ~8% to
+  its 2 D̂; BiCGStab's ~12 per iteration add ~20%, which eats its 5-14% saving in D̂; GCR(16)
+  averages ~8 directions, i.e. ~20 vector passes per D̂ (+70%), against a 30% saving. BiCGStab
+  in single precision is also the least robust of the three.
+- **SAP + FGCR** cuts the outer iterations by 2-3× (59 against 119-127 at 16^4) but each
+  outer iteration costs 1 full D̂ in complex128 and 8 block applications, and the block
+  applications here are full-lattice kernels with masks. Measured 0.15-0.19×: 5-7× slower than
+  `dc`. Even with block solves 4× cheaper than a full D̂ the work would be ≥ 1.5× that of CG
+  (§5.7). Not pursued.
+
+### 9.3 Trajectories [measured]
+
+Same start (the configurations above), the same refresh and momenta for every variant (seed of the
+trajectory index), one untimed trajectory, then n timed ones: seconds per trajectory, mean ± std
+(min-max). "loops": complex64 + complex128 CG loops per trajectory (22 solves). "×" against the
+present path at 1e-7. 8^4: 6 timed trajectories per row; 16^4: 3. `rucg` with δ = 0.01.
+
+| variant (force tol) | 8^4, κ 0.153: s/traj, loops, × | 8^4, κ 0.1545 | 16^4, κ 0.153 | 16^4, κ 0.1545 |
+|---|---|---|---|---|
+| **present (1e-7)** | 0.934 ± 0.009 (0.923-0.943), 2798 + 44, 1 | 1.011 ± 0.007 (1.000-1.019), 3122 + 44, 1 | 7.952 ± 0.011 (7.939-7.958), 3097 + 44, 1 | 9.402 ± 0.062 (9.338-9.463), 3820 + 44, 1 |
+| `rucg` (1e-7) | 0.954 ± 0.009 (0.944-0.969), 2440 + 192, 0.98 | 1.051 ± 0.014 (1.029-1.067), 2798 + 203, 0.96 | 7.734 ± 0.035 (7.713-7.775), 2850 + 115, 1.03 | 9.017 ± 0.090 (8.931-9.110), 3373 + 161, 1.04 |
+| present (1e-5) | 0.701 ± 0.020 (0.682-0.729), 1890 + 24, **1.33** | 0.778 ± 0.011 (0.767-0.793), 2208 + 24, **1.30** | 5.749 ± 0.001 (5.748-5.749), 2070 + 24, 1.38 | 6.442 ± 0.067 (6.385-6.516), 2417 + 24, **1.46** |
+| `rucg` (1e-5) | 0.752 ± 0.018 (0.721-0.768), 1760 + 129, 1.24 | 0.827 ± 0.017 (0.802-0.852), 2022 + 139, 1.22 | 5.508 ± 0.018 (5.488-5.524), 1843 + 74, **1.44** | 6.565 ± 0.054 (6.504-6.605), 2270 + 111, 1.43 |
+
+Round 1 (`rucg` with δ = 0.1, 5 and 3 trajectories) gave 0.957 / 0.980 s (8^4, κ 0.153), 1.032 / 1.089 s
+(0.1545), 7.983 / 8.094 s (16^4, 0.153) and 9.433 / 9.156 s (0.1545) for present / `rucg`: δ = 0.01
+removes 12% (8^4) to 41% (16^4) of the complex128 applications. The reference numbers of the brief
+(0.967 s at 8^4, 8.95 s at 16^4) were measured on other configurations; at 8^4 they agree within 3%.
+The present path at 1e-7 (same seeds in both jobs) moved by 2.4% at 8^4 (0.957 → 0.934 s) and 0.4%
+at 16^4 (7.983 → 7.952 s): that is the job-to-job spread, larger than the within-job std.
+
+- **At 16^4 `rucg` gains 3-4% at 1e-7.** At 1e-5 it gains 4% at κ 0.153 (5.508 against 5.749 s) and
+  loses 2% at κ 0.1545 (6.565 against 6.442 s). Its complex64 loops are 6-12% fewer, and its 50-117
+  extra complex128 loops cost 0.2-0.45 s (3.9 ms each). Also, the present solver lands at about half
+  the requested residual (§9.8), `rucg` at the requested one.
+- **At 8^4 `rucg` loses 2-6%** in every case: the iteration is launch-bound (§3), so the 7-13% fewer
+  loops do not pay for the extra complex128 applications and checks.
+- **The tolerance is the large lever**: 1e-5 instead of 1e-7 gives 1.30-1.33× at 8^4 and 1.38-1.46×
+  at 16^4, at no measurable cost in acceptance (§9.4).
+
+### 9.4 Force tolerance: the knee [measured]
+
+With a zero guess the force is a function of U and φ alone, so the MD map is reversible and
+area-preserving at any tolerance (§5.3, and §9.5 in double precision; in mixed precision only to
+1e-9 - 5e-8 in U, §9.5). The tolerance then changes only dH, i.e. the acceptance. Scan with `rucg`, κ = 0.153,
+the same start and seeds at every tolerance: paired differences against the tightest tolerance
+isolate the solver's part of dH. Round 1: 8^4 8 trajectories × 16 = 128 dH samples per tolerance,
+16^4 3 × 16 = 48. Errors are the standard error over the samples (the samples of one trajectory
+share U but not φ and P; each trajectory starts from the same U).
+
+**8^4 B16** (dH rms 0.137):
+
+| force tol | s/traj | loops | ⟨min(1, e^-dH)⟩ | ⟨e^-dH⟩ | rms(dH − dH_1e-10) | Δ⟨min(1, e^-dH)⟩ (paired) | Δ⟨e^-dH⟩ (paired) |
+|---|---|---|---|---|---|---|---|
+| 1e-10 | 1.259(11) | 3389 + 314 | 0.9458(68) | 1.002(12) | ref | ref | ref |
+| 1e-8 | 1.084(8) | 2794 + 254 | 0.9458(68) | 1.002(12) | 5.9e-6 | +2.9(2.7)e-7 | +6.7(5.4)e-7 |
+| 1e-7 | 0.979(14) | 2442 + 220 | 0.9458(68) | 1.002(12) | 5.8e-5 | −4.8(3.3)e-6 | −4.1(5.1)e-6 |
+| 1e-6 | 0.896(16) | 2159 + 192 | 0.9457(68) | 1.002(12) | 5.7e-4 | −4.0(2.9)e-5 | −1.2(0.5)e-4 |
+| 1e-5 | 0.788(15) | 1790 + 156 | 0.9456(68) | 1.002(12) | 5.3e-3 | −1.7(2.7)e-4 | +3.7(4.9)e-4 |
+| 1e-4 | 0.655(16) | 1340 + 113 | 0.9380(75) | 0.995(13) | 5.1e-2 | **−7.8(2.7)e-3** | −7.3(4.4)e-3 |
+
+**16^4 B16** (dH rms 0.50):
+
+| force tol | s/traj | loops | ⟨min(1, e^-dH)⟩ | ⟨e^-dH⟩ | rms(dH − dH_1e-10) | Δ⟨min(1, e^-dH)⟩ (paired) | Δ⟨e^-dH⟩ (paired) |
+|---|---|---|---|---|---|---|---|
+| 1e-10 | 11.39 | 4250 + 298 | 0.783(34) | 0.912(62) | ref | ref | ref |
+| 1e-7 | 8.10 | 2850 + 195 | 0.783(34) | 0.912(62) | 4.0e-4 | −1.7(2.0)e-5 | −2.9(8.0)e-5 |
+| 1e-6 | 6.84(17) | 2303 + 161 | 0.783(34) | 0.912(62) | 3.5e-3 | +2.6(2.4)e-4 | −0.4(5.8)e-4 |
+| 1e-5 | 5.79(1) | 1843 + 135 | 0.783(34) | 0.907(61) | 2.0e-2 | +3.1(14)e-4 | −4.4(3.4)e-3 |
+| 1e-4 | 4.92 | 1450 + 118 | 0.775(36) | 0.922(63) | 2.2e-1 | −7.3(14)e-3 | +9.8(30)e-3 |
+
+(round 1, `rucg` with δ = 0.1; 16^4 timings without spread are single-valued to the ms.)
+
+Round 2 near the knee (`rucg`, δ = 0.01; paired against 1e-7):
+
+**8^4 B16**, 16 trajectories × 16 = 256 dH samples per tolerance (dH rms 0.131):
+
+| force tol | s/traj | loops | ⟨min(1, e^-dH)⟩ | ⟨e^-dH⟩ | rms(dH − dH_1e-7) | Δ⟨min(1, e^-dH)⟩ (paired) | Δ⟨e^-dH⟩ (paired) |
+|---|---|---|---|---|---|---|---|
+| 1e-7 | 0.959(13) | 2444 + 193 | 0.9529(43) | 1.012(8) | ref | ref | ref |
+| 3e-6 | 0.817(15) | 1962 + 150 | 0.9530(43) | 1.012(8) | 1.8e-3 | +4.6(6.1)e-5 | +1.5(1.2)e-4 |
+| 1e-5 | 0.763(16) | 1775 + 131 | 0.9528(43) | 1.012(8) | 5.4e-3 | −1.7(2.0)e-4 | +2.3(3.5)e-4 |
+| 3e-5 | 0.707(11) | 1588 + 113 | 0.9525(43) | 1.013(8) | 1.7e-2 | −3.8(7.1)e-4 | +9.5(11)e-4 |
+| 1e-4 | 0.638(15) | 1356 + 91 | 0.9468(47) | 1.008(9) | 5.1e-2 | **−6.1(1.8)e-3** | −4.0(3.2)e-3 |
+
+**16^4 B16**, 4 trajectories × 16 = 64 dH samples per tolerance (dH rms 0.52):
+
+| force tol | s/traj | loops | ⟨min(1, e^-dH)⟩ | ⟨e^-dH⟩ | rms(dH − dH_1e-7) | Δ⟨min(1, e^-dH)⟩ (paired) | Δ⟨e^-dH⟩ (paired) |
+|---|---|---|---|---|---|---|---|
+| 1e-7 | 7.719(5) | 2850 + 112 | 0.765(29) | 0.903(58) | ref | ref | ref |
+| 1e-5 | 5.505(14) | 1842 + 71 | 0.767(28) | 0.900(56) | 2.2e-2 | +1.5(1.3)e-3 | −3.1(3.4)e-3 |
+| 3e-5 | 5.099(13) | 1642 + 72 | 0.766(29) | 0.895(55) | 6.2e-2 | +0.5(4.1)e-3 | −8.4(9.6)e-3 |
+
+(⟨e^-dH⟩ below 1 at 16^4 is a fluctuation of the 4 trajectories from one start, the same at every
+tolerance: the dH samples of a trajectory share U.)
+
+- The solver's part of dH grows ∝ tol: rms 6e-5 → 5e-3 → 1.7e-2 → 5e-2 at 8^4 for 1e-7 → 1e-5 →
+  3e-5 → 1e-4, and 4e-4 → 2e-2 → 6e-2 → 0.22 at 16^4. Added in quadrature to the integrator's dH it
+  is 0.15-0.2% of the dH variance at 1e-5 at both volumes, 1.5-1.7% at 3e-5, and 14% (8^4) and
+  19% (16^4) at 1e-4.
+- **1e-7 is not at the knee: it is two decades tighter than needed.** Down to 3e-5 no acceptance
+  change is measurable (8^4, 1e-5: −1.7(2.0)e-4; 16^4: +1.5(1.3)e-3). At 1e-4 the 8^4 acceptance
+  drops by 0.61(18)% (round 2) and 0.78(27)% (round 1), and the dH rms grows by 7% (8^4) and 9%
+  (16^4). **1e-5 is the knee**, with a factor 3 of margin.
+- Time with `rucg`: 1e-5 saves 20% (8^4) and 29% (16^4) of the trajectory against 1e-7 (1.26× and
+  1.40×); for the present solver see §9.3 (1.30-1.46×).
+
+### 9.5 Reversibility at loose tolerance [measured]
+
+MD forward over τ = 1 from (U0, P0), then backward from (U1, −P1), same φ, κ = 0.153, the 16
+configurations of §9.1 (one refresh and momentum draw). Maxima over the batch.
+
+| variant (force tol) | 8^4: max\|U2 − U0\| | max\|P2 + P0\| | max\|H(U2) − H(U0)\| | 16^4: max\|U2 − U0\| | max\|H(U2) − H(U0)\| |
+|---|---|---|---|---|---|
+| double, zero guess (1e-7) | 1.4e-14 | 3.4e-14 | 2.6e-9 | 1.7e-14 | 4.3e-8 |
+| double, zero guess (1e-5) | 1.5e-14 | 3.6e-14 | 7.0e-10 | 1.6e-14 | 7.6e-9 |
+| **present (1e-7)** | 2.0e-9 | 1.0e-8 | 1.8e-6 | 2.7e-9 | 6.2e-6 |
+| present (1e-5) | 2.1e-8 | 8.2e-8 | 1.5e-5 | 5.3e-8 | 9.3e-5 |
+| `rucg` (1e-7) | 4.1e-9 | 8.4e-9 | 1.0e-7 | 4.6e-9 | 1.7e-7 |
+| `rucg` (1e-5) | 2.9e-9 | 6.9e-9 | 7.3e-7 | 3.7e-9 | 3.6e-6 |
+| `rucg` (1e-4) | 7.3e-9 | 2.0e-8 | 2.9e-6 | | |
+
+Jobs 66390048 (round 2) and 66393232 (`RUNS=rev`, which repeated the 8^4 mixed rows bitwise). The
+double rows use the same fused MD kernels (`--md-kernels all`).
+
+- **The mixed-precision MD map is reversible only to about 1e-9 in U**, against 1e-14 in double
+  precision at any tolerance. This holds for the present path at 1e-7 as well; it is not new with
+  the loose tolerance. The cause is the complex64 arithmetic, not the fused kernels (the double rows
+  use the same ones): the force is a deterministic function of U (the rows repeat bitwise between
+  jobs), but not a smooth one. The backward trajectory visits links that differ from the forward ones
+  at the 1e-16 rounding of the link update; where such a difference changes a complex64 rounding of
+  the links or of the CG vectors, the force changes by complex64 round-off, and the MD amplifies it.
+- The violation of energy conservation it causes is |H(U2) − H(U0)| ≤ 1.8e-6 (8^4) and 6.2e-6 (16^4)
+  for the present path at 1e-7: 1e-5 of the dH rms (0.13 and 0.5). Its effect on the acceptance is
+  of that order, far below any statistical error. The HMC is exact up to that level, not by
+  construction; §9.7 checks the plaquette.
+- **At 1e-5 the present solver is 10-20× less reversible than at 1e-7** (its result is then a single
+  complex64 pass): |H(U2) − H(U0)| up to 9.3e-5 at 16^4, 2e-4 of the dH rms. `rucg` stays at the
+  1e-9 level in U down to 1e-4, since its x is accumulated in complex128 and complex64 only carries
+  the correction since the last update: at 1e-5 it is 20-26× more reversible than the present
+  solver.
+
+### 9.6 Deflation and chronological guesses [estimate from measured numbers]
+
+- **Deflation: not implemented.** §9.1 shows that the low modes do not set the convergence at
+  16^4 (the rate is the bound of the whole spectrum, the low end is dense). With exact modes the CG
+  bound gives a reduction √(λ_{k+1}/λ_1): at 16^4, κ 0.153, k = 5 gives √(9.0/5.4) = 1.29×, and
+  §5.6 found 20 eigenvalues in [5.1e-3, 9.1e-3] (a 16^4 B1 tiled lattice), i.e. ≤ 1.34× at k = 20.
+  The cheapest HMC variant that stays exact computes the modes for the current U at every force
+  evaluation, because modes carried along the trajectory make the force depend on the path
+  (§5.3): a Lanczos for 20 modes needs ≥ 100-200 operator applications per configuration, as much as
+  1-2 force solves, to save ≤ 25% of one. It cannot pay at this mass [estimate]. Inexact deflation or
+  multigrid (§5.6) are a large effort for ≲ 2×, and should wait for lighter quarks.
+- **A chronological guess cannot be made exact cheaply.** A guess built from earlier solutions
+  depends on the path, so the reversed trajectory sees a different force unless every solve
+  converges to the double-precision floor. Measured (§5.3, 8^4 B16, double): "last" at 1e-10 leaves
+  |U2 − U0| = 2.2e-10, at 1e-6 5e-6, at 1e-4 4e-4: the violation follows the tolerance. To push it
+  to the round-off level the solves must reach about 1e-12 (zero guess at 1e-12 costs 3800 loops per
+  trajectory); even to match the 2e-9 of the present mixed path (§9.5) they need 1e-9 to 1e-10
+  ("last" at 1e-10: 3110 loops), against 2273 loops for zero at 1e-7 and about 1500 at 1e-5 (§9.4).
+  The guess itself saves 5% at 1e-10 (3110 against 3250) and 3% at 16^4 B1. So a chronological
+  guess at a reversibility comparable to the present path costs 1.4× the present path at 1e-7 and
+  about 2× the zero guess at 1e-5 [estimate from measured loops]. The cheap use of the previous solution that stays exact is the one already
+  in place: the action solve starts from the last force solution (Metropolis needs only an accurate
+  action, not a path-independent one).
+
+### 9.7 HMC validation [measured]
+
+`job/debug_plaquette_8x8_fermions.sh` with `VARIANT=split FORCE_TOL=1e-5`: two `main_hmc.py`
+processes on one A100, 16 chains each, started from the last configurations of the two processes of
+the long 8^4 run (`ferm_runs/plaq_e/.../fast/{a,b}`, trajectory 1904), new seeds 52631 / 52632,
+w8f point (8^4, β 5.6, κ 0.153, τ 1, 10 × 4 Omelyan). Process a: the present solver at force
+tolerance 1e-5; process b: `--solver rucg` at 1e-5. First 100 trajectories of each chain dropped;
+Gamma method of `main_hmc` (S = 2), all chains as replicas. Reference: 0.566053(54), the long run
+(32 chains × 1805 trajectories, force tolerance 1e-7 and production combined, `doc/fermions.md`).
+
+Job 66391051 (1560 s, 1.21-1.23 s per trajectory per process with the GPU shared):
+
+| sample | chains × trajectories | plaquette (Gamma) | − 0.566053(54) | acceptance | ⟨e^-dH⟩ | rms dH |
+|---|---|---|---|---|---|---|
+| a: present solver, 1e-5 | 16 × 1178 (100-1277) | 0.566022(101) | −0.3σ | 0.9473 | 1.0022(11) | 0.132 |
+| b: `rucg`, 1e-5 | 16 × 1155 (100-1254) | 0.566034(101) | −0.2σ | 0.9481 | 1.0011(10) | 0.131 |
+| a + b | 32 chains, 37328 | **0.566028(72)**, τ_int 12.8(1.3) | **−0.3σ** | 0.9477(12) | 1.0017(7) | 0.131 |
+
+(⟨e^-dH⟩ per process: error from 50-trajectory bins; the a + b row is the job's Gamma analysis.
+χ² of the 32 chain means 42.7 / 31, p = 0.08; error from the chain means 0.000082.)
+
+- **The plaquette agrees with the reference** within 0.3σ, for each solver and combined; the
+  acceptance 0.9477(12) agrees with the long run's 0.9482(9) at force tolerance 1e-7.
+- ⟨e^-dH⟩ = 1.0017(7) is 2.4σ above 1 (process a 2.0σ, b 1.1σ). The tolerance cannot cause it: the
+  paired knee measurement bounds the change of ⟨e^-dH⟩ from 1e-7 to 1e-5 to +2.3(3.5)e-4 (§9.4), and
+  the reversibility violation is 1e-5 of dH (§9.5). The long run at 1e-7 gave 0.9996(5).
+
+### 9.8 Recommendation
+
+- **Use `--force-tol 1e-5`.** It is the knee (§9.4): the solver's share of the dH variance is
+  0.15-0.2% at 8^4 and 16^4, and no acceptance change is measurable; the trajectory gets 1.33×
+  (8^4, κ 0.153), 1.30× (8^4, 0.1545), 1.38-1.44× (16^4, 0.153) and 1.43-1.46× (16^4, 0.1545) faster
+  than the present path at 1e-7 [measured, §9.3]. 3e-5 still shows nothing in the acceptance but
+  adds 1.5-1.7% to the dH variance; 1e-4 visibly lowers the acceptance (−0.6(2)% at 8^4). Recheck
+  the knee when the step size or the volume changes: the solver's dH grows with the volume (×4 in
+  rms from 8^4 to 16^4).
+- **Solver: `--solver rucg` at 16^4 and above, the present one at 8^4.** At 16^4 and 1e-5 the two
+  take the same time (1.04× at κ 0.153, 0.98× at 0.1545; at equal achieved residual about even, since
+  `dc` lands at half the requested residual: 4.8e-8 when asked for 1e-7, one pass to 5e-6 when asked
+  for 1e-5), but `rucg` keeps the MD map 26× closer to reversible (|H(U2) − H(U0)| 3.6e-6 against
+  9.3e-5, §9.5). At 8^4 the present solver is 6-7% faster and its violation (1.5e-5 in H, 1e-4 of the
+  dH rms) is harmless. At 1e-7 `rucg` gains 3-4% at 16^4 and loses 2-4% at 8^4.
+- **With the cheaper CG iteration of §8 (`--cg-kernel`, agent skern)** the gains multiply: the
+  tolerance removes CG iterations (1890 against 2798 loops per trajectory at 8^4, 2070 against 3097
+  at 16^4), the kernel makes each one cheaper. Only the part of the trajectory outside the CG loops
+  (the gauge and fermion forces, the complex128 residuals; 7-11%, §4) does not shrink. `rucg` hands
+  its complex64 iterations to the same `step` object as the present solver, so it should use the
+  kernel too [not measured].
+- **Nothing else pays at this mass**: CR, BiCGStab and GCR are 0.13-0.62× as implemented and would
+  not win fused (§9.2); SAP + FGCR is 0.15-0.19× (5-7× slower); deflation and chronological guesses
+  cost more than they save (§9.6). The spectrum (§9.1) says why: condition numbers 190-580 with a
+  dense low end leave CG close to optimal. Revisit at lighter quarks.
+
+### 9.9 Reproduce
+
+On Leonardo, from a worktree, with `reports/` present:
+
+```
+RUNS="b8 b16" sbatch --chdir=$PWD -J ferm-<tag>-bench job/debug_bench_solvers_fermions.sh   # round 1
+RUNS="r8 r16" sbatch --chdir=$PWD -J ferm-<tag>-r2 job/debug_bench_solvers_fermions.sh      # round 2
+RUNS=rev sbatch --chdir=$PWD -J ferm-<tag>-rev job/debug_bench_solvers_fermions.sh          # §9.5
+P=/leonardo_work/INF26_sft/ecellini/ferm_runs/plaq_e/output/plaquette_8x8_fermions/fast
+VARIANT=split FORCE_TOL=1e-5 OLD=0 SRC_A=$P/a SRC_B=$P/b \
+  sbatch --chdir=$PWD -J ferm-<tag>-val job/debug_plaquette_8x8_fermions.sh                 # §9.7
+```
+
+The bench job can also run as the command of `job/debug_tests_fermions.sh` (`<units> -- bash
+job/debug_bench_solvers_fermions.sh`), as rounds 1 and 2 did.
+
+Each bench run writes `output/bench_solvers_fermions/<job>/<run>/results.json` (every number above,
+with the per-sample convergence histories in the spectrum section). Single sections:
+`python main/bench_solvers_fermions.py --config CKPT --sections solves --methods dc rucg --out DIR`.

@@ -68,7 +68,7 @@ alone, to rounding. The action (Metropolis) solves keep --action-tol and the las
 guess. Both options are in the resume key when given (older keys unchanged) and in run_meta.json
 ("run"."force_solves"). --solver rucg (with --precision mixed, same restrictions; default cg = the
 defect correction) runs every solve as complex64 CG with complex128 reliable updates
-(neoqcd.fermions.krylov.reliable_cg; doc/fermions_solver_profile.md, section 8); in the resume key
+(neoqcd.fermions.krylov.reliable_cg; doc/fermions_solver_profile.md, section 9); in the resume key
 and in "force_solves" when given.
 
 Cost columns. `cg_iter` is the sum over the solves of the trajectory of the largest per-replica

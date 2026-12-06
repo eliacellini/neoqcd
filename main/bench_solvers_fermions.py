@@ -1,5 +1,5 @@
 """Wall-time benchmark of the Krylov solvers of the N_f = 2 Wilson HMC on the fast path, on thermalised
-configurations (doc/fermions_solver_profile.md, section 8; job/debug_bench_solvers_fermions.sh).
+configurations (doc/fermions_solver_profile.md, section 9; job/debug_bench_solvers_fermions.sh).
 
 The operator is the production one (`FusedHalfLatticeWilson`, CUDA hop, `soa` links), the CG steps run
 through `fused_hmc.FusedCGStep`, the trajectories through `FusedMDHamiltonian` + `FusedHMC` with every MD

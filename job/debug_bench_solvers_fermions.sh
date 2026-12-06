@@ -12,7 +12,7 @@
 #SBATCH --time=00:30:00
 
 # Solver benchmark of the N_f = 2 Wilson HMC (main/bench_solvers_fermions.py; doc/fermions_solver_profile.md,
-# section 8) on one A100, in a test worktree (submit with sbatch --chdir=$PWD from it; reports/ must exist),
+# section 9) on one A100, in a test worktree (submit with sbatch --chdir=$PWD from it; reports/ must exist),
 # or as the command of job/debug_tests_fermions.sh (`-- bash job/debug_bench_solvers_fermions.sh`).
 # Configurations (read only): CONFIG8, the 8^4 chains of the long plaquette run (16 chains at trajectory
 # 1900, beta 5.6, kappa 0.153); CONFIG16, the thermalised 16^4 ensemble (16 chains, trajectory 301).
