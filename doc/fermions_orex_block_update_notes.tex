@@ -1,0 +1,526 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=1.8cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+
+\newcommand{\tr}{\operatorname{tr}}
+\newcommand{\ns}{n_{\rm step}}
+\newcommand{\Lb}{\bar\Lambda}
+\newcommand{\DL}{D_\Lambda}
+\newcommand{\DR}{D_{\rm rest}}
+\newcommand{\Wg}{W_{\rm g}}
+\newcommand{\WS}{W_{\rm S}}
+\newcommand{\Var}{\operatorname{Var}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\tight}{\setlength{\itemsep}{1pt}\setlength{\parsep}{0pt}\setlength{\topsep}{2pt}}
+
+\title{Pseudo-local O-REX updates with $N_f=2$ Wilson fermions:\\
+one Dirichlet block around the defect and two treatments of the Schur complement}
+\author{neoqcd fermion branch, notes of 6 December 2026}
+\date{}
+
+\begin{document}
+\maketitle
+
+\paragraph{Summary.}
+The Wilson determinant factorises exactly, $\det D=\det\DL\,\det\DR\,\det R$, for one block $\Lambda$ around the
+defect; $R$ is the Schur complement on the sites next to $\Lambda$. A protocol
+update that moves only links deep inside $\Lambda$ changes $\DL$ and $R$ and nothing else. Two exact ways
+of treating $\det R$ along an O-REX protocol will be implemented. Option~1 freezes a pseudofermion for
+$R$ and puts the Schur term into the work once, with no global solve per update. Option~2 adds a Schur
+accept/reject after every block update, at one global solve per update, and keeps the gauge-only work.
+The noise that option~1 adds to the work was measured at $8^4$ and $16^4$ ($\beta=5.6$, $\kappa=0.153$,
+$L_d=2$, $c:1\to0.9$). It is a property of the block and of the distance between the moved links and the
+block boundary (the margin), not of the lattice size or of the coupling step, and it falls by a factor
+6--13 per extra layer of margin. At $16^4$ a $10^4$ block at margin~4 moves all 104 links whose plaquettes
+depend on $c$; its Schur noise is $\Var\WS=0.056$--$0.114$ against a gauge-work variance of $0.41$--$0.91$, and
+the Gaussian swap estimate is $0.49$--$0.62$ with the Schur term and $0.50$--$0.65$ without. No O-REX run with
+fermions exists yet: the driver is being written, and statements about it are marked ``to be confirmed
+by the implementation''. Sources: \code{doc/fermions.md} (sections 2, 5c, 5h), the O-REX/NEO-REX plan, and
+the code cited in the text.
+
+\section{Setting and notation}
+
+\paragraph{Pure gauge.}
+SU(3) on a $T\times L^3$ lattice. The defect is a set of $L_d^3$ temporal links crossing the time slice $t_d$.
+Each link carries a coupling $c_\mu(x)$, equal to $c$ on the defect links and 1 elsewhere. A plaquette has
+the weight $w_{\mu\nu}(x;c)$, the product of the couplings of its four links ($c^2$ if it holds two defect
+links), and
+\begin{equation}
+S_g^{c}(U)=\beta\sum_x\sum_{\mu<\nu}\Big[1-w_{\mu\nu}(x;c)\,\tfrac13\,\mathrm{Re}\tr U_{\mu\nu}(x)\Big].
+\end{equation}
+$c=1$ is periodic, $c=0$ open on the defect. Rungs $c_0<\dots<c_{N_r-1}=1$ carry one replica each, with
+target $p_c(U)\propto e^{-S_g^c(U)}$. The plain swap of neighbouring rungs $c_i,c_j$ holding $U_a,U_b$ is
+accepted with $\min(1,e^{-\Delta S})$, $\Delta S=[S_g^{c_j}(U_a)-S_g^{c_i}(U_a)]+[S_g^{c_i}(U_b)-S_g^{c_j}(U_b)]$, a sum
+over plaquettes that touch the defect.
+
+In O-REX (\code{main\_pt\_obc.py --algorithm orex}; O-REX paper arXiv:2510.25704) a swap proposal drives
+$U_a$ from $c_i$ to $c_j$ through $c^{(k)}=c_i+(k/\ns)(c_j-c_i)$, $k=0,\dots,\ns$. At each interior point
+$k=1,\dots,\ns-1$ an update $T_k$ that leaves $p_{c^{(k)}}$ invariant maps $U_{k-1}$ to $U_k$ (heat bath and
+overrelaxation, optionally in a box of half size $h$ around the defect, \code{--protocol-patch-halfsize}).
+The coupling jumps happen at fixed links, so the work is
+\begin{equation}
+W_a=\sum_{k=1}^{\ns}\Big[S_g^{c^{(k)}}(U_{k-1})-S_g^{c^{(k-1)}}(U_{k-1})\Big].
+\label{eq:work}
+\end{equation}
+The partner $U_b$ goes from $c_j$ to $c_i$ through the same points in reverse order with the same updates
+(the protocol is a palindrome). The swap is accepted with $\min(1,e^{-(W_a+W_b)})$; on rejection both
+replicas return to their starting configurations. $\ns=1$ is plain REX. $U_{\rm end}=U_{\ns-1}$ denotes
+the last configuration of a path.
+
+\paragraph{With fermions.}
+$N_f=2$ unimproved Wilson fermions: $D=1-\kappa H$,
+$(H\psi)(x)=\sum_\mu[(1-\gamma_\mu)U_\mu(x)\psi(x+\hat\mu)+(1+\gamma_\mu)U_\mu(x-\hat\mu)^\dagger\psi(x-\hat\mu)]$,
+$\kappa=1/(2m_0+8)$, antiperiodic in time, $D^\dagger=\gamma_5D\gamma_5$; in even-odd form
+$\hat D=1-\kappa^2H_{eo}H_{oe}$ and $\det D=\det\hat D$. The target is $p_c(U)\propto e^{-S_g^c(U)}|\det D(U)|^2$,
+sampled with $S_{\rm pf}=\varphi^\dagger(\hat D^\dagger\hat D)^{-1}\varphi$ and the heat bath $\varphi=\hat D^\dagger\eta$, $\eta$ complex
+Gaussian with density $\propto e^{-\eta^\dagger\eta}$. As in Bonanno et al.\ (arXiv:2404.14151) the defect is in
+the gauge action only: the fermions are antiperiodic at every rung and $\det D$ does not depend on $c$.
+The determinant cancels configuration by configuration in the plain swap, which costs no solve
+(\code{fermions/rex.py}); between swaps each replica gets whole-lattice HMC. The protocol updates are
+different: $T_k$ must leave $p_{c^{(k)}}$ invariant, determinant included, and a whole-lattice HMC
+trajectory costs 22 solves of about 151 CG iterations at $16^4$ (the thermalisation run of section 4). The
+aim is an update that moves only links near the defect and needs few global solves, or none.
+
+Throughout: $\beta=5.6$, $\kappa=0.153$ (the base point of model C of Abbott et al., arXiv:2401.10874), $L_d=2$
+at $t_d=0$ with spatial corner 0. The 8 defect links lie in 36 plaquettes whose weight depends on $c$; these
+have 104 distinct links, the \emph{$c$-dependent links}. By our count they are 32 temporal links (the 8 defect
+links and their 24 nearest temporal neighbours in space) and 72 spatial links on the two time slices
+joined by the defect links. A protocol that does not move a $c$-dependent link cannot relax it.
+
+\section{The block decomposition}
+
+\paragraph{Definitions} (\code{DefectBlockDecomposition}).
+$\Lambda$ is a periodic box of $b^4$ sites centred on the endpoints of the defect links (when $b$ minus their
+span is odd, the extra site goes to the upper side). Corners in array coordinates $(t,x,y,z)$: $(6,7,7,7)$
+for $b=4,5$ and $(5,6,6,6)$ for $b=6$ on $8^4$; $(14,15,15,15)$, $(13,14,14,14)$, $(12,13,13,13)$, $(11,12,12,12)$
+for $b=4,6,8,10$ on $16^4$. $\Lb$ is the rest of the lattice, $\partial\Lambda$ (interior boundary) the sites of
+$\Lambda$ with a neighbour in $\Lb$, and $P$ (exterior boundary) the sites of $\Lb$ with a neighbour in $\Lambda$. A
+link is \emph{cut} if it has one endpoint in each set. With the sites of $\Lambda$ first,
+\begin{equation}
+D=\begin{pmatrix}\DL & D_{\Lambda\Lb}\\ D_{\Lb\Lambda} & \DR\end{pmatrix}.
+\end{equation}
+$\DL$ is $1-\kappa H$ restricted to $\Lambda$ with the hops that leave $\Lambda$ dropped (Dirichlet boundary), $\DR$ the
+same on $\Lb$. $D_{\Lambda\Lb}$ is $-\kappa$ times the hops through cut links from $\Lb$ into $\Lambda$; it reads $\Lb$ only
+on $P$ and writes only on $\partial\Lambda$. $D_{\Lb\Lambda}$ is the reverse (\code{D\_d} and \code{D\_dS} in the code).
+
+\paragraph{The identity.}
+\begin{equation}
+\det D=\det\DL\,\det\DR\,\det R,\qquad
+R=\Big[1-\DR^{-1}D_{\Lb\Lambda}\DL^{-1}D_{\Lambda\Lb}\Big]_{PP}.
+\label{eq:fact}
+\end{equation}
+Proof: the Schur complement gives $\det D=\det\DL\det(\DR-D_{\Lb\Lambda}\DL^{-1}D_{\Lambda\Lb})=\det\DL\det\DR\det(1-K)$,
+$K=\DR^{-1}D_{\Lb\Lambda}\DL^{-1}D_{\Lambda\Lb}$; the columns of $K$ outside $P$ vanish because $D_{\Lambda\Lb}$ reads only $P$, so
+in the order ($P$, $\Lb\setminus P$) $1-K$ is block lower triangular with an identity block, and
+$\det(1-K)=\det R$. This is eq.~(3.5) of L\"uscher's DD-HMC paper (hep-lat/0409106) for one block instead
+of a chessboard. It is checked densely, phase included, to $10^{-9}$ (2D $8\times8$ SU(3), $4\times2^3$ SU(3), $4^4$
+SU(2), both time signs, with and without even-odd). For $N_f=2$, $|\det D|^2=|\det\DL|^2|\det\DR|^2|\det R|^2$.
+
+\paragraph{Links, depth, margin, core.}
+$\DL$ depends on the links with both endpoints in $\Lambda$, $\DR$ on those with both in $\Lb$, $D_{\Lambda\Lb}$ and $D_{\Lb\Lambda}$ on
+the cut links, and $R$ on all of them, but on $\DL$ only through $(\DL^{-1})_{\partial\Lambda,\partial\Lambda}$, the block propagator
+from boundary to boundary ($D_{\Lambda\Lb}$ writes only on $\partial\Lambda$, $D_{\Lb\Lambda}$ reads only $\partial\Lambda$). The depth of a site of $\Lambda$ is the number of hops it needs to leave $\Lambda$ (1 on $\partial\Lambda$); the distance of a
+link is the smaller depth of its endpoints (0 if not inside $\Lambda$). \emph{Active} links have distance $\ge\ell$,
+the \emph{margin}; in a $b^4$ block they are the links with both endpoints in the central box of side $b-2\ell+2$,
+the \emph{core}. With $\ell\ge1$ moving an active link leaves $\DR$ and the cut hops unchanged; $\ell\ge2$ also keeps
+it off $\partial\Lambda$. Larger margins are for the noise (below). Table~\ref{tab:geom} lists the blocks used.
+
+\begin{table}[h]
+\centering\footnotesize
+\begin{tabular}{cccccccc}
+\toprule
+$b$ & $\ell$ & core & active links & $c$-dep.\ links active & $\dim R$ & $\dim\hat D_\Lambda$ & $|\Lambda|/V$ \\
+\midrule
+4 & 2 & $2^4$ & 32 & 32 & 6144 & 1536 & 6.3\% ($8^4$), 0.4\% ($16^4$)\\
+5 & 2 & $3^4$ & 216 & 68 & 12000 & 3744 & 15\% ($8^4$)\\
+6 & 2 & $4^4$ & 768 & 104 & 20736 & 7776 & 32\% ($8^4$), 2.0\% ($16^4$)\\
+6 & 3 & $2^4$ & 32 & 32 & 20736 & 7776 & 32\% ($8^4$), 2.0\% ($16^4$)\\
+8 & 3 & $4^4$ & 768 & 104 & 49152 & 24576 & 6.3\% ($16^4$)\\
+10 & 4 & $4^4$ & 768 & 104 & 96000 & 60000 & 15\% ($16^4$)\\
+\bottomrule
+\end{tabular}
+\caption{Blocks of the measurements. $\dim R=12|P|$ (all spin-colour components on $P$); $\dim\hat D_\Lambda$ is 12
+times the even sites of $\Lambda$ (the $10^4$ entry is our count). The links that move depend on $b-2\ell$ only.}
+\label{tab:geom}
+\end{table}
+
+\paragraph{Why $R$ depends weakly on the core.}
+A change $\delta\DL$ on active links gives
+\begin{equation}
+\delta R=\big[\DR^{-1}D_{\Lb\Lambda}\,\DL^{-1}\,\delta\DL\,\DL^{-1}D_{\Lambda\Lb}\big]_{PP}:
+\end{equation}
+two block propagators, from $\partial\Lambda$ to the moved link and back. An endpoint at depth $\ell$ is $\ell-1$ hops from
+$\partial\Lambda$, so each extra layer of margin adds at least two hops to $\delta R$. In the hopping-parameter expansion
+each hop carries a factor $\kappa$ (times combinatorial factors); beyond it the Dirichlet block propagator
+decays exponentially, at a rate we have not computed. The Schur noise is quadratic in $\delta R$ at leading
+order (section 3), so it falls quickly with $\ell$. An earlier measurement (\code{doc/pseudofermion\_flow.md}
+2.4: $8^4$, $4^4$ blocks, a stout layer inside the block) gave a Schur-to-block noise ratio of 0.74 for links at
+distance 1 and 0.031 at distance 2; section 4 gives 6--13 per layer.
+
+\paragraph{Pseudofermion for $R$.}
+With $\phi$ a complex field on $P\times$spin$\times$colour,
+$S_R(U,\phi)=|R(U)^{-1}\phi|^2=\phi^\dagger(RR^\dagger)^{-1}\phi$ and $\int d\phi\,e^{-S_R}=\pi^{12|P|}|\det R|^2$. The conditional of
+$\phi$ given $U$ is drawn exactly by $\phi=R(U)\eta$, after which $S_R=\eta^\dagger\eta$ with no solve. $R\eta$ costs one $\DL$
+and one $\DR$ solve; $R^{-1}\phi=P(\phi-D^{-1}D_{\Lambda\Lb}\phi)$ costs one full-lattice solve (\code{FastSchurTwoFlavour};
+D-system residual $10^{-10}$ in all runs). $\phi$ has all 12 components on $P$ instead of L\"uscher's reduced
+space; the determinant is the same.
+
+\emph{The plan's earlier mistake.} Until 5 December the plan paired $\phi=R^\dagger\eta$ with
+$S=\phi^\dagger(RR^\dagger)^{-1}\phi$. Then $S(U_0,\phi)=|R^{-1}R^\dagger\eta|^2$, equal to $\eta^\dagger\eta$ only if $R$ is normal, which it
+is not: the draw samples $\phi^\dagger(R^\dagger R)^{-1}\phi$, and the work would use one action at the start and another
+at the end (a nonzero Schur term even for a protocol that moves nothing). $\E_\eta e^{-\WS}$ happens to be
+unchanged, since $|\det R^\dagger|=|\det R|$, but the start is not drawn from the extended target used at the end,
+the reverse move is not the time reversal of the forward one, and detailed balance of the swap is not
+guaranteed. The code uses the consistent pair $\phi=R\eta$, $S=\phi^\dagger(RR^\dagger)^{-1}\phi$ ($\phi=R^\dagger\eta$ with
+$\phi^\dagger(R^\dagger R)^{-1}\phi$ would be the other one, with the same law).
+
+\section{Two exact treatments of the Schur factor}
+
+\paragraph{Path identity and swap.}
+Let $\gamma_0,\dots,\gamma_n$ ($n=\ns$) be positive unnormalised densities, $Z_k=\int\gamma_k$, and $T_1,\dots,T_{n-1}$ kernels
+with detailed balance, $\gamma_k(x)T_k(x,y)=\gamma_k(y)T_k(y,x)$. A forward path has $x_0\sim\gamma_0/Z_0$, $x_k\sim T_k(x_{k-1},\cdot)$
+and work $W=\sum_{k=1}^{n}[\ln\gamma_{k-1}(x_{k-1})-\ln\gamma_k(x_{k-1})]$ (eq.~\eqref{eq:work} for $\gamma_k=e^{-S_g^{c^{(k)}}}$).
+Inserting $T_k(x_{k-1},x_k)=T_k(x_k,x_{k-1})\gamma_k(x_k)/\gamma_k(x_{k-1})$ and telescoping,
+\begin{equation}
+\gamma_0(x_0)\prod_{k=1}^{n-1}T_k(x_{k-1},x_k)=e^{W}\,\gamma_n(x_{n-1})\prod_{k=1}^{n-1}T_k(x_k,x_{k-1}).
+\label{eq:crooks}
+\end{equation}
+The right side is $e^W$ times the weight of the reversed path (start from $\gamma_n$ at $x_{n-1}$, run $T_{n-1},\dots,T_1$),
+whose work is exactly $-W$. This is the Crooks relation for path weights; integrating $e^{-W}$ times the left
+side gives Jarzynski, $\langle e^{-W}\rangle=Z_n/Z_0$. In a swap, replica $a$ runs a forward path from $\Gamma_{c_i}$ to
+$\Gamma_{c_j}$ and $b$ the reversed sequence from $\Gamma_{c_j}$ to $\Gamma_{c_i}$ with the same kernels. Multiplying
+\eqref{eq:crooks} for $a$ and $b$, the factors $Z_j/Z_i$ and $Z_i/Z_j$ cancel:
+$\Gamma_{c_i}(x^a_0)\Gamma_{c_j}(x^b_0)P_F^aP_F^b=e^{W_a+W_b}\Gamma_{c_j}(x^a_{\rm end})\Gamma_{c_i}(x^b_{\rm end})P_R^aP_R^b$. The reverse proposal
+from the swapped state is the pair of reversed paths, with total work $-(W_a+W_b)$, and
+$e^W\min(1,e^{-W})=\min(1,e^W)$: the swap satisfies detailed balance with respect to $\Gamma_{c_i}\otimes\Gamma_{c_j}$.
+Here the state is $x=(U,\phi)$ and
+\begin{equation}
+\Gamma_c(U,\phi)=e^{-S_g^c(U)}\,|\det\DL(U)|^2\,|\det\DR(U)|^2\,e^{-S_R(U,\phi)},
+\end{equation}
+whose $U$-marginal is $p_c$. $\phi$ is added by an exact Gibbs draw before the swap and dropped after it; the
+move on $U$ alone then also satisfies detailed balance, because $\int d\phi\,d\phi'\,\Gamma(U,\phi)K((U,\phi)\to(U',\phi'))$ is
+symmetric in $U\leftrightarrow U'$ when the extended move $K$ satisfies detailed balance. Used: (i) each $T_k$ satisfies
+detailed balance with respect to $\gamma_k$; (ii) the partner uses the same points and kernels in reverse
+order; (iii) each path starts from $\gamma_0$ (equilibrium $U$ at its rung, $\phi$ from its exact conditional).
+That the fermion driver meets (ii) and (iii), as the pure-gauge \code{\_run\_orex\_protocol} does, is to be
+confirmed by the implementation.
+
+\paragraph{The block kernel.}
+Both options use a kernel $Q_k$ that moves only active links, leaves the others bitwise unchanged, and
+satisfies detailed balance with respect to $q_k(U)\propto e^{-S_g^{c^{(k)}}(U)}|\det\DL(U)|^2$ at fixed inactive links,
+hence also with respect to $e^{-S_g^{c^{(k)}}}|\det\DL\det\DR|^2$ ($\DR$ and the cut hops do not depend on active links).
+\begin{itemize}\tight
+\item[(a)] HMC on the active links with a block pseudofermion $\xi$ for $|\det\DL|^2$ (or for $|\det(\DL\oplus\DR)|^2$,
+the same target on active links), drawn afresh every trajectory. At fixed $\xi$ the trajectory (fresh momenta,
+reversible Omelyan integrator, Metropolis test) satisfies detailed balance with respect to $\pi(U,\xi)$, so
+``draw $\xi$ given $U$, then the trajectory'' satisfies it with respect to $q_k$:
+$\pi(U)\int d\xi\,\pi(\xi|U)H_\xi(U,U')=\int d\xi\,\pi(U,\xi)H_\xi(U,U')$ is symmetric. This kernel was used in section 4
+(\code{DDHMC} without translations, $\tau=1$, 3 Omelyan steps, 4 gauge substeps); it is exact up to the CG
+tolerance ($10^{-10}$, CG started from zero).
+\item[(b)] The exact block determinant (dense LU of $\hat D_\Lambda$; plan step 3), with no block pseudofermion; not
+implemented. A dense even-odd log det takes 0.021\,s for $4^4$ and 0.30\,s for $6^4$ per configuration on an
+A100; the $8^4$ and $10^4$ blocks favoured at $16^4$ (dimensions 24576, 60000) are out of reach this way.
+\end{itemize}
+Which realisation the driver uses, and that it refreshes $\xi$ at every update as (a) requires, is to be
+confirmed by the implementation.
+
+\paragraph{Option 1: Schur term once in the work.} For each replica of a proposed swap:
+\begin{enumerate}\tight
+\item draw $\eta$ on $P$, set $\phi=R(U_0)\eta$ (one $\DL$ and one $\DR$ solve), record $S_R(U_0,\phi)=\eta^\dagger\eta$;
+\item run the protocol: gauge jumps as in \eqref{eq:work}, block kernel $Q_k$ at $k=1,\dots,\ns-1$; no global solve;
+\item compute $S_R(U_{\rm end},\phi)$ (one full solve), $\WS=S_R(U_{\rm end},\phi)-\eta^\dagger\eta$ and $W=\Wg+\WS$;
+\item accept the swap with $\min(1,e^{-(W_a+W_b)})$; discard $\phi$.
+\end{enumerate}
+\emph{Exactness.} Take $\gamma_0=\Gamma_{c_i}$, $\gamma_n=\Gamma_{c_j}$ and, for $0<k<n$,
+$\gamma_k(U,\phi)=e^{-S_g^{c^{(k)}}(U)}|\det\DL\det\DR|^2g(\phi)$ with any fixed positive integrable $g$. $T_k$ is $Q_k$ on $U$ at
+fixed $\phi$, which satisfies detailed balance with respect to $\gamma_k$ for any $g$. The block factors are the same
+in every $\gamma_k$ and cancel at each jump; the first jump contributes $-S_R(U_0,\phi)-\ln g(\phi)$, the last
+$+S_R(U_{\rm end},\phi)+\ln g(\phi)$, and $g$ cancels because $\phi$ does not change. So $W=\Wg+S_R(U_{\rm end},\phi)-\eta^\dagger\eta$
+and the swap is exact. The intermediate distributions lack $|\det R|^2$ and are not the targets at $c^{(k)}$;
+that is allowed, and its price is the extra term in the work.
+
+\emph{Statistics of the Schur term.} In option 1 the $U$ path does not depend on $\phi$. At a fixed path
+$\WS=\eta^\dagger(A^\dagger A-1)\eta$, $A=R(U_{\rm end})^{-1}R(U_0)$, and with $a_i$ the eigenvalues of $A^\dagger A$
+\begin{equation}
+\E_\eta e^{-\WS}=\frac{|\det R(U_{\rm end})|^2}{|\det R(U_0)|^2},\qquad \E_\eta\WS=\sum_i(a_i-1),\qquad
+\Var_\eta\WS=\sum_i(a_i-1)^2 ;
+\end{equation}
+$e^{-\WS}$ has finite variance if and only if every $a_i>1/2$ (\code{doc/pseudofermion\_flow.md} 1.3; the first identity
+is tested densely in 2D with 4000 noise fields). This fluctuation over $\eta$ is the ``noise part'' of section
+4. It is quadratic in $\delta R$ at leading order and does not shrink when the path is cut into more steps.
+
+\paragraph{Option 2: Schur accept/reject after every update.} For each replica of a proposed swap:
+\begin{enumerate}\tight
+\item draw $\phi=R(U_0)\eta$ as in option 1; $S_{\rm cur}=\eta^\dagger\eta$;
+\item at $k=1,\dots,\ns-1$, after the gauge jump: propose $U'$ from $U_{k-1}$ with $Q_k$; if $U'\neq U_{k-1}$, compute
+$S'=S_R(U',\phi)$ (one full solve) and accept $U'$ with $\min(1,e^{-(S'-S_{\rm cur})})$ (then $S_{\rm cur}=S'$); else
+$U_k=U_{k-1}$;
+\item $W=\Wg$; accept the swap with $\min(1,e^{-(W_a+W_b)})$; discard $\phi$.
+\end{enumerate}
+\emph{Exactness.} Now $\gamma_k=\Gamma_{c^{(k)}}$ for all $k$, the true extended targets. For $U'\neq U$,
+\begin{align}
+T_k\big((U,\phi)\to(U',\phi)\big)&=Q_k(U,U')\,\min\!\big(1,e^{-S_R(U',\phi)+S_R(U,\phi)}\big),\\
+\Gamma_{c^{(k)}}(U,\phi)\,T_k\big((U,\phi)\to(U',\phi)\big)&=|\det\DR|^2\,q_k(U)Q_k(U,U')\,\min\!\big(e^{-S_R(U,\phi)},e^{-S_R(U',\phi)}\big),
+\end{align}
+symmetric in $U\leftrightarrow U'$ by detailed balance of $Q_k$ ($|\det\DR|^2$ is the same at $U$ and $U'$). The fermion factors
+do not depend on $c$ and cancel at every jump: $W=\Wg$. This is a two-stage (filtered) Metropolis step.
+Related prior art, as summarised in \code{doc/pseudofermion\_flow.md} section 3 (not re-read here):
+Finkenrath (arXiv:2201.02216) uses a hierarchy of accept/reject filters with a Schur factorisation in the
+Schwinger model; Finkenrath, Knechtli and Leder (arXiv:1204.1306) use stochastic acceptances
+$\min\{1,\exp(-|M\eta|^2+|\eta|^2)\}$, $M=D'^{-1}D$, with Schur complements on blocks in 4D QCD.
+
+\emph{Remarks.} $\phi$ need not be redrawn per update (a Metropolis step on $U$ at fixed $\phi$ leaves the joint
+distribution invariant); a redraw would also be exact, at one $\DL$ and one $\DR$ solve per update. A Schur
+rejection leaves the links in place, so the gauge relaxation per update is lower than along the option-1
+path; the gauge work of option 2 has not been measured (the $\Var\Wg$ of section 4 is along the option-1
+path). That the driver skips the solve after a block rejection and caches $S_{\rm cur}$ is to be confirmed by
+the implementation.
+
+\paragraph{Several noise fields.}
+With $K$ frozen fields, each $e^{-\WS^{(k)}}$ is an unbiased estimate of the Schur determinant ratio, and so is
+their mean $e^{-W^{(K)}}$, $W^{(K)}=-\ln\frac1K\sum_ke^{-\WS^{(k)}}$: a valid random weight for reweighting, Jarzynski and
+NE-MCMC/SNF importance weights, but not an exact Metropolis ratio. One frozen field is exact because it is
+part of the state and the reverse move reuses it; the mean of $K$ fresh estimates has no such reverse move.
+A numpy toy (\code{doc/fermions.md} 5h; one eigenvalue $a=2$ of $A^\dagger A$, gauge factor $g$) finds the forward
+acceptance off from the reverse acceptance times the target ratio by $+0.5\%$ to $+2.4\%$ for means of
+$m=2,4,16$ fields at $g=1.5$ and by $+2.9\%$ to $+5.7\%$ at $g=3$, while $m=1$ agrees. The sum $\sum_k\WS^{(k)}$ is the
+work of $K$ flavours of $R$, a different theory. Exact ways to use more solves, none implemented: $n$ factors
+$|\det R|^{2/n}$, each with its own field (variance $\approx(\ln a)^2/n$; needs a rational approximation for $R$); a
+Hasenbusch-type split in $\kappa$; fresh fields per protocol segment (no help once $\Var\WS$ is on its plateau).
+
+\section{Measurements}
+
+\paragraph{What was measured} (\code{measure\_orex\_schur\_fermions.py}; job ids in \code{doc/fermions.md} 5h).
+Option-1 protocols only, no swaps: per gauge field, $K$ fields $\phi=R(U_0)\eta$, the protocol $c:1\to c_{\rm end}$ in
+$\ns$ equal steps with one block-HMC update (kernel (a)) per interior point, $\Wg$, and $\WS$ after every update.
+Columns: $\Var\WS$ over all (gauge field, $\eta$) pairs, with the noise part (mean over gauge fields of the
+variance over $\eta$) in brackets; $\Var\Wg$; their ratio; the option-2 acceptance $\langle\min(1,e^{-\Delta S_R})\rangle$, with $\Delta S_R$
+the increment of $S_R(U_t,\phi)$ over an update ($\Delta S_R=0$ if the block HMC rejected), exact for the first update
+(it starts from the equilibrium $U_0$) and approximate for the later ones, taken along the always-accepted
+option-1 path (``mean''); the swap estimate $\mathrm{erfc}(\sqrt V/2)$ for two partners with Gaussian works of variance
+$V$ each, $V=\Var\Wg$ or $\Var(\Wg+\WS)$, a guide and not a measured acceptance. Errors: bootstrap over chains,
+copies of a chain resampled together (independent chains, no autocorrelation analysis). Checks: no inactive
+link moved; the floor $S_R(U_0,\phi)-\eta^\dagger\eta$ is at most $3.2\times10^{-8}$ ($8^4$) and $1.9\times10^{-7}$ ($16^4$, $b=10$, $\dim R=96000$);
+block-HMC acceptance 0.86--1.00 ($8^4$) and 0.81--1.00 ($16^4$).
+
+\paragraph{Results at $8^4$} (Table~\ref{tab:8}). 16 independent chains of the $8^4$ fused-kernel validation run at
+trajectory 500 ($c=1$, plaquette 0.56636), each with 4 copies translated by $(0,0,0,0)$, $(0,0,4,4)$, $(0,4,0,4)$,
+$(0,4,4,0)$: 64 gauge fields, $K=8$, 512 pairs per row. Margin 2; block pseudofermion on $\DL\oplus\DR$. Mean
+option-2 acceptance along the option-1 path at $\tau=1$: 0.77--0.80 ($4^4$), 0.65--0.69 ($5^4$), 0.52--0.64 ($6^4$). The
+change of $\ln\det(\DL^\dagger\DL)$ over the protocol (it cancels from the option-1 work) has variance 0.08--0.17 ($4^4$),
+0.8--1.0 ($5^4$), 2.0--7.0 ($6^4$), below $\Var\WS$. A rerun with $K=16$ (job 66382916, block pseudofermion on $\Lambda$ only,
+mixed precision) gives 0.458(17), 0.444(20) ($4^4$) and 6.68(35), 7.72(37) ($6^4$) at $\ns=4,8$.
+
+\begin{table}[t]
+\centering\footnotesize
+\begin{tabular}{lcllllc}
+\toprule
+$b$, $c_{\rm end}$, $\tau$ & $\ns$ & $\Var\WS$ [noise] & $\Var\Wg$ & ratio & opt.\,2 first & swap est.\ g / total\\
+\midrule
+4, 0.9, 1 & 2 & 0.517(32) [0.513] & 0.883(120) & 0.59(10) & 0.714(14) & 0.51 / 0.41\\
+4, 0.9, 1 & 4 & 0.439(28) [0.440] & 0.746(140) & 0.59(14) & 0.737(14) & 0.54 / 0.46\\
+4, 0.9, 1 & 8 & 0.433(23) [0.428] & 0.691(120) & 0.63(13) & 0.746(14) & 0.56 / 0.48\\
+5, 0.9, 1 & 2 & 1.71(15) [1.67] & 0.865(203) & 2.0(6) & 0.533(13) & 0.51 / 0.27\\
+5, 0.9, 1 & 4 & 2.24(13) [2.20] & 0.507(85) & 4.4(8) & 0.511(23) & 0.62 / 0.25\\
+5, 0.9, 1 & 8 & 2.19(20) [2.08] & 0.594(96) & 3.7(8) & 0.513(17) & 0.59 / 0.24\\
+6, 0.9, 1 & 2 & 6.13(46) [5.15] & 0.713(120) & 8.6(1.7) & 0.373(42) & 0.55 / 0.069\\
+6, 0.9, 1 & 4 & 6.62(51) [6.01] & 0.604(120) & 11.0(2.2) & 0.296(35) & 0.58 / 0.057\\
+6, 0.9, 1 & 8 & 7.39(50) [7.38] & 0.519(91) & 14.3(2.8) & 0.266(16) & 0.61 / 0.048\\
+4, 0.9, 0.5 & 2 & 0.249(13) [0.236] & 0.764(114) & 0.33(5) & 0.794(11) & 0.54 / 0.50\\
+4, 0.9, 0.5 & 4 & 0.309(26) [0.303] & 0.788(145) & 0.39(7) & 0.826(9) & 0.53 / 0.47\\
+4, 0.9, 0.5 & 8 & 0.349(22) [0.345] & 0.692(114) & 0.50(11) & 0.840(10) & 0.56 / 0.48\\
+6, 0.9, 0.5 & 2 & 2.31(19) [2.18] & 0.678(118) & 3.4(9) & 0.519(18) & 0.56 / 0.24\\
+6, 0.9, 0.5 & 4 & 4.06(26) [3.77] & 0.530(144) & 7.7(2.4) & 0.472(21) & 0.61 / 0.14\\
+6, 0.9, 0.5 & 8 & 6.07(44) [5.90] & 0.373(61) & 16.3(3.0) & 0.477(26) & 0.67 / 0.074\\
+4, 0.5, 1 & 2 & 0.547(33) [0.540] & 18.1(2.5) & 0.030(5) & 0.685(13) & 0.003 / 0.003\\
+4, 0.5, 1 & 4 & 0.457(26) [0.444] & 15.0(2.5) & 0.030(6) & 0.726(14) & 0.006 / 0.007\\
+4, 0.5, 1 & 8 & 0.442(30) [0.436] & 13.6(2.4) & 0.032(7) & 0.742(15) & 0.009 / 0.010\\
+4, 0.5, 1 & 16 & 0.528(49) [0.508] & 11.8(3.1) & 0.045(16) & 0.721(18) & 0.015 / 0.017\\
+6, 0.5, 1 & 2 & 6.14(47) [5.25] & 17.7(3.1) & 0.35(6) & 0.360(41) & 0.003 / 0.002\\
+6, 0.5, 1 & 4 & 6.70(50) [6.09] & 16.1(3.2) & 0.42(8) & 0.293(30) & 0.005 / 0.001\\
+6, 0.5, 1 & 8 & 7.42(45) [7.46] & 10.1(1.8) & 0.74(15) & 0.286(20) & 0.025 / 0.004\\
+6, 0.5, 1 & 16 & 7.10(49) [6.42] & 5.83(85) & 1.22(25) & 0.313(31) & 0.088 / 0.011\\
+\bottomrule
+\end{tabular}
+\caption{$8^4$, margin 2; 16 chains $\times$ 4 copies $\times$ 8 $\eta$ per row. $\tau=1$: 3 Omelyan steps; $\tau=0.5$: 2. Jobs: $\tau=1$,
+$c_{\rm end}=0.9$, $b=4,6$: 66373403; $b=5$ and $\tau=0.5$: 66373849; $c_{\rm end}=0.5$: 66368513 and 66373403. The
+$c_{\rm end}=0.5$ rows are one large jump, only to check that $\Var\WS$ does not follow $\Delta c$.}
+\label{tab:8}
+\end{table}
+
+\paragraph{Results at $16^4$} (Table~\ref{tab:16}). 16 chains started from $8^4$ configurations of charge 0 tiled $2^4$
+ran 301 HMC trajectories ($\tau=1$, 10 Omelyan steps, 22 solves of about 151 CG iterations, 8.3\,s per trajectory
+for the 16 chains on one A100, acceptance 0.790(6)). The tiling is forgotten (translation correlation of the
+plaquette at distance 8 from 1 to 0.0005); the plaquette is stationary after trajectory 150, $P=0.564978(32)$,
+$\tau_{\rm int}=3.5(7)$ (Gamma method, $151\times16$ trajectories); the cooled charges move ($-5.6$ to $+3.9$ at trajectory 301).
+The Schur measurement used trajectory 175 ($P=0.56486$), one copy per chain, $K=8$ (128 pairs per row), the
+$8^4$ protocol, block pseudofermion on $\Lambda$ only, mixed-precision CG at the same tolerances.
+
+\begin{table}[t]
+\centering\footnotesize
+\begin{tabular}{lclllll}
+\toprule
+$b$, $\ell$ (active) & $\ns$ & $\Var\WS$ [noise] & $\Var\Wg$ & ratio & opt.\,2 first / mean & swap est.\ g / total\\
+\midrule
+4, 2 (32) & 2 & 0.449(54) [0.409] & 1.18(35) & 0.38(19) & 0.712(32) / 0.712 & 0.44 / 0.38\\
+4, 2 (32) & 4 & 0.437(49) [0.443] & 1.03(35) & 0.43(27) & 0.714(30) / 0.780 & 0.47 / 0.40\\
+4, 2 (32) & 8 & 0.445(52) [0.445] & 0.75(26) & 0.60(36) & 0.709(26) / 0.795 & 0.54 / 0.44\\
+6, 3 (32) & 2 & 0.0687(87) [0.0682] & 0.95(27) & 0.073(34) & 0.894(14) / 0.894 & 0.49 / 0.49\\
+6, 3 (32) & 4 & 0.0435(54) [0.0413] & 0.86(30) & 0.051(40) & 0.897(8) / 0.916 & 0.51 / 0.51\\
+6, 3 (32) & 8 & 0.0338(45) [0.0305] & 0.80(24) & 0.043(20) & 0.901(13) / 0.926 & 0.53 / 0.55\\
+6, 2 (768) & 2 & 4.36(37) [3.42] & 1.03(26) & 4.2(1.7) & 0.441(76) / 0.441 & 0.47 / 0.097\\
+6, 2 (768) & 4 & 5.77(73) [5.38] & 0.61(20) & 9.4(5.8) & 0.386(67) / 0.572 & 0.58 / 0.068\\
+6, 2 (768) & 8 & 5.82(58) [5.32] & 0.49(29) & $\approx12$ (err.\ larger) & 0.463(73) / 0.636 & 0.62 / 0.073\\
+8, 3 (768) & 2 & 0.408(56) [0.363] & 1.57(53) & 0.26(18) & 0.753(34) / 0.753 & 0.38 / 0.35\\
+8, 3 (768) & 4 & 0.548(82) [0.547] & 0.66(18) & 0.83(76) & 0.718(19) / 0.799 & 0.57 / 0.45\\
+8, 3 (768) & 8 & 0.735(120) [0.723] & 0.184(64) & 4.0(2.3) & 0.812(25) / 0.826 & 0.76 / 0.51\\
+10, 4 (768) & 2 & 0.0559(74) [0.0546] & 0.91(25) & 0.062(27) & 0.907(11) / 0.907 & 0.50 / 0.49\\
+10, 4 (768) & 4 & 0.093(15) [0.097] & 0.70(24) & 0.13(8) & 0.909(12) / 0.908 & 0.56 / 0.54\\
+10, 4 (768) & 8 & 0.114(16) [0.117] & 0.41(15) & 0.28(19) & 0.898(12) / 0.917 & 0.65 / 0.62\\
+\bottomrule
+\end{tabular}
+\caption{$16^4$; 16 chains $\times$ 8 $\eta$ per row; jobs 66382023 ($b=4,6,8$) and 66382916 ($b=10$). The $6^4$ rows at
+margins 2 and 3 used the same random streams.}
+\label{tab:16}
+\end{table}
+
+\begin{table}[t]
+\centering\footnotesize
+\begin{tabular}{lllllll}
+\toprule
+lattice, $b$, $\ell$ & $m=1$ & $m=2$ & $m=4$ & $m=8$ & $m=16$ & swap est., $m=1\to\max m$\\
+\midrule
+$8^4$, 4, 2 & 0.444(20) & 0.219(14) & 0.120(12) & 0.066(10) & 0.036(8) & 0.47 $\to$ 0.56\\
+$8^4$, 6, 2 & 7.72(37) & 4.40(26) & 3.07(20) & 2.13(26) & 1.62(22) & 0.040 $\to$ 0.27\\
+$8^4$, 6, 3 & 0.0615(39) & 0.0335(29) & 0.0159(19) & 0.0080(13) & -- & 0.58 $\to$ 0.60\\
+$16^4$, 4, 2 & 0.445(52) & 0.207(31) & 0.094(17) & 0.069(15) & -- & 0.44 $\to$ 0.50\\
+$16^4$, 6, 3 & 0.0338(45) & 0.0187(40) & 0.0088(26) & 0.0073(26) & -- & 0.55 $\to$ 0.54\\
+$16^4$, 6, 2 & 5.82(58) & 4.17(65) & 2.94(47) & 1.95(34) & -- & 0.073 $\to$ 0.21\\
+$16^4$, 8, 3 & 0.735(120) & 0.412(98) & 0.255(74) & 0.178(73) & -- & 0.51 $\to$ 0.66\\
+$16^4$, 10, 4 & 0.114(16) & 0.0487(70) & 0.0239(45) & 0.0117(31) & -- & 0.62 $\to$ 0.65\\
+\bottomrule
+\end{tabular}
+\caption{$\Var W^{(m)}$ at $\ns=8$, disjoint groups of $m$ of the $K$ fields of a gauge field. Only $m=1$ is the exact
+option 1; the other columns bound what an exact split of $\det R$ could gain. $8^4$: 16 chains $\times$ 4 copies, $K=16$
+at margin 2, $K=8$ at margin 3 (job 66382916); $16^4$: 16 chains, $K=8$ (jobs 66382023, 66382916).}
+\label{tab:scan}
+\end{table}
+
+\paragraph{What the numbers say.}
+\begin{itemize}\tight
+\item \emph{Almost all estimator noise.} The noise part is 95--100\% of $\Var\WS$ for the $4^4$ and $5^4$ blocks and 84--100\%
+for $6^4$ at $8^4$; at $16^4$ it is 78\% or more in every row and compatible with all of it in most.
+\item \emph{Independent of the coupling step.} The $c_{\rm end}=0.5$ rows (five times the $\Delta c$) give the same $\Var\WS$ as
+the $c_{\rm end}=0.9$ rows (e.g.\ $6^4$, $\ns=8$: 7.42(45) against 7.39(50)). $\Var\WS$ grows with how far the active links
+move and is near its plateau after one to three $\tau=1$ updates; $\tau=0.5$ lowers it only while the links have
+not moved far ($6^4$: 2.31 at $\ns=2$, 6.07 at $\ns=8$).
+\item \emph{A property of the block, not of the lattice.} At margin 2 the $4^4$ block gives 0.44--0.45 on $16^4$ against
+0.43--0.52 on $8^4$; the $6^4$ block 4.4--5.8 against 6.1--7.4.
+\item \emph{The margin is the knob.} At fixed active links each extra layer divides $\Var\WS$ by 6--13. 768-link core:
+4.4--5.8 ($\ell=2$), 0.41--0.74 ($\ell=3$), 0.056--0.114 ($\ell=4$), first-update option-2 acceptance 0.39--0.46, 0.72--0.81,
+0.90--0.91. 32-link core: 0.43--0.52 ($\ell=2$), 0.034--0.069 ($\ell=3$) on both lattices (on $8^4$: 0.0627(33), 0.0561(37),
+0.0615(39) at $\ns=2,4,8$, option 2 0.89--0.91).
+\item \emph{$c$-dependent links in the core.} At margin 2 the $4^4$, $5^4$, $6^4$ cores hold 32, 68, 104 of the 104. With all 104
+active, $\Var\Wg$ falls fast with $\ns$ ($b=8$, $\ell=3$: $1.57\to0.18$; $b=10$, $\ell=4$: $0.91\to0.41$ from 2 to 8 steps); with 32 it
+falls less ($8^4$, $c_{\rm end}=0.5$: $18.1\to11.8$ for $4^4$ against $17.7\to5.8$ for $6^4$ from 2 to 16 steps). On $8^4$ no block
+moves all 104 at margin 3 (it would be the whole lattice).
+\item \emph{Several noise fields} (Table~\ref{tab:scan}). At small noise $\Var W^{(m)}$ falls as $1/m$ and the swap estimate is
+then set by the gauge work; at large noise more slowly ($8^4$, $6^4$, $\ell=2$: $7.7\to1.6$ from $m=1$ to 16).
+\end{itemize}
+
+\paragraph{Cost in solves.}
+A full solve is an even-odd CGNE on the whole lattice: about 155--170 CG iterations at $8^4$ (tolerance $10^{-10}$),
+about 200 at $16^4$ (mixed precision). Per replica and protocol, one noise field:
+\begin{center}\footnotesize
+\begin{tabular}{lll}
+\toprule
+& global solves (full lattice, or $\DR$) & block ($\DL$) solves\\
+\midrule
+plain REX swap & 0 & 0\\
+block kernel (a), any option & 0 & 8 per update (measured)\\
+option 1 & 1 $\DR$ + 1 full at the end & 1 (refresh)\\
+option 2 & 1 $\DR$ + 1 full per update that moved & 1 (refresh)\\
+option 3 (Schur force in the block MD) & about 16 full per update & \\
+\bottomrule
+\end{tabular}
+\end{center}
+On one A100 at $16^4$ (mixed precision, batch of 128 (gauge field, $\eta$) pairs) the refresh takes 6.1\,s and a full
+solve 4.4\,s: 0.08\,s per field and protocol for option 1, plus 34\,ms per field and update for option 2. The
+block solves take 37--38, 64--69, 92, 113 CG iterations ($b=4,6,8,10$), but the measured block updates apply the
+full-lattice operator (11.5\,s per update for 16 gauge fields at $16^4$), so with the present kernel the block
+update is the main cost of every option; a kernel on $\Lambda$ only does not exist yet.
+
+\section{Consequences and trade-off}
+\begin{itemize}\tight
+\item \emph{Option 1} costs about two global solves per replica and swap attempt, whatever $\ns$, but its noise does not
+shrink with protocol length: $\Var\WS$ sits on a plateau after a few updates while $\Var\Wg$ falls with $\ns$ (16$^4$,
+$10^4$ block at margin 4: $\Var\WS/\Var\Wg=0.062(27)$, 0.13(8), 0.28(19) at $\ns=2,4,8$). It wins for short protocols
+and large margins, and loses when the gauge work becomes small (long protocols, a good flow in NEO-REX):
+then the Schur floor sets the acceptance. The crossover has not been measured.
+\item \emph{Option 2} has no Schur term in the work and true intermediate distributions, at one full solve per update
+that moved; with the same block its per-update acceptance is 0.90--0.92. Its cost grows linearly with $\ns$, and
+the effect of its rejections on $\Var\Wg$ is not measured.
+\item \emph{Block choice at $16^4$.} Moving all 104 $c$-dependent links at margin $\ge3$ needs $b\ge8$. The $8^4$ block at margin 3
+is the cheaper second choice (block solves 92 iterations instead of 113; swap estimate 0.35--0.51 against
+0.38--0.76 without the Schur term; option 2 0.72--0.83). The $6^4$ block at margin 2 is not viable (0.07--0.10;
+option 2 0.39--0.46). The $6^4$ block at margin 3 is the low-noise choice if only the 32 links next to the defect
+move ($\Var\WS$ 0.03--0.07, option 2 about 0.90). A larger margin is cheaper than more noise fields (which are
+in any case not exact in a swap): 6--13 per layer for a larger $\Lambda$ (more $\DL$ iterations, a larger $R$) at
+the same number of full solves.
+\item \emph{NEO-REX} (plan, not implemented): a flow layer on the core adds $\Delta S_g-\ln J$ and the change of $\ln|\det\DL|^2$
+(exact with a dense block determinant, otherwise one more stochastic term) to the work, plus the Schur
+treatment of the option in use; flowed links must stay at the chosen margin.
+\end{itemize}
+
+\section{Open points}
+\begin{enumerate}\tight
+\item \emph{No driver results.} The O-REX driver with fermions (option 1, then 2) is being written; its block kernel
+and refresh, palindromic points, restoring both replicas on rejection, one noise field per replica, and the
+solve skipping and caching of option 2 are to be confirmed by the implementation. Exactness checks still to
+do: everything exact at $4^4$, Jarzynski, swap mutation tests, the $8^4$ estimator against the dense $\det D$ ratio.
+\item \emph{$16^4$ ensemble.} Thermalised in the plaquette only; measured at trajectory 175, at the end of the drift;
+no charge history; errors 10--20\% with 16 chains. Its plaquette, 0.564978(32), lies $1.1\times10^{-3}$ below the $8^4$
+value on the same path, 0.566059(62); the source states this without discussing its cause.
+\item \emph{Unexplained item 1.} At margin 3 with 32 active links $\Var\WS$ falls with $\ns$ on $16^4$ (0.069 $\to$ 0.034,
+3.5$\sigma$ by the bootstrap) but not on $8^4$ (0.056--0.063).
+\item \emph{Unexplained item 2.} The pure-gauge protocol box of half size 0 (\code{Defect.protocol\_patch\_mask(0)}, 512
+links) holds 68 of the 104 $c$-dependent links, although its docstring says it holds every link of the
+$c$-dependent plaquettes; the source notes this without investigating it. A likely explanation, from our
+reading of the code and not checked by a run: \code{theory.plaquette\_weight} builds the plaquette at $n$ from
+the links at $n$, $n-\hat\mu$, $n-\hat\nu$, so the $c$-dependent plaquettes lie on the time slices $t_d-1$ and $t_d$, while
+the box at $h=0$ holds the links stored on $t_d$ and $t_d+1$ ($2\times4^3$ sites $\times$ 4 directions $=512$). It would
+then miss the 36 $c$-dependent spatial links on $t_d-1$ ($104-36=68$). This would affect which links pure-gauge
+O-REX updates at $h=0$, not its exactness; boxes with $h\ge1$ include $t_d-1$.
+\item \emph{Other numbers to check.} (a) The first-update option-2 acceptance of a block differs between $\ns$ values,
+which change only the coupling $c^{(1)}$ of that update and the random numbers, by up to about 3 quoted errors
+($8^4$, $4^4$, $\tau=0.5$: 0.794(11) at $\ns=2$, 0.840(10) at 8; $16^4$, $b=8$: 0.718(19) at $\ns=4$, 0.812(25) at 8; the $K=16$ rerun
+of the $8^4$ $6^4$ rows differs by 2.3$\sigma$ in one pair): a dependence on $c^{(1)}$, or bootstrap errors over 16 chains
+that are too small.
+(b) In some rows the swap estimate with the Schur term is above the gauge-only one ($16^4$, 6, 3, $\ns=8$: 0.55
+against 0.53). A small part is bookkeeping in the script: $\Var(\Wg+\WS)$ is taken over all $nK$ pairs with one
+degree of freedom removed while $\Wg$ has only $n$ distinct values, so the gauge part enters with weight
+$K(n-1)/(nK-1)$ (0.945 at $16^4$, $n=16$, $K=8$; 0.986 at $8^4$); this also makes the $m=1$ column of Table~\ref{tab:scan}
+slightly optimistic against the largest $m$. The rest needs a negative sample covariance of $\Wg$ and $\WS$,
+presumably a fluctuation. (c) Whether the $c_{\rm end}=0.5$ and $0.9$ jobs at $8^4$ used the same seed (the script's
+default), which would make their agreement a paired comparison, is not recorded in the source.
+\item \emph{Not measured.} $30^4$; larger $L_d$ (a larger core, hence a larger block at the same margin); other coupling
+steps; margins above 4; lighter quarks (we expect the block propagator to decay more slowly, and the factor
+per layer to shrink, as $\kappa\to\kappa_c$; untested); a block kernel that works on $\Lambda$ only.
+\item \emph{Comparison criterion.} Claims of better sampling need cost times $\tau_{\rm int}(Q^2)$, the project's criterion;
+this proof of principle compares swap acceptance, work (mean and variance) and solves at equal $\ns$.
+\end{enumerate}
+
+{\footnotesize\noindent\textbf{References.}
+M.~L\"uscher, Schwarz-preconditioned HMC algorithm for two-flavour lattice QCD (DD-HMC), Comput.\ Phys.\
+Commun.\ 165 (2005) 199, hep-lat/0409106.
+Bonanno, Clemente, D'Elia, Maio, Parente, Full QCD with milder topological freezing, arXiv:2404.14151.
+Abbott et al., Phys.\ Rev.\ D 109 (2024) 094514, arXiv:2401.10874 (flows with $N_f=2$ Wilson fermions; model C at
+$\beta=5.6$, $\kappa=0.153\to0.1545$).
+O-REX: arXiv:2510.25704, as cited in the repository.
+Finkenrath, Knechtli, Leder, arXiv:1204.1306.
+Finkenrath, arXiv:2201.02216.\par}
+
+\end{document}
