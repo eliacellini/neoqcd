@@ -63,7 +63,7 @@ START16="${START16:-$R/orex16_e/output/thermalise16/66380032/hmc/checkpoint}"
 LADDER8="${LADDER8:-0.6195381147564702,0.7117479450842094,0.8032176435797718,0.898691024923705,1.0}"
 LADDER16="${LADDER16:-0.898691024923705,1.0}"
 CHAINS8="${CHAINS8:-8}" THERM8="${THERM8:-30}" KS8="${KS8:-1,2,4,8}" BLOCK8="${BLOCK8:-6}" MARGIN8="${MARGIN8:-3}"
-THERM16="${THERM16:-6}" KS16="${KS16:-1,4}"
+THERM16="${THERM16:-8}" KS16="${KS16:-1,4}"
 SUMMARY_S=45
 
 FAST=(--fast --kernel cuda --md-kernels all --force-guess zero --force-tol 1e-7 --precision mixed)
@@ -117,7 +117,8 @@ case "$MODE" in
   pilot16)
     m=$(minutes_left 1)
     common=("${P16[@]}" "${FAST[@]}" "${OREX[@]}" --ladder "$LADDER16" --n-chains 8 --therm "$THERM16"
-            --orex-steps "$KS16" --block-size 10 --margin 4 --swap-parity even_odd --start-config "$START16")
+            --orex-steps "$KS16" --block-size 10 --margin 4 --swap-parity even_odd --start-config "$START16"
+            --save-every 2)
     run 0 p16_o1 "$m" "${common[@]}" --option 1 --seed 21
     run 1 p16_o2 "$m" "${common[@]}" --option 2 --seed 22
     finish p16_o1 p16_o2

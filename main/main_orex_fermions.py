@@ -92,7 +92,8 @@ def parse_args(argv=None):
     p.add_argument("--log-every", type=int, default=0, help="Progress line every k steps (0: about 20 lines).")
     p.add_argument("--save-every", type=int, default=20, help="Write the outputs every k steps (0: at the end only).")
     p.add_argument("--max-run-minutes", type=float, default=0.0,
-                   help="Stop before the step that would end after this many minutes (1.5 x mean step time); 0 = off.")
+                   help="Stop before the step that would end after this many minutes (the larger of 1.5 x the mean "
+                        "step time and 1.2 x the longest step); 0 = off.")
     add_kernel_args(p)
     g = p.add_argument_group("O-REX")
     g.add_argument("--orex-steps", type=int_list, default=[4],
@@ -346,12 +347,12 @@ def main(argv=None):
         atomic_json_save(clean_json(meta), paths["run_meta.json"])
         return summary
 
-    loop_t0, stop_s = time.time(), 60.0 * args.max_run_minutes
+    loop_t0, stop_s, max_wall = time.time(), 60.0 * args.max_run_minutes, 0.0
     while orex.n_steps_done < total:
         step = orex.n_steps_done
         if stop_s > 0 and step > 0:
-            now = time.time()
-            if (now - t_start) + 1.5 * (now - loop_t0) / step > stop_s:
+            now = time.time()  # steps of different K take different times: the longest one counts too
+            if (now - t_start) + max(1.5 * (now - loop_t0) / step, 1.2 * max_wall) > stop_s:
                 _log(args, f"time_limit_stop=1 steps_done={step} of {total} (--max-run-minutes {args.max_run_minutes})")
                 break
         therm = step < args.therm
@@ -361,6 +362,7 @@ def main(argv=None):
         st = orex.step(generator, n_step=1 if therm else None)
         _sync(device)
         wall = time.perf_counter() - t0
+        max_wall = max(max_wall, wall)
         d = [b - a for a, b in zip(c0, counters())]
         row = {"step": step, "therm": int(therm), "n_step": st["n_step"], "swap_accepted": int(sum(st["link_accepted"])),
                "swap_proposed": int(sum(st["link_proposed"])), "hmc_acceptance": st["hmc_acceptance"],

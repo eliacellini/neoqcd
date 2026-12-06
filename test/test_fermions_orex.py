@@ -21,7 +21,8 @@ sites of the rest, R has dimension 48, so every determinant can be taken densely
    term, R -> R^dag, eta^dag eta forgotten, option 2 without its Schur step) are evaluated on the
    same samples and printed (`MUTATION` lines).
 5. Distribution: O-REX with K = 3, each option, against the exact-determinant sampler: plaquette
-   on every rung within 4 sigma (errors from the spread of the chain means), swaps accepted.
+   and defect action S_D = dS/dc on every rung within 4 sigma (errors from the spread of the chain
+   means), swaps accepted.
 6. The driver end to end (outputs, the K cycle, the records).
 
 The exact-determinant sampler is HMC with the gauge force only and -log det(D^dag D) (dense) in the
@@ -45,14 +46,14 @@ for _p in (ROOT / "src", ROOT / "main"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from neoqcd.fermions.action import bc_plaquette_weights  # noqa: E402
+from neoqcd.fermions.action import QCDAction, bc_plaquette_weights  # noqa: E402
 from neoqcd.fermions.algebra import expi, random_algebra  # noqa: E402
 from neoqcd.fermions.defect_block import DefectBlockDecomposition, defect_block_origin, dense_schur_complement  # noqa: E402
 from neoqcd.fermions.exact import log_det_two_flavour  # noqa: E402
 from neoqcd.fermions.hmc import HMC, ActionTerm, Hamiltonian, WilsonGaugeAction  # noqa: E402
 from neoqcd.fermions.lattice import Geometry  # noqa: E402
 from neoqcd.fermions.orex import FermionOREX, protocol_points  # noqa: E402
-from neoqcd.fermions.rex import FermionREX, bc_action_difference  # noqa: E402
+from neoqcd.fermions.rex import FermionREX, bc_action_difference, defect_action  # noqa: E402
 
 G2 = Geometry(2, 4, 4, 3)
 BETA, KAPPA = 5.0, 0.18
@@ -94,9 +95,11 @@ def chain_mean_error(values, chains):
     return float(values.mean()), float(means.std(ddof=1) / math.sqrt(means.size))
 
 
-def dense_schur_works(orex, U0, U_end, gen_state):
+def dense_schur_works(orex, U0, U_end, gen_state, extra=False):
     """(W_Schur, W_Schur with R -> R^dag, eta^dag eta) of the option-1 draw made from a generator in
-    `gen_state`: |A eta|^2 - |eta|^2 with A = R(U_end)^-1 R(U_0) (A' = R(U_end)^-dag R(U_0)^dag)."""
+    `gen_state`: |A eta|^2 - |eta|^2 with A = R(U_end)^-1 R(U_0) (A' = R(U_end)^-dag R(U_0)^dag).
+    With `extra`, also the eta average E_eta e^{-W_Schur} = |det R(U_end)|^2 / |det R(U_0)|^2 and the
+    smallest eigenvalue of A^dag A (below 1/2 the variance of e^{-W_Schur} over eta is infinite)."""
     gen = torch.Generator()
     gen.set_state(gen_state)
     B = U0.shape[0]
@@ -107,7 +110,13 @@ def dense_schur_works(orex, U0, U_end, gen_state):
     S0 = (eta_P.abs() ** 2).sum(1)
     x = torch.linalg.solve(R1, torch.einsum("bij,bj->bi", R0, eta_P))
     y = torch.linalg.solve(R1.conj().transpose(-1, -2), torch.einsum("bji,bj->bi", R0.conj(), eta_P))
-    return (x.abs() ** 2).sum(1) - S0, (y.abs() ** 2).sum(1) - S0, S0
+    out = ((x.abs() ** 2).sum(1) - S0, (y.abs() ** 2).sum(1) - S0, S0)
+    if not extra:
+        return out
+    ratio = torch.exp(2 * (torch.linalg.slogdet(R1)[1] - torch.linalg.slogdet(R0)[1]))
+    A = torch.linalg.solve(R1, R0)
+    a_min = torch.linalg.eigvalsh(A.conj().transpose(-1, -2) @ A)[:, 0]
+    return out + (ratio, a_min)
 
 
 # ---- the exact-determinant sampler ------------------------------------------------------------------
@@ -122,23 +131,26 @@ class DenseLogDet(ActionTerm):
 
 
 def exact_sampler(c, n_chains, n_therm, n_meas, seed, every=1, tau=0.5, n_steps=5):
-    """Exact HMC chains at the couplings c (scalar or (n_chains,)): (plaquette (n_meas, n_chains),
-    snapshots (list of every-th measured link fields), acceptance)."""
+    """Exact HMC chains at the couplings c (scalar or (n_chains,)): (plaquette and defect action
+    S_D = dS/dc, both (n_meas, n_chains), snapshots (list of every-th measured link fields),
+    acceptance)."""
     c = torch.as_tensor(c, dtype=torch.float64).reshape(-1)
     c = c.expand(n_chains).clone() if c.numel() == 1 else c
     gauge = WilsonGaugeAction(BETA, G2, bc_plaquette_weights(DMASK, c, G2.D))
     hmc = HMC(G2, Hamiltonian([([gauge, DenseLogDet()], 1)]), tau, n_steps, integrator="omelyan")
+    qcd = QCDAction(G2, "bc", beta=BETA, kappa=KAPPA, bc=1.0, defect_mask=DMASK)
     gen = torch.Generator().manual_seed(seed)
     U = torch.eye(G2.N, dtype=torch.cdouble).expand(G2.link_shape(n_chains)).clone()
-    plaq, snaps, acc = [], [], []
+    plaq, sd, snaps, acc = [], [], [], []
     for i in range(n_therm + n_meas):
         U, a, _, st = hmc.trajectory(U, gen)
         if i >= n_therm:
             plaq.append(st["plaquette"].numpy())
+            sd.append(defect_action(qcd, U, c).numpy())
             acc.append(a.to(torch.float64).mean().item())
             if (i - n_therm) % every == every - 1:
                 snaps.append(U.clone())
-    return np.stack(plaq), snaps, float(np.mean(acc))
+    return np.stack(plaq), np.stack(sd), snaps, float(np.mean(acc))
 
 
 _CACHE = {}
@@ -147,7 +159,7 @@ _CACHE = {}
 def jarzynski_samples():
     """64 exact chains at c = 0.5: 40 trajectories of thermalisation, then 10 snapshots 3 apart."""
     if "U0" not in _CACHE:
-        _, snaps, acc = exact_sampler(0.5, 64, 40, 30, seed=101, every=3)
+        _, _, snaps, acc = exact_sampler(0.5, 64, 40, 30, seed=101, every=3)
         _CACHE["U0"] = torch.cat(snaps)
         _CACHE["chains"] = np.tile(np.arange(64), len(snaps))
         _CACHE["acc"] = acc
@@ -278,15 +290,18 @@ class JarzynskiTest(unittest.TestCase):
         state = o.schur_generator.get_state()
         U_end, rec = o.protocol(U0, cs, ct, self.K)
         W, Wg, WS = rec["work"].numpy(), rec["gauge"].numpy(), rec["schur"].numpy()
-        W_S, W_dag, S0 = (x.numpy() for x in dense_schur_works(o, U0, U_end, state))
+        W_S, W_dag, S0, det_ratio, a_min = (x.numpy() for x in dense_schur_works(o, U0, U_end, state, extra=True))
         self.assertLess(np.abs(W_S - WS).max(), 1e-8 * S0.max())
         ratio, ratio_err = chain_mean_error(np.exp(-W1), chains)
         lines = [f"samples {B} (64 chains x 10, exact sampler acceptance {_CACHE['acc']:.3f}); "
                  f"Z({self.C1})/Z({self.C0}) from K = 1: {ratio:.4f}({ratio_err:.4f}); Var W_gauge(K=1) "
                  f"{W1.var():.4f}, K={self.K}: Var W_gauge {Wg.var():.4f}, Var W_Schur {WS.var():.4f}, "
-                 f"<W_Schur> {WS.mean():.4f}"]
+                 f"<W_Schur> {WS.mean():.4f}; min eigenvalue of A^dag A below 1/2 in {np.mean(a_min < 0.5):.3f}"]
         m, e, z = self._z(W, W1, chains)
         lines.append(f"option 1: <e^-W> - <e^-W1> = {m:.4f}({e:.4f}), {z:.2f} sigma")
+        # the eta average done exactly: e^{-W_gauge} |det R(U_end)|^2 / |det R(U_0)|^2
+        md, ed, zd = self._z(Wg - np.log(det_ratio), W1, chains)
+        lines.append(f"option 1, eta average from dense det R: {md:.4f}({ed:.4f}), {zd:.2f} sigma")
         mutations = {"sign of the Schur term": Wg - WS, "R -> R^dag": Wg + W_dag, "eta^dag eta forgotten": W + S0}
         for name, Wm in mutations.items():
             mm, em, zm = self._z(Wm, W1, chains)
@@ -296,17 +311,28 @@ class JarzynskiTest(unittest.TestCase):
         U_c, rc = o.protocol(U0, cs, cs, self.K)
         Wc = rc["work"].numpy()
         self.assertEqual(np.abs(rc["gauge"].numpy()).max(), 0.0)
-        Wc_S, Wc_dag, Sc0 = (x.numpy() for x in dense_schur_works(o, U0, U_c, state))
+        Wc_S, Wc_dag, Sc0, ratio_c, amin_c = (x.numpy() for x in dense_schur_works(o, U0, U_c, state, extra=True))
         mc, ec = chain_mean_error(np.exp(-Wc), chains)
         lines.append(f"closed {self.C0} -> {self.C0}: <e^-W_Schur> = {mc:.4f}({ec:.4f}), {abs(mc - 1) / ec:.2f} sigma; "
-                     f"<W_Schur> {Wc.mean():.4f}, Var {Wc.var():.4f}")
+                     f"<W_Schur> {Wc.mean():.4f}, Var {Wc.var():.4f}; min eigenvalue of A^dag A below 1/2 in "
+                     f"{np.mean(amin_c < 0.5):.3f}")
+        mr, er = chain_mean_error(ratio_c, chains)
+        md, ed = chain_mean_error(np.exp(-Wc) - ratio_c, chains)
+        lines.append(f"closed, eta average from dense det R: <|det R_end|^2/|det R_0|^2> = {mr:.4f}({er:.4f}), "
+                     f"{abs(mr - 1) / er:.2f} sigma; eta noise <e^-W_Schur - ratio> = {md:.4f}({ed:.4f}), "
+                     f"{abs(md) / ed:.2f} sigma")
         for name, Wm in {"sign of the Schur term": -Wc, "R -> R^dag": Wc_dag, "eta^dag eta forgotten": Wc + Sc0}.items():
             mm, em = chain_mean_error(np.exp(-Wm), chains)
             lines.append(f"MUTATION option 1 closed, {name}: {mm:.4f}({em:.4f}), {abs(mm - 1) / max(em, 1e-300):.1f} sigma")
         print("\n" + "\n".join(lines))
         self.assertLess(z, 4.0, "\n".join(lines))
+        self.assertLess(zd, 4.0, "\n".join(lines))
         self.assertLess(abs(mc - 1.0), 4 * ec, "\n".join(lines))
+        self.assertLess(abs(mr - 1.0), 4 * er, "\n".join(lines))
         self.assertGreater(WS.var(), 1e-3)  # the Schur part is not empty
+        # the mutations the statistical checks must catch (sign of the Schur term, eta^dag eta forgotten)
+        self.assertGreater(self._z(Wg - WS, W1, chains)[2], 5.0, "\n".join(lines))
+        self.assertGreater(self._z(W + S0, W1, chains)[2], 5.0, "\n".join(lines))
 
     def test_option2(self):
         U0, chains = jarzynski_samples()
@@ -336,8 +362,10 @@ class DistributionTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         c = torch.tensor(LADDER, dtype=torch.float64).repeat_interleave(2 * cls.CHAINS)
-        plaq, _, acc = exact_sampler(c, c.numel(), 30, 100, seed=202)
-        cls.reference = [plaq[:, r * 2 * cls.CHAINS:(r + 1) * 2 * cls.CHAINS] for r in range(len(LADDER))]
+        plaq, sd, _, acc = exact_sampler(c, c.numel(), 30, 100, seed=202)
+        n = 2 * cls.CHAINS
+        cls.reference = {"P": [plaq[:, r * n:(r + 1) * n] for r in range(len(LADDER))],
+                         "S_D": [sd[:, r * n:(r + 1) * n] for r in range(len(LADDER))]}
         cls.reference_acc = acc
 
     #  [' .]   one seed per option, the reference has its own
@@ -348,18 +376,19 @@ class DistributionTest(unittest.TestCase):
         for _ in range(self.THERM + self.MEAS):
             o.step(gen)
         labels, plaq, _, _ = o.history_arrays(start=self.THERM)
+        values = {"P": plaq, "S_D": o.defect_action_array(start=self.THERM)}
         lines = [f"option {option}: {self.CHAINS} chains x {self.MEAS} steps after {self.THERM}; swap acceptance "
                  f"{['%.3f' % a for a in o.swap_acceptance]}; exact reference {2 * self.CHAINS} chains x 100 "
                  f"trajectories, acceptance {self.reference_acc:.3f}"]
         sig = []
         for r, c in enumerate(LADDER):
-            series = np.asarray(o.rung_series(plaq, labels, r))
-            m = series.mean(axis=0)
-            p, e = float(m.mean()), float(m.std(ddof=1) / math.sqrt(m.size))
-            mr = self.reference[r].mean(axis=0)
-            pr, er = float(mr.mean()), float(mr.std(ddof=1) / math.sqrt(mr.size))
-            sig.append(abs(p - pr) / math.hypot(e, er))
-            lines.append(f"  c={c}: <P> O-REX {p:.4f}({e:.4f}), exact {pr:.4f}({er:.4f}), {sig[-1]:.2f} sigma")
+            for name, v in values.items():
+                m = np.asarray(o.rung_series(v, labels, r)).mean(axis=0)
+                p, e = float(m.mean()), float(m.std(ddof=1) / math.sqrt(m.size))
+                mr = self.reference[name][r].mean(axis=0)
+                pr, er = float(mr.mean()), float(mr.std(ddof=1) / math.sqrt(mr.size))
+                sig.append(abs(p - pr) / math.hypot(e, er))
+                lines.append(f"  c={c}: <{name}> O-REX {p:.4f}({e:.4f}), exact {pr:.4f}({er:.4f}), {sig[-1]:.2f} sigma")
         print("\n" + "\n".join(lines))
         for s in sig:
             self.assertLess(s, 4.0, "\n".join(lines))
