@@ -44,6 +44,10 @@ Every number is labelled. **[measured]** means it comes from the jobs listed in 
   - Exact low-mode deflation: 2.35× fewer iterations with 64 modes at 8^4, but the modes change
     with U at every MD step, and at 16^4 the low modes are 16× denser.
   - Schwarz (SAP) with 4^4 blocks on one GPU: 2.5-3.4× more operator work than CG.
+- **Cheaper CG iterations (6 December, §8):** `--cg-kernel iter12_c3` (one library call per
+  iteration, 12-real links, one thread per site; opt-in) on top of the fast path gives 1.30× per
+  trajectory at 8^4 B16 and 1.12× at 16^4 B16 [measured]; an HMC run with the sibling variant
+  `fused12_c3` (same hop) reproduces the long-run plaquette (0.4σ) and ⟨e^{−ΔH}⟩ = 1 (0.9σ).
 
 ## 2. Method
 
@@ -614,3 +618,154 @@ Room, then: fewer bytes per hop (12-real links: −1/3 of the link traffic, ~−
 16^4), fewer linear-algebra passes (11 → 6 by folding the reductions and the r update into the
 hops), and one launch per iteration instead of 10 at small volume. Together at most ~1.4× per
 iteration at 16^4 B16 [estimate], more at 8^4 where the host bound goes.
+
+### 8.3 The candidates (`neoqcd.fermions.fused_cg`, opt-in)
+
+`FusedCGIteration` is a `lean_cg` step, like `FusedCGStep`, that runs a whole CG iteration in
+**one library call** (C launches the four hops and the linear algebra; per-sample sums are
+reduced on the device in a fixed order). It combines three independent choices:
+
+- **linear algebra** `iter` (split): the arithmetic of `FusedCGStep`, 11 field passes;
+  `fused`: p†Ap = |D̂p|² from the second hop, r −= αAp and |r|² in the epilogue of the fourth
+  hop (Ap never stored), then x and p in one pass: 6 field passes, 7 launches.
+- **links** full (`soa`, 18 reals) or `12`: rows 0 and 1 of each link matrix (12 reals, site
+  fastest); row 2 = det(M) · conj(row 0 × row 1) rebuilt in the kernel, det(M) = ±1 (the
+  antiperiodic time phase) stored as one int8 per site for the two time terms. The copy is
+  built per operator after a check in torch (rebuilt row within 1e-9 in complex128, 2e-5 in
+  complex64; otherwise full links with one RuntimeWarning).
+- **threads**: one per (site, colour) as in `fused.py`, or one per site (`_c3`).
+
+Selected by `FusedMDHamiltonian(..., cg_kernel=...)` / `main_hmc.py --cg-kernel` (needs
+`--md-kernels` with `cg`); `FusedCGStep` stays the fallback for any operator the step does not
+handle. The true residual, restarts and mixed-precision outer residuals still use the operator
+itself (full links), so every solve ends at the same true residual.
+
+Wall time per CG iteration in the loop (µs; B16; job 66391352, node lrdn1209; job 66390317 on
+lrdn2611 agrees within 2.5%, except the host-bound default step at 8^4 complex64, 277 µs there):
+
+| variant | linear algebra | links | threads | 8^4 c128 | 8^4 c64 | 16^4 c128 | 16^4 c64 |
+|---|---|---|---|---|---|---|---|
+| `step` (default) | FusedCGStep | full | colour | 322 | 291 | 3870 | 2013 |
+| `iter` | split | full | colour | 269 | 184 | 3903 | 2032 |
+| `fused` | fused | full | colour | 306 | 189 | 4485 | 2203 |
+| `iter12` | split | 12 | colour | 376 | 161 | 4656 | 1867 |
+| `fused12` | fused | 12 | colour | 370 | **156** | 4371 | 1749 |
+| `fused_c3` | fused | full | site | 271 | 227 | 3651 | 2043 |
+| `fused12_c3` | fused | 12 | site | **250** | 167 | **2896** | 1709 |
+| `iter12_c3` | split | 12 | site | 270 | 165 | 3094 | **1659** |
+| best speed-up | | | | 1.29× | 1.86× | 1.34× | 1.21× |
+
+At B1 (job 66390317) the gain is larger: 8^4 complex128 220 → 81 µs (`fused`, 2.7×),
+complex64 277 → 81 µs (`fused12_c3`, 3.4×).
+
+One hop alone (GPU, 16^4 B16, complex128 / complex64): full links 700 / 373 µs; 12-real, one
+thread per colour 920 / 340 µs; 12-real, one thread per site **516 / 277 µs** (0.82 / 0.77 of
+the copy bandwidth for the 12-real minimal traffic). With one thread per colour each thread
+must load both stored rows to rebuild its column of row 2, which doubles the cached link loads;
+one thread per site loads them once.
+
+What the measurements say:
+
+- **One call per iteration** removes the host bound: at 8^4 B16 complex64 the wall time per
+  iteration falls from 291 to 156-184 µs; the step's own wall time is within 4 µs of its GPU
+  time (`fused12`: 141 against 137 µs, against 269 / 178 µs for `FusedCGStep`).
+- **12-real links with one thread per site** are the main device-side gain: −26% (complex64)
+  and −26% (complex128) per hop at 16^4.
+- **The fused linear algebra does not pay** as built: its hop epilogues cost about as much as
+  the 5 passes it saves (16^4 complex64: `fused` 2203 against `iter` 2032 µs; with 12-real
+  site threads `iter12_c3` 1659 against `fused12_c3` 1709 µs). Replacing the shared-memory
+  block sum in those hops by per-warp partial sums (job 66391352) changed nothing (2203 against
+  2197 µs), so the shared memory is not the cause; this was reverted. In complex128 with
+  12-real site threads it does pay (2896 against 3094 µs).
+- Exactness: every variant is **rounding-class** against `FusedCGStep` (sums in another fixed
+  order; p†Ap computed as |D̂p|²; row 2 rebuilt to ~1 ulp). No precision is lowered.
+
+### 8.4 Trajectory [measured]
+
+The production path of §6 item 2 (`FusedMDHamiltonian`, `--md-kernels all`, mixed precision,
+zero guess, force tolerance 1e-7, τ = 1, 10 × 4 Omelyan), B16, the same start and seed for every
+variant; 2 rounds × (1 warm-up + 3 timed trajectories), interleaved; mean ± standard deviation
+of the 6 timed trajectories.
+
+| lattice | job | `step` (default) | `fused` | `fused12` | `fused12_c3` | `iter12_c3` |
+|---|---|---|---|---|---|---|
+| 8^4 | 66390317 | 1.067 ± 0.010 s | 0.856 ± 0.008 s | **0.819 ± 0.006 s** (1.30×) | 0.829 ± 0.006 s | |
+| 8^4 | 66391352 | 1.095 ± 0.006 s | | | 0.845 ± 0.006 s (1.30×) | 0.845 ± 0.004 s (1.30×) |
+| 16^4 | 66390317 | 8.10 ± 0.07 s | 8.71 ± 0.08 s | 7.62 ± 0.06 s | 7.42 ± 0.06 s (1.09×) | |
+| 16^4 | 66391352 | 8.13 ± 0.07 s | | | 7.41 ± 0.06 s (1.10×) | **7.25 ± 0.06 s** (1.12×) |
+
+The CG loop counts are identical (2690 at 8^4, 3160 at 16^4 per trajectory), all accept
+decisions are the same as with `step`, and |dH − dH(step)| ≤ 4e-6 at 8^4 and ≤ 5e-5 at 16^4:
+the rounding differences, carried through solves at tolerance 1e-7 (§5.3: that tolerance
+alone shifts dH by up to 3e-4 against production; dH rms 0.13 at 8^4).
+
+The trajectory gains are smaller than the iteration gains because in mixed precision part of
+each solve is the complex128 outer residual (full operator, not the step) and 7-11% of the
+trajectory is not CG.
+
+### 8.5 Exactness and HMC validation [measured]
+
+- **Tests** (`test/test_fermions_fused_cg.py`, CPU emulation and CUDA, jobs 66390317 and
+  66391352): the library hop (full and 12-real links, 1 and N colours per thread, both
+  parities, dagger, scale and add) against `HalfLatticeWilson.hop` (complex128 1e-14, 12-real
+  1e-13; complex64 1e-6 / 5e-6), the normal operator against the full-lattice even-odd reference
+  (1e-13), both time signs, batch 1 and 2-3, 4D and 2D, SU(3) and SU(2); one iteration of every
+  variant against the reference arithmetic; `lean_cg` and `mixed_precision_cg` with every variant
+  reach the same double true residual (< 1e-11 at tolerance 1e-12) with counts within one; a
+  sample's x, r, p and |r|^2 are bitwise those of the same sample alone (NaN batch-mate
+  included); declines, autograd refusal, trajectories and `main_hmc.py --cg-kernel` against the
+  default step.
+- **Mutations** (`MutationTest`): each mutant is built as its own library and must fail the
+  named comparison by > 1e-3 while the original passes at 1e-12. Third row with the wrong sign
+  and the time determinant ignored: the 12-real hop against `HalfLatticeWilson.hop` (the check
+  of `test_hop_matches_operator`, antiperiodic time); projector sign and reconstruction sign: the
+  full-link hop against it; β = 0 and the wrong sign of the fused r update: three CG iterations
+  against the torch iteration. All six fail as required.
+- **HMC** (job 66391352, `--cg-kernel fused12_c3`, the build with the per-warp sums of §8.3,
+  which differs from the kept code only in the order of the reductions): the long-run setup of
+  `job/debug_plaquette_8x8_fermions.sh`, VARIANT fast (zero guess, force tolerance 1e-7, mixed
+  precision), two processes of 16 chains from the two thermalised sources, seeds 52621 / 52622,
+  1000 s; cut 100; 32 chains × 584 trajectories:
+
+  | | this run | long run, doc/fermions.md §5b (fast row; plaquette: both settings combined) |
+  |---|---|---|
+  | plaquette | 0.566098, Gamma error 0.000087 (τ_int 9.8(1.2)), error from the 32 chain means 0.000103 | 0.566053(54) |
+  | ⟨e^{−ΔH}⟩ | 1.0009(10) | 0.9996(5) |
+  | acceptance | 0.9485(16) | 0.9482(9) |
+  | rms ΔH | 0.130 | 0.130 |
+
+  With the chain-means error (the honest one at this chain length, §5b: Gamma errors of
+  chains of a few hundred trajectories are 1.2-1.5× too small; here χ² of the chain means is
+  46.3 / 31) the plaquette differs from the reference by +0.000045(116), 0.4σ; ⟨e^{−ΔH}⟩ is 0.9σ
+  from 1. Two processes on one A100 ran 1.452 s per trajectory each, against 1.61 s with the
+  default step in the long run (1.11×).
+- Not run as one state: the kept code (the kernel tested in 66390317 plus the variant
+  `iter12_c3`, whose pieces, the split linear algebra and the 12-real site hop, were tested in
+  66391352). An HMC run of `iter12_c3` itself was not made (the `fused12_c3` run covers its hop).
+
+### 8.6 Recommendation
+
+- **Use `--cg-kernel iter12_c3`** (with `--md-kernels all`, as in production) at both sizes:
+  **1.30× per trajectory at 8^4 B16** (1.095 → 0.845 s) and **1.12× at 16^4 B16**
+  (8.13 → 7.25 s), same accept decisions, rounding-class differences. At 8^4 the variants with
+  12-real links are within 3% of each other (`fused12` 0.819 s on the other node); at 16^4
+  `iter12_c3` is the fastest measured (`fused12_c3` 7.41 s). The default stays `step`.
+- **Where the iteration stands now:** the hop with 12-real links runs at 0.77-0.82 of the copy
+  bandwidth at 16^4 B16 for its minimal traffic, the linear algebra (11 passes) at ~1.2 TB/s,
+  and at 8^4 the host bound is gone. What is left in the iteration at 16^4 complex64 (1659 µs):
+  4 hops ≈ 1200 µs, linear algebra ≈ 460 µs.
+- **What could still pay, not done:** making the fused linear algebra cost what it should
+  (−5 field passes, ≈ −200 µs per iteration at 16^4 complex64, ~1.1× more; the cause of its
+  slow hop epilogue is not found: not the shared memory); half-precision fields in the inner
+  solve (the outer complex128 residual keeps the true residual), the next factor on the
+  bandwidth bound.
+
+Reproduce (from a worktree with `reports/`):
+
+```
+sbatch --chdir=$PWD -J ferm-<tag>-cg job/debug_cg_kernels_fermions.sh --batches 16 \
+    --variants step iter fused iter12 fused12 fused_c3 fused12_c3 iter12_c3 \
+    --hop-variants soa soa12 soa12_c3 --traj-variants step iter12_c3
+VALIDATE=iter12_c3 BENCH=0 RUN_SECONDS=1450 SEED_A=52631 SEED_B=52632 \
+    sbatch --chdir=$PWD -J ferm-<tag>-val job/debug_cg_kernels_fermions.sh
+```
