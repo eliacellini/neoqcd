@@ -36,7 +36,10 @@ Options of the solves (defaults: as before): --precision mixed runs the Schur so
 HMC with complex64 inner CG and complex128 residuals at the same tolerances; --block-pf lambda puts
 the block pseudofermion on Lambda only (`defect_block.FastLambdaTwoFlavour`: same target on the
 active links, no D_rest solves, which are most of the block-update cost when the rest is most of
-the lattice).
+the lattice). --chunk n runs each protocol on n gauge fields at a time, one slice after the other
+with the same generator, and merges the results: every operator of the Schur term holds the links
+of its batch repeated K times, about 4 GB per gauge field at 16^4 with K = 8 (all 16 at once do not
+fit on a 64 GB A100).
 
 Noise-vector scan (`noise_vector_scan`): every disjoint group of m of the K noise fields of a gauge
 field (m a power of two dividing K) gives W^(m) = -log((1/m) sum_k exp(-W_Schur,k)), whose
@@ -135,6 +138,9 @@ def parse_args(argv=None):
     p.add_argument("--dense-max-dim", type=int, default=0,
                    help="skip the dense block determinant when the even-odd block dimension is larger (0: never)")
     p.add_argument("--dense-chunk", type=int, default=1, help="configurations per dense block determinant")
+    p.add_argument("--chunk", type=int, default=0,
+                   help="gauge fields (configuration copies) per protocol pass, the passes one after the other "
+                        "(memory; 0: all at once, the default)")
     p.add_argument("--n-boot", type=int, default=400)
     p.add_argument("--seed", type=int, default=2026)
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
@@ -147,6 +153,8 @@ def parse_args(argv=None):
         p.error("--noise must be >= 2 (the noise variance needs two fields)")
     if args.copies < 1 or args.updates_per_step < 1:
         p.error("--copies and --updates-per-step must be >= 1")
+    if args.chunk < 0:
+        p.error("--chunk must be >= 0")
     return args
 
 
@@ -338,6 +346,26 @@ def run_protocol(U0, geometry, blocks, n_step, ctx, generator, check_floor):
     return out
 
 
+def merge_protocols(parts):
+    """One `run_protocol` result from those of consecutive slices of the gauge fields (--chunk): arrays
+    concatenated, counts and times summed, the moved fraction weighted by slice size, last_* from the
+    last slice."""
+    if len(parts) == 1:
+        return parts[0]
+    sizes = [p["W_gauge"].shape[0] for p in parts]
+    out = {key: torch.cat([p[key] for p in parts], 0) for key in ("U_last", "W_gauge", "schur_path", "accepted", "dH")}
+    out["floor"] = None if parts[0]["floor"] is None else torch.cat([p["floor"] for p in parts], 0)
+    out["moved_inactive"] = sum(p["moved_inactive"] for p in parts)
+    out["moved_active_fraction"] = sum(s * p["moved_active_fraction"] for s, p in zip(sizes, parts)) / sum(sizes)
+    for name in ("times", "schur_stats", "block_stats"):
+        merged = {}
+        for p in parts:
+            for k, v in p[name].items():
+                merged[k] = v if k.startswith("last") else merged.get(k, 0) + v
+        out[name] = merged
+    return out
+
+
 # ---- statistics -----------------------------------------------------------------------------------
 def scan_groups(K):
     """Noise vectors per estimate in the scan: the powers of two that divide K."""
@@ -471,7 +499,9 @@ def measure_block(run, ctx, b, U0):
         t_run = time.time()
         try:
             gen = torch.Generator(device=dev).manual_seed(args.seed + 1000 * b + n_step)
-            res = run_protocol(U0, geometry, blocks, n_step, ctx, gen, check_floor=(i == 0))
+            size = args.chunk or U0.shape[0]
+            res = merge_protocols([run_protocol(U0[s:s + size], geometry, blocks, n_step, ctx, gen, check_floor=(i == 0))
+                                   for s in range(0, U0.shape[0], size)])
             sync(dev)
             t = time.time()
             L1 = None if L0 is None else restricted_log_det(res["U_last"], ctx["kappa"], geometry, sites,

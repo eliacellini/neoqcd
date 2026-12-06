@@ -2,8 +2,8 @@
 protocol, orex_neorex_fermions_plan.md step 1): the c-dependent links of the L_d = 2 defect against the
 6^4 / 4^4 block cores, the block-only HMC update (inactive links bitwise unchanged), end-to-end runs
 on a 2D 8x8 SU(3) toy ensemble (outputs and bookkeeping, not physics; the default options, and
---block-pf lambda --precision mixed --dense-max-dim), and the noise-vector scan statistics against
-direct numpy. CPU, complex128.
+--block-pf lambda --precision mixed --dense-max-dim --chunk), the merge of chunked protocol passes,
+and the noise-vector scan statistics against direct numpy. CPU, complex128.
 """
 
 import importlib.util
@@ -125,8 +125,8 @@ class MeasurementScriptTest(unittest.TestCase):
             MEAS.parse_args(["--n-steps", "1"])
 
     def test_end_to_end_2d_options(self):
-        """--block-pf lambda, --precision mixed, --dense-max-dim (dense determinant skipped) and the
-        noise-vector scan with K = 4."""
+        """--block-pf lambda, --precision mixed, --dense-max-dim (dense determinant skipped), --chunk 1
+        (two passes of one gauge field) and the noise-vector scan with K = 4."""
         with tempfile.TemporaryDirectory() as tmp:
             U = smooth(G2, 2, 48, scale=0.3)
             save_state(Path(tmp) / "ens" / "checkpoint", U, geometry=G2, beta=5.0, fermions="wilson",
@@ -135,7 +135,7 @@ class MeasurementScriptTest(unittest.TestCase):
             res = MEAS.main(["--config", str(Path(tmp) / "ens" / "checkpoint"), "--n-configs", "2", "--copies", "1",
                              "--block-sizes", "4", "--n-steps", "3", "--noise", "4", "--c-end", "0.5",
                              "--tau", "0.5", "--md-steps", "2", "--gauge-substeps", "2", "--margin", "1",
-                             "--block-pf", "lambda", "--precision", "mixed", "--dense-max-dim", "1",
+                             "--block-pf", "lambda", "--precision", "mixed", "--dense-max-dim", "1", "--chunk", "1",
                              "--n-boot", "20", "--device", "cpu", "--out", str(out)])
             info = res["blocks"]["4"]
             self.assertFalse(info["dense_block_determinant"])
@@ -152,7 +152,29 @@ class MeasurementScriptTest(unittest.TestCase):
             raw = np.load(out / "raw_b4_n3.npz")
             self.assertNotIn("L0", raw.files)
             self.assertEqual(raw["W_schur"].shape, (2, 1, 4))
+            self.assertEqual(raw["accepted"].shape, (2, 2))
+            self.assertTrue(np.all(np.isfinite(raw["W_schur"])))
             self.assertGreater(entry["block_stats"]["solves"], 0)
+            self.assertLess(entry["floor_max_abs"], 1e-6)
+
+    def test_merge_protocols(self):
+        def part(B, offset):
+            return {"U_last": torch.full((B, 2), float(offset)), "W_gauge": torch.arange(B) + offset,
+                    "schur_path": torch.ones(B, 3, 2) * offset, "accepted": torch.ones(B, 1),
+                    "dH": torch.zeros(B, 1), "floor": torch.zeros(B, 3), "moved_inactive": 0,
+                    "moved_active_fraction": 0.5 * offset, "times": {"schur": 1.0, "update": 2.0},
+                    "schur_stats": {"solves": 3, "last_iterations": offset},
+                    "block_stats": {"solves": 4, "cg_iterations": 10}}
+        res = MEAS.merge_protocols([part(1, 1), part(3, 2)])
+        self.assertEqual(res["W_gauge"].tolist(), [1, 2, 3, 4])
+        self.assertEqual(tuple(res["schur_path"].shape), (4, 3, 2))
+        self.assertEqual(tuple(res["floor"].shape), (4, 3))
+        self.assertAlmostEqual(res["moved_active_fraction"], (0.5 + 3 * 1.0) / 4)
+        self.assertEqual(res["times"], {"schur": 2.0, "update": 4.0})
+        self.assertEqual(res["schur_stats"], {"solves": 6, "last_iterations": 2})
+        self.assertEqual(res["block_stats"], {"solves": 8, "cg_iterations": 20})
+        single = part(2, 1)
+        self.assertIs(MEAS.merge_protocols([single]), single)
 
 
 class NoiseVectorScanTest(unittest.TestCase):
