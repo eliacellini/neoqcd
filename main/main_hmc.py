@@ -66,7 +66,10 @@ to rounding at any force tolerance, so a loose --force-tol keeps HMC exact and o
 the batched CG (`fast.lean_cg(freeze=True)`), so each chain's trajectory is that of the chain run
 alone, to rounding. The action (Metropolis) solves keep --action-tol and the last solution as their
 guess. Both options are in the resume key when given (older keys unchanged) and in run_meta.json
-("run"."force_solves").
+("run"."force_solves"). --solver rucg (with --precision mixed, same restrictions; default cg = the
+defect correction) runs every solve as complex64 CG with complex128 reliable updates
+(neoqcd.fermions.krylov.reliable_cg; doc/fermions_solver_profile.md, section 8); in the resume key
+and in "force_solves" when given.
 
 Cost columns. `cg_iter` is the sum over the solves of the trajectory of the largest per-replica
 CG iteration count (the reference and --fast double: one operator application each). With
@@ -224,6 +227,7 @@ from neoqcd.fermions.fused_hasenbusch import FusedMDHasenbuschHamiltonian  # noq
 from neoqcd.fermions.ddhmc import DDHMC, BlockDecomposition, DDHMCHamiltonian  # noqa: E402
 from neoqcd.fermions.fast_ddhmc import FastDDHMCHamiltonian  # noqa: E402
 from neoqcd.fermions.hasenbusch import HasenbuschHamiltonian  # noqa: E402
+from neoqcd.fermions.krylov import SOLVERS  # noqa: E402
 from neoqcd.fermions.lattice import Geometry  # noqa: E402
 from neoqcd.fermions.pseudofermion import TwoFlavourHamiltonian  # noqa: E402
 from neoqcd.fermions.rhmc import RootedStaggeredHamiltonian  # noqa: E402
@@ -338,6 +342,9 @@ def parse_args(argv=None) -> argparse.Namespace:
                    help="With --precision mixed: relative tolerance of the complex64 inner solves (default 1e-6).")
     p.add_argument("--max-outer", type=int, default=None,
                    help="With --precision mixed: maximum outer (defect-correction) steps per solve (default 30).")
+    p.add_argument("--solver", choices=SOLVERS, default=None,
+                   help="With --fast --precision mixed, Wilson plain HMC: cg (default: defect correction) or rucg "
+                        "(complex64 CG with complex128 reliable updates, neoqcd.fermions.krylov.reliable_cg).")
     add_force_solve_args(p)
     add_rhmc_args(p)
     p.add_argument("--on-unconverged", choices=("raise", "warn", "ignore"), default=None,
@@ -410,6 +417,8 @@ def force_solve_kwargs(args):
         kw["force_guess"] = args.force_guess
     if getattr(args, "force_tol", None) is not None:
         kw["force_tol"] = float(args.force_tol)
+    if getattr(args, "solver", None) not in (None, "cg"):  # main_hmc.py --solver (not in the other drivers)
+        kw["solver"] = args.solver
     return kw
 
 
@@ -417,8 +426,11 @@ def force_solve_info(fermion):
     """run_meta.json "run"."force_solves" of a Wilson fast term (None for other terms)."""
     if not isinstance(fermion, FastTwoFlavourWilson):
         return None
-    return {"guess": fermion.force_guess, "tol": fermion.force_tolerance, "freeze": fermion.freeze,
+    info = {"guess": fermion.force_guess, "tol": fermion.force_tolerance, "freeze": fermion.freeze,
             "action_tol": fermion.action_tol}
+    if getattr(fermion, "solver", "cg") != "cg":
+        info["solver"] = fermion.solver
+    return info
 
 
 RHMC_DEFAULTS = {"rhmc_n_pf": 1, "rhmc_action_approx_tol": 1e-12, "rhmc_force_approx_tol": 1e-7, "rhmc_margin": 0.01}
@@ -611,6 +623,10 @@ def validate_args(args):
         raise SystemExit("--resume and --overwrite exclude each other")
     validate_force_solves(args, "not with --kappa-heavy" if args.kappa_heavy is not None else
                           "not with --dd-blocks" if args.dd_blocks is not None else None)
+    if args.solver not in (None, "cg") and (args.fermions != "wilson" or args.precision != "mixed"
+                                            or args.kappa_heavy is not None or args.dd_blocks is not None):
+        raise SystemExit(f"--solver {args.solver} needs --fast --precision mixed with Wilson fermions "
+                         "(plain HMC: not with --kappa-heavy or --dd-blocks)")
     validate_start(args)
     validate_dd(args)
     validate_rhmc(args)
@@ -898,6 +914,8 @@ def solver_key(settings):
         key["force_guess"] = s["force_guess"]
     if s["force_tol"] is not None:
         key["force_tol"] = float(s["force_tol"])
+    if settings.get("solver") not in (None, "cg"):  # --solver rucg; absent from older keys
+        key["solver"] = settings["solver"]
     return key
 
 

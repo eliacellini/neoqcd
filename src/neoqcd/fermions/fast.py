@@ -101,6 +101,7 @@ import torch
 from neoqcd.fermions.algebra import project_hermitian_traceless
 from neoqcd.fermions.dirac import _kappa_tensor, gamma_matrices
 from neoqcd.fermions.hmc import Hamiltonian, WilsonGaugeAction
+from neoqcd.fermions.krylov import SOLVERS, reliable_cg
 from neoqcd.fermions.lattice import Geometry, fermion_boundary_links, parity
 from neoqcd.fermions.pseudofermion import TwoFlavourWilson, convergence_limit
 from neoqcd.fermions.solver import SolverResult, _norm2, _target
@@ -757,6 +758,13 @@ class FastTwoFlavourWilson(TwoFlavourWilson):
             its own (U, phi) alone (to rounding), so a per-configuration Metropolis step in a
             batch (HMC chains, REX replicas) is exact; with one configuration the freeze changes
             nothing (bitwise).
+        solver: "cg" (default: `lean_cg` with precision "double", `mixed_precision_cg` with
+            "mixed", as before) or "rucg" (needs precision "mixed": `krylov.reliable_cg`, CG with
+            complex64 iterations and complex128 reliable updates, converged on the complex128 true
+            residual; it always freezes converged samples). With "rucg" "cg_loop_iterations" counts
+            complex64 applications, "double_applications" the complex128 ones and
+            "outer_iterations" the update rounds.
+        reliable_delta: the `delta` of `reliable_cg` (default 0.1).
 
     Internally `phi` and `X` are half-lattice fields (`_phi_h`, `_X_h`); the attributes `phi`
     and `X` read/write full-lattice tensors (odd sites zero) for compatibility. `_solve(op, tol)`
@@ -777,11 +785,19 @@ class FastTwoFlavourWilson(TwoFlavourWilson):
     def __init__(self, kappa, geometry, time_sign=-1.0, even_odd=True, solver_tol=1e-10, action_tol=None,
                  max_iter=2000, reuse_guess=True, precision="double", check_every=10, inner_tol=1e-6,
                  max_outer=30, colour_product="auto", on_unconverged="raise", force_guess="last", force_tol=None,
-                 freeze=None):
+                 freeze=None, solver="cg", reliable_delta=0.1):
         if not even_odd:
             raise ValueError("FastTwoFlavourWilson is even-odd only")
         if precision not in ("double", "mixed"):
             raise ValueError(f"precision must be 'double' or 'mixed', got {precision!r}")
+        if solver not in SOLVERS:
+            raise ValueError(f"solver must be one of {SOLVERS}, got {solver!r}")
+        if solver == "rucg" and precision != "mixed":
+            raise ValueError("solver 'rucg' (complex64 iterations, complex128 reliable updates) needs precision 'mixed'")
+        if not 0.0 < float(reliable_delta) < 1.0:
+            raise ValueError(f"reliable_delta must be in (0, 1), got {reliable_delta!r}")
+        self.solver = solver
+        self.reliable_delta = float(reliable_delta)
         if force_guess not in FORCE_GUESSES:
             raise ValueError(f"force_guess must be one of {FORCE_GUESSES}, got {force_guess!r}")
         if force_tol is not None and not float(force_tol) > 0:
@@ -877,6 +893,12 @@ class FastTwoFlavourWilson(TwoFlavourWilson):
         if self.precision == "double":
             res = lean_cg(op.normal, self._phi_h, x0=x0, tol=tol, max_iter=self.max_iter,
                           check_every=self.check_every, info=info, step=step, freeze=self.freeze)
+        elif self.solver == "rucg":
+            res = reliable_cg(op.normal, self._low_precision(op).normal, self._phi_h, x0=x0, tol=tol,
+                              max_iter=self.max_iter, check_every=self.check_every, delta=self.reliable_delta,
+                              info=info, step=step)
+            self.stats["outer_iterations"] += info["updates"]
+            self.stats["double_applications"] += info["double_applications"]
         else:
             res = mixed_precision_cg(op, self._low_precision(op), self._phi_h, x0=x0, tol=tol,
                                      inner_tol=self.inner_tol, max_outer=self.max_outer, max_iter=self.max_iter,
