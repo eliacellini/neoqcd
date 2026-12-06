@@ -1,0 +1,304 @@
+"""Wall time of O-REX protocol attempts with fermions (doc/fermions.md section 5j, "Block updates on a
+sub-lattice" and the cost table there): the same batch of protocols, the same streams, under several
+variants of the O-REX options (e.g. --orex-block-lattice full / sub), with the works and decisions of
+every variant compared with the first one.
+
+Everything but the --bench-* options is a main_orex_fermions.py command line (physics, kernels, start
+configuration, ladder, chains, block, O-REX options), common to all variants; a variant adds its own
+driver options ("name=--opt value ..."). For each option in --bench-options and each variant, the run
+is built as the driver builds it (`main_orex_fermions.build_orex`: the same seeds and streams); the
+batch is the protocol replicas of one swap round of the driver at the start (--bench-parity: rung k
+up and rung k + 1 down for the pairs of that parity, every chain), and for each K in --bench-ks the
+protocol `FermionOREX.protocol` runs --bench-warmup + --bench-reps times on that same batch (the
+streams advance, identically for every variant). Reported per (option, K, variant):
+    wall seconds per repetition (synchronised), mean and sample standard deviation, per attempt (an
+    attempt is one pair of one chain: two protocol replicas, as in the driver's cost table);
+    the seconds of the block updates and of the Schur part (`FermionOREX.cost`), the rest;
+    solves (batched and per replica) and CG iterations of the block and Schur terms per attempt;
+    with --bench-profile, one more repetition with synchronised inclusive timers around the parts of
+    the attempt (profile keys below), per attempt;
+    against the first variant (same option and K, repetition by repetition): the largest |dW| per
+    replica, the number of replicas with another block or Schur acceptance count, and the largest
+    change of min(1, exp(-W_pair)).
+Profile keys (inclusive; nested ones are inside the block trajectory): protocol, W_gauge
+(bc_action_difference), schur (estimator start/action, Schur refresh/action), block_trajectory,
+gather_scatter (sub only), refresh, momenta, md_integrate, fermion_force (solves + bilinear),
+force_solves, force_bilinear, gauge_force, energy (action solve and kinetic energy), unitarize,
+plaquette_stat (the plaquette of DDHMC.trajectory, full only).
+Output: a table on stdout and --bench-out (JSON, written after every cell).
+
+Usage (one GPU; the driver options of the pilot, job/debug_orex_fermions.sh MODE=bench8 / bench16):
+    python main/bench_orex_fermions.py --device cuda <driver options> --bench-ks 1,4,8 --bench-options 1,2 \
+        --bench-variants "full=--orex-block-lattice full" "sub=--orex-block-lattice sub" --bench-out out.json
+"""
+
+from __future__ import annotations
+
+import argparse
+import functools
+import json
+import math
+import shlex
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+
+ROOT = Path(__file__).resolve().parents[1]
+for _p in (ROOT / "src", ROOT / "main"):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+
+import main_orex_fermions as drv  # noqa: E402
+
+import neoqcd.fermions.block_lattice as block_lattice_module  # noqa: E402
+import neoqcd.fermions.ddhmc as ddhmc_module  # noqa: E402
+import neoqcd.fermions.hmc as hmc_module  # noqa: E402
+import neoqcd.fermions.orex as orex_module  # noqa: E402
+
+
+def int_list(text):
+    return [int(x) for x in str(text).split(",") if x.strip()]
+
+
+def parse(argv=None):
+    p = argparse.ArgumentParser(description="Wall time of O-REX attempts (module doc).", add_help=True)
+    p.add_argument("--bench-variants", nargs="+", default=["full=--orex-block-lattice full", "sub=--orex-block-lattice sub"],
+                   help="name=driver options of each variant; the first is the reference of the comparisons.")
+    p.add_argument("--bench-ks", type=int_list, default=[1, 4, 8])
+    p.add_argument("--bench-options", type=int_list, default=[1, 2])
+    p.add_argument("--bench-reps", type=int, default=3)
+    p.add_argument("--bench-warmup", type=int, default=1)
+    p.add_argument("--bench-parity", choices=("even", "odd"), default="even")
+    p.add_argument("--bench-profile", action="store_true")
+    p.add_argument("--bench-minutes", type=float, default=0.0, help="Stop starting cells after this many minutes (0: off).")
+    p.add_argument("--bench-out", type=str, default=None)
+    bench, rest = p.parse_known_args(argv)
+    variants = []
+    for spec in bench.bench_variants:
+        name, _, opts = spec.partition("=")
+        variants.append((name.strip(), shlex.split(opts)))
+    return bench, rest, variants
+
+
+def sync(device):
+    if torch.device(device).type == "cuda":
+        torch.cuda.synchronize(device)
+
+
+# ---- the profile -------------------------------------------------------------------------------------
+class Profiler:
+    """Synchronised inclusive timers around (owner, attribute) callables, installed by `wrap` and removed
+    by `restore` (class attributes, module functions or instance attributes)."""
+
+    def __init__(self, device):
+        self.device = device
+        self.seconds, self.calls, self._saved = {}, {}, []
+
+    def _timed(self, fn, key):
+        dev, seconds, calls = self.device, self.seconds, self.calls
+
+        @functools.wraps(fn)
+        def timed(*a, **kw):
+            sync(dev)
+            t = time.perf_counter()
+            try:
+                return fn(*a, **kw)
+            finally:
+                sync(dev)
+                seconds[key] = seconds.get(key, 0.0) + time.perf_counter() - t
+                calls[key] = calls.get(key, 0) + 1
+        return timed
+
+    def wrap(self, owner, attr, key):
+        if not hasattr(owner, attr):
+            return
+        own = vars(owner).get(attr, None) if hasattr(owner, "__dict__") else None
+        if isinstance(owner, type):
+            # class: getattr gives the plain function (staticmethods too); inherited ones are shadowed
+            timed = self._timed(getattr(owner, attr), key)
+            setattr(owner, attr, staticmethod(timed) if isinstance(own, staticmethod) else timed)
+        else:
+            # module function, or an instance: the bound method (or the static function) is called as is
+            setattr(owner, attr, self._timed(getattr(owner, attr), key))
+        self._saved.append((owner, attr, own))
+
+    def restore(self):
+        for owner, attr, own in reversed(self._saved):
+            if own is None:
+                delattr(owner, attr)
+            else:
+                setattr(owner, attr, own)
+        self._saved = []
+
+
+def install_profile(prof, orex):
+    #   @_'-'   slow on purpose: a sync before and after every timed call
+    prof.wrap(orex_module, "bc_action_difference", "W_gauge")
+    for obj in (orex.estimator,):
+        prof.wrap(obj, "start", "schur")
+        prof.wrap(obj, "action", "schur")
+    if orex.option == 2:
+        prof.wrap(orex.schur, "refresh", "schur")
+        prof.wrap(orex.schur, "action", "schur")
+    prof.wrap(ddhmc_module.DDHMC, "trajectory", "block_trajectory")
+    prof.wrap(block_lattice_module.SubLatticeBlockHMC, "trajectory", "block_trajectory")
+    prof.wrap(block_lattice_module.BlockSubLattice, "gather_links", "gather_scatter")
+    prof.wrap(block_lattice_module.BlockSubLattice, "scatter_active", "gather_scatter")
+    prof.wrap(orex.block_term, "refresh", "refresh")
+    prof.wrap(ddhmc_module, "random_momenta", "momenta")
+    prof.wrap(block_lattice_module, "random_momenta", "momenta")
+    prof.wrap(hmc_module.HMC, "integrate", "md_integrate")
+    prof.wrap(orex.block_term, "force", "fermion_force")
+    prof.wrap(orex.block_term, "_solve", "solves")
+    prof.wrap(orex.block_term, "force_from_solution", "force_bilinear")
+    prof.wrap(hmc_module.WilsonGaugeAction, "force", "gauge_force")
+    prof.wrap(hmc_module.Hamiltonian, "energy_difference", "energy")
+    prof.wrap(ddhmc_module, "unitarize", "unitarize")
+    prof.wrap(block_lattice_module, "unitarize", "unitarize")
+    prof.wrap(ddhmc_module, "plaquette_fields", "plaquette_stat")
+
+
+# ---- one cell -----------------------------------------------------------------------------------------
+def round_batch(orex, parity):
+    """The protocol batch of `FermionOREX.orex_round` at the current labels: (U0, c_start, c_target, attempts)."""
+    C = orex.n_chains
+    chains = torch.arange(C)
+    pairs = list(range(0 if parity == "even" else 1, orex.n_rungs - 1, 2))
+    pos = orex._slot_of_rung()
+    ks = torch.tensor(pairs, dtype=torch.long)
+    lo = torch.stack([pos[k] * C + chains for k in pairs])
+    hi = torch.stack([pos[k + 1] * C + chains for k in pairs])
+    c_lo = orex.ladder[ks].view(-1, 1).expand(-1, C).reshape(-1)
+    c_hi = orex.ladder[ks + 1].view(-1, 1).expand(-1, C).reshape(-1)
+    index = torch.cat([lo.reshape(-1), hi.reshape(-1)]).to(orex.U.device)
+    U0 = orex.U.index_select(0, index).contiguous()
+    return U0, torch.cat([c_lo, c_hi]), torch.cat([c_hi, c_lo]), len(pairs) * C
+
+
+def counters(orex):
+    b, s = orex.block_term.stats, orex.schur.stats
+    return {"block_solves": b["solves"], "block_cg_iter": b["cg_iterations"], "schur_solves": s["solves"],
+            "schur_cg_iter": s["cg_iterations"], "block_s": orex.cost["block_seconds"],
+            "schur_s": orex.cost["schur_seconds"], "block_replica_solves": orex.cost["block_replica_solves"],
+            "schur_replica_solves": orex.cost["schur_replica_solves"]}
+
+
+def run_cell(orex, batch, K, reps, warmup, profile, device):
+    U0, cs, ct, attempts = batch
+    out = {"attempts": attempts, "replicas": int(U0.shape[0]), "wall": [], "records": []}
+    for r in range(warmup + reps):
+        c0 = counters(orex)
+        sync(device)
+        t = time.perf_counter()
+        _, rec = orex.protocol(U0, cs, ct, K)
+        sync(device)
+        wall = time.perf_counter() - t
+        if r < warmup:
+            continue
+        d = {k: v - c0[k] for k, v in counters(orex).items()}
+        out["wall"].append(wall)
+        out["records"].append({"work": rec["work"].detach().cpu().double().numpy(),
+                               "block_accepted": rec["block_accepted"].numpy(),
+                               "schur_accepted": rec["schur_accepted"].numpy(), "counts": d})
+    w = np.array(out["wall"])
+    n = max(len(w), 1)
+    tot = {k: sum(r["counts"][k] for r in out["records"]) / n for k in out["records"][0]["counts"]} if out["records"] else {}
+    out["summary"] = {
+        "wall_mean": float(w.mean()), "wall_std": float(w.std(ddof=1)) if w.size > 1 else float("nan"),
+        "per_attempt": float(w.mean() / attempts),
+        "per_attempt_std": float(w.std(ddof=1) / attempts) if w.size > 1 else float("nan"),
+        "block_per_attempt": tot.get("block_s", 0.0) / attempts, "schur_per_attempt": tot.get("schur_s", 0.0) / attempts,
+        "rest_per_attempt": float(w.mean() / attempts) - (tot.get("block_s", 0.0) + tot.get("schur_s", 0.0)) / attempts,
+        "block_solves_per_attempt": tot.get("block_solves", 0) / attempts,
+        "block_cg_iter_per_attempt": tot.get("block_cg_iter", 0) / attempts,
+        "schur_solves_per_attempt": tot.get("schur_solves", 0) / attempts,
+        "schur_cg_iter_per_attempt": tot.get("schur_cg_iter", 0) / attempts,
+        "block_replica_solves_per_attempt": tot.get("block_replica_solves", 0) / attempts,
+        "schur_replica_solves_per_attempt": tot.get("schur_replica_solves", 0) / attempts}
+    if profile:
+        prof = Profiler(device)
+        install_profile(prof, orex)
+        try:
+            sync(device)
+            t = time.perf_counter()
+            orex.protocol(U0, cs, ct, K)
+            sync(device)
+            prof.seconds["protocol"] = time.perf_counter() - t
+        finally:
+            prof.restore()
+        out["profile"] = {k: v / attempts for k, v in sorted(prof.seconds.items())}
+        out["profile_calls"] = dict(sorted(prof.calls.items()))
+    return out
+
+
+def compare(ref, other):
+    """Repetition by repetition against the reference variant (module doc)."""
+    dW, d_block, d_schur, d_p, n = 0.0, 0, 0, 0.0, 0
+    for a, b in zip(ref["records"], other["records"]):
+        dW = max(dW, float(np.abs(a["work"] - b["work"]).max()))
+        d_block += int((a["block_accepted"] != b["block_accepted"]).sum())
+        d_schur += int((a["schur_accepted"] != b["schur_accepted"]).sum())
+        h = a["work"].size // 2
+        pa = np.minimum(1.0, np.exp(-(a["work"][:h] + a["work"][h:])))
+        pb = np.minimum(1.0, np.exp(-(b["work"][:h] + b["work"][h:])))
+        d_p = max(d_p, float(np.abs(pa - pb).max()))
+        n += a["work"].size
+    return {"max_abs_dW": dW, "replicas_block_acc_differ": d_block, "replicas_schur_acc_differ": d_schur,
+            "max_abs_d_min1_exp_minus_W_pair": d_p, "replicas_compared": n}
+
+
+def mean_W(cell):
+    W = np.concatenate([r["work"] for r in cell["records"]]) if cell["records"] else np.zeros(1)
+    return float(W.mean()), float(W.std(ddof=1) / math.sqrt(W.size)) if W.size > 1 else float("nan")
+
+
+def main(argv=None):
+    bench, rest, variants = parse(argv)
+    t_start = time.time()
+    results = {"argv": sys.argv[1:] if argv is None else list(argv), "variants": [n for n, _ in variants], "cells": []}
+    out_path = Path(bench.bench_out) if bench.bench_out else None
+    if out_path is not None:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+    device = None
+    for option in bench.bench_options:
+        for K in bench.bench_ks:
+            cells = {}
+            for name, extra in variants:
+                if bench.bench_minutes and time.time() - t_start > 60.0 * bench.bench_minutes:
+                    print(f"=== time budget reached, skipping option {option} K {K} {name}", flush=True)
+                    continue
+                args = drv.parse_args(rest + ["--option", str(option)] + extra)
+                device = drv.choose_device(args.device)
+                orex, _, info = drv.build_orex(args, device)
+                batch = round_batch(orex, bench.bench_parity)
+                cell = run_cell(orex, batch, K, bench.bench_reps, bench.bench_warmup, bench.bench_profile, device)
+                cell.update(option=option, K=K, variant=name, block=info["block"],
+                            W_mean=mean_W(cell))
+                if name != variants[0][0] and variants[0][0] in cells:
+                    cell["vs_reference"] = compare(cells[variants[0][0]], cell)
+                cells[name] = cell
+                s = cell["summary"]
+                print(f"option {option} K {K} {name:>12s}: {s['per_attempt']:.4f} +- {s['per_attempt_std']:.4f} s/attempt "
+                      f"({len(cell['wall'])} reps x {cell['attempts']} attempts, {cell['replicas']} replicas); block "
+                      f"{s['block_per_attempt']:.4f} s, Schur {s['schur_per_attempt']:.4f} s, rest {s['rest_per_attempt']:.4f} s; "
+                      f"solves/attempt block {s['block_solves_per_attempt']:.2f} ({s['block_cg_iter_per_attempt']:.0f} it) "
+                      f"Schur {s['schur_solves_per_attempt']:.2f} ({s['schur_cg_iter_per_attempt']:.0f} it); "
+                      f"<W> {cell['W_mean'][0]:.4f}({cell['W_mean'][1]:.4f})"
+                      + (f"; vs {variants[0][0]}: {cell['vs_reference']}" if "vs_reference" in cell else ""), flush=True)
+                if "profile" in cell:
+                    print("    profile (s/attempt): " + ", ".join(f"{k} {v:.4f}" for k, v in cell["profile"].items()), flush=True)
+                results["cells"].append({k: v for k, v in cell.items() if k != "records"})
+                if out_path is not None:
+                    out_path.write_text(json.dumps(results, indent=1, default=float))
+                del orex, batch
+                if device is not None and torch.device(device).type == "cuda":
+                    torch.cuda.empty_cache()
+    print(f"=== bench done in {time.time() - t_start:.0f} s", flush=True)
+    return results
+
+
+if __name__ == "__main__":
+    main()

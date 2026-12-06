@@ -275,20 +275,11 @@ def summarize(orex, rows, attempts, therm):
     return summary
 
 
-def main(argv=None):
-    t_start = time.time()
-    args = parse_args(argv)
-    device = choose_device(args.device)
+def build_orex(args, device):
+    """The run's streams, start links, block and `FermionOREX`, in this order (the run is a function of
+    the arguments; also used by bench_orex_fermions.py). Returns (orex, generator, info) with info:
+    B, n_rungs, source, block, fused_kernel, md_kernels."""
     geometry = Geometry(args.D, args.T, args.L, args.N)
-    out = Path(args.out) if args.out else ROOT / "output" / "orex_fermions" / default_name(args)
-    out.mkdir(parents=True, exist_ok=True)
-    paths = {name: out / name for name in ("steps.csv", "attempts.npz", "replica_history.npz", "run_meta.json")}
-    previous = [p for p in paths.values() if p.exists()]
-    if previous and not args.overwrite:
-        raise SystemExit(f"{out} holds a previous run ({[p.name for p in previous]}): use --overwrite or another --out")
-    for p in previous:
-        p.unlink()
-
     # [:·:]  five streams of one seed: run, global, swap, protocol, Schur
     generator = torch.Generator(device=device).manual_seed(derived_seed(args.seed, 0, STREAM_RUN))
     swap_generator = torch.Generator().manual_seed(derived_seed(args.seed, 0, STREAM_SWAP))
@@ -326,9 +317,28 @@ def main(argv=None):
     block_info["block_lattice"] = args.orex_block_lattice
     if orex.sub is not None:
         block_info["sub_lattice"] = orex.sub.describe()
+    return orex, generator, {"B": B, "n_rungs": n_rungs, "source": source, "block": block_info,
+                             "fused_kernel": fused_info, "md_kernels": md_info}
+
+
+def main(argv=None):
+    t_start = time.time()
+    args = parse_args(argv)
+    device = choose_device(args.device)
+    out = Path(args.out) if args.out else ROOT / "output" / "orex_fermions" / default_name(args)
+    out.mkdir(parents=True, exist_ok=True)
+    paths = {name: out / name for name in ("steps.csv", "attempts.npz", "replica_history.npz", "run_meta.json")}
+    previous = [p for p in paths.values() if p.exists()]
+    if previous and not args.overwrite:
+        raise SystemExit(f"{out} holds a previous run ({[p.name for p in previous]}): use --overwrite or another --out")
+    for p in previous:
+        p.unlink()
+
+    orex, generator, built = build_orex(args, device)
+    geometry, block_info, fused_info = orex.geometry, built["block"], built["fused_kernel"]
     info = run_info("main/main_orex_fermions.py", argv, device, args)
-    info.update(lattice=list(geometry.lattice), start_source=source, B=B, n_rungs=n_rungs, block=block_info,
-                fused_kernel=fused_info, md_kernels=md_info)
+    info.update(lattice=list(geometry.lattice), start_source=built["source"], B=built["B"], n_rungs=built["n_rungs"],
+                block=block_info, fused_kernel=fused_info, md_kernels=built["md_kernels"])
     note = fused_kernel_log_line(fused_info)
     if note is not None:
         print(note[0], file=sys.stderr if note[1] else sys.stdout, flush=True)

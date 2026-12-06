@@ -30,7 +30,14 @@
 #            margin 3: the 2^4 core of 32 links around the defect, doc section 5h);
 #   pilot16  16^4, LADDER16 x 8 chains from the 16 thermalised chains (trajectory 301), swaps every
 #            step (even_odd), THERM16 plain steps, then KS16: option 1 on GPU 0, option 2 on GPU 1;
-#            the 10^4 block at margin 4 (768 active links, all 104 c-dependent links).
+#            the 10^4 block at margin 4 (768 active links, all 104 c-dependent links);
+#   bench8, bench16  main/bench_orex_fermions.py on one GPU with the settings of pilot8 (start fast/a, seed
+#            11) / pilot16 (seed 21): the protocols of one swap round at the start, options
+#            BENCH_OPTIONS (1,2), K in BENCH_KS (1,4,8), BENCH_REPS (3) repetitions and one profiled,
+#            for each variant of BENCH_VARIANTS ('|'-separated "name=driver options"; default full and
+#            sub block lattice); new cells start until BENCH_MINUTES (default: the job's deadline).
+# BLOCK_LATTICE (full) is --orex-block-lattice of the pilots; GPU_B (1) is the GPU of their second
+# run (0 on a one-GPU job: both runs share it).
 # Each run writes OUT/<run>/ (driver outputs) and OUT/<run>.log; a table of the summaries at the end.
 # Usage: sbatch --chdir=<worktree> -J ferm-<tag>-orex job/debug_tests_fermions.sh <units> -- \
 #            env MODE=pilot8 bash job/debug_orex_fermions.sh
@@ -64,10 +71,14 @@ LADDER8="${LADDER8:-0.6195381147564702,0.7117479450842094,0.8032176435797718,0.8
 LADDER16="${LADDER16:-0.898691024923705,1.0}"
 CHAINS8="${CHAINS8:-8}" THERM8="${THERM8:-30}" KS8="${KS8:-1,2,4,8}" BLOCK8="${BLOCK8:-6}" MARGIN8="${MARGIN8:-3}"
 THERM16="${THERM16:-8}" KS16="${KS16:-1,4}"
+BLOCK_LATTICE="${BLOCK_LATTICE:-full}" GPU_B="${GPU_B:-1}"
+BENCH_VARIANTS="${BENCH_VARIANTS:-full=--orex-block-lattice full|sub=--orex-block-lattice sub}"
+BENCH_OPTIONS="${BENCH_OPTIONS:-1,2}" BENCH_KS="${BENCH_KS:-1,4,8}" BENCH_REPS="${BENCH_REPS:-3}"
 SUMMARY_S=45
 
 FAST=(--fast --kernel cuda --md-kernels all --force-guess zero --force-tol 1e-7 --precision mixed)
-OREX=(--orex-kernel cuda --orex-precision mixed --block-tau 1.0 --block-md-steps 3 --block-gauge-substeps 4)
+OREX=(--orex-kernel cuda --orex-precision mixed --block-tau 1.0 --block-md-steps 3 --block-gauge-substeps 4
+      --orex-block-lattice "$BLOCK_LATTICE")
 PHYS=(--D 4 --N 3 --beta 5.6 --fermions wilson --kappa 0.153 --time-sign -1 --defect-shape cube --defect-size 2
       --tau 1.0 --n-gauge-substeps 4 --integrator omelyan --periodic-translation --steps 1000000 --log-every 10)
 P8=("${PHYS[@]}" --T 8 --L 8 --n-steps 8 --time-slice 4 --space-slice 3)
@@ -111,7 +122,7 @@ case "$MODE" in
     common=("${P8[@]}" "${FAST[@]}" "${OREX[@]}" --ladder "$LADDER8" --n-chains "$CHAINS8" --therm "$THERM8"
             --orex-steps "$KS8" --block-size "$BLOCK8" --margin "$MARGIN8" --swap-parity alternating --start-repeat)
     run 0 p8_o1 "$m" "${common[@]}" --option 1 --start-config "$START8A" --seed 11
-    run 1 p8_o2 "$m" "${common[@]}" --option 2 --start-config "$START8B" --seed 12
+    run "$GPU_B" p8_o2 "$m" "${common[@]}" --option 2 --start-config "$START8B" --seed 12
     finish p8_o1 p8_o2
     NAMES=(p8_o1 p8_o2) ;;
   pilot16)
@@ -120,9 +131,25 @@ case "$MODE" in
             --orex-steps "$KS16" --block-size 10 --margin 4 --swap-parity even_odd --start-config "$START16"
             --save-every 2)
     run 0 p16_o1 "$m" "${common[@]}" --option 1 --seed 21
-    run 1 p16_o2 "$m" "${common[@]}" --option 2 --seed 22
+    run "$GPU_B" p16_o2 "$m" "${common[@]}" --option 2 --seed 22
     finish p16_o1 p16_o2
     NAMES=(p16_o1 p16_o2) ;;
+  bench8|bench16)
+    if [[ "$MODE" == bench8 ]]; then
+      common=("${P8[@]}" "${FAST[@]}" "${OREX[@]}" --ladder "$LADDER8" --n-chains "$CHAINS8" --block-size "$BLOCK8"
+              --margin "$MARGIN8" --swap-parity alternating --start-config "$START8A" --start-repeat --seed 11)
+    else
+      common=("${P16[@]}" "${FAST[@]}" "${OREX[@]}" --ladder "$LADDER16" --n-chains 8 --block-size 10 --margin 4
+              --swap-parity even_odd --start-config "$START16" --seed 21)
+    fi
+    IFS='|' read -r -a variants <<< "$BENCH_VARIANTS"
+    m="${BENCH_MINUTES:-$(minutes_left 1)}"
+    echo "=== $(date -Is) ${MODE} (new cells for ${m} min): options ${BENCH_OPTIONS}, K ${BENCH_KS}, ${BENCH_REPS} reps, variants: ${variants[*]}"
+    timeout -s TERM "$(( DEADLINE - $(date +%s) ))" python main/bench_orex_fermions.py --device cuda "${common[@]}" \
+      --bench-options "$BENCH_OPTIONS" --bench-ks "$BENCH_KS" --bench-reps "$BENCH_REPS" --bench-profile \
+      --bench-minutes "$m" --bench-out "$OUT/${MODE}.json" --bench-variants "${variants[@]}"
+    echo "=== $(date -Is) ${MODE} exit $?: $OUT/${MODE}.json"
+    exit 0 ;;
   *) echo "unknown MODE ${MODE}"; exit 2 ;;
 esac
 
