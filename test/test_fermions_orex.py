@@ -51,6 +51,9 @@ sites of the rest, R has dimension 48, so every determinant can be taken densely
    and defect action S_D = dS/dc on every rung within 4 sigma (errors from the spread of the chain
    means), swaps accepted.
 6. The driver end to end (outputs, the K cycle, the records).
+3-5 run again with the block updates on the sub-lattice (`block_lattice="sub"`, classes *SubTest; the
+4 x 4 lattice is the whole sub-lattice here, so this checks the code path; the cut itself is tested in
+test_fermions_orex_sublattice). The statistical part of 4b only calls the Schur step and is not repeated.
 
 The exact-determinant sampler is HMC with the gauge force only and -log det(D^dag D) (dense) in the
 Hamiltonian: the molecular dynamics stays reversible and volume preserving, so the Metropolis step
@@ -257,6 +260,7 @@ class ZeroStepIsREXTest(unittest.TestCase):
 
 # ---- 3. protocol structure ----------------------------------------------------------------------------
 class ProtocolStructureTest(unittest.TestCase):
+    LATTICE = "full"
 
     def setUp(self):
         self.U0 = smooth(4, 61)
@@ -264,7 +268,7 @@ class ProtocolStructureTest(unittest.TestCase):
         self.ct = torch.tensor([0.5, 1.0, 0.5, 0.0], dtype=torch.float64)
 
     def test_option2_all_accepted_is_option1_path(self):
-        o1, o2 = make_orex(option=1), make_orex(option=2)
+        o1, o2 = make_orex(option=1, block_lattice=self.LATTICE), make_orex(option=2, block_lattice=self.LATTICE)
         o2.force_schur_accept = True
         U1, r1 = o1.protocol(self.U0, self.cs, self.ct, 4)
         U2, r2 = o2.protocol(self.U0, self.cs, self.ct, 4)
@@ -281,7 +285,7 @@ class ProtocolStructureTest(unittest.TestCase):
         self.assertTrue(torch.equal(U1[:, ~act], self.U0[:, ~act]))
         self.assertFalse(torch.equal(U1[:, act], self.U0[:, act]))
         # option 2 with the real Schur step: W = W_gauge, kept moves <= accepted block moves
-        o3 = make_orex(option=2)
+        o3 = make_orex(option=2, block_lattice=self.LATTICE)
         U3, r3 = o3.protocol(self.U0, self.cs, self.ct, 4)
         self.assertTrue(torch.equal(r3["work"], r3["gauge"]))
         self.assertTrue(bool((r3["schur_accepted"] <= r3["block_accepted"]).all()))
@@ -289,7 +293,7 @@ class ProtocolStructureTest(unittest.TestCase):
         print(f"\noption 2: block accepted {r3['block_accepted'].tolist()}, kept {r3['schur_accepted'].tolist()}")
 
     def test_closed_protocol_and_dense_schur_work(self):
-        o1 = make_orex(option=1)
+        o1 = make_orex(option=1, block_lattice=self.LATTICE)
         _, rc = o1.protocol(self.U0, self.cs, self.cs, 4)
         self.assertTrue(bool((rc["gauge"] == 0).all()))
         self.assertTrue(torch.equal(rc["work"], rc["schur"]))
@@ -304,7 +308,7 @@ class ProtocolStructureTest(unittest.TestCase):
         print(f"\nW_Schur {r1['schur'].tolist()} (dense {W_S.tolist()}), R^dag variant {W_dag.tolist()}")
 
     def test_option2_floor(self):
-        o2 = make_orex(option=2)
+        o2 = make_orex(option=2, block_lattice=self.LATTICE)
         o2.schur.refresh(self.U0, torch.Generator().manual_seed(3))
         S = o2.schur.action(self.U0)
         self.assertLess((S - o2.schur._refresh_action).abs().max().item(), 1e-9 * S.max().item())
@@ -313,6 +317,7 @@ class ProtocolStructureTest(unittest.TestCase):
 # ---- 4. Jarzynski --------------------------------------------------------------------------------------
 class JarzynskiTest(unittest.TestCase):
     C0, C1, K = 0.5, 0.7, 4
+    LATTICE = "full"
 
     def _z(self, x, ref, chains):
         m, e = chain_mean_error(np.exp(-x) - np.exp(-ref), chains)
@@ -322,7 +327,7 @@ class JarzynskiTest(unittest.TestCase):
         U0, chains = jarzynski_samples()
         B = U0.shape[0]
         cs, ct = torch.full((B,), self.C0, dtype=torch.float64), torch.full((B,), self.C1, dtype=torch.float64)
-        o = make_orex(option=1, protocol_seed=31, schur_seed=32)
+        o = make_orex(option=1, protocol_seed=31, schur_seed=32, block_lattice=self.LATTICE)
         W1 = bc_action_difference(o.qcd, U0, cs, ct).numpy()
         state = o.schur_generator.get_state()
         U_end, rec = o.protocol(U0, cs, ct, self.K)
@@ -379,7 +384,7 @@ class JarzynskiTest(unittest.TestCase):
         U0, chains = jarzynski_samples()
         B = U0.shape[0]
         cs, ct = torch.full((B,), self.C0, dtype=torch.float64), torch.full((B,), self.C1, dtype=torch.float64)
-        o = make_orex(option=2, protocol_seed=41, schur_seed=42)
+        o = make_orex(option=2, protocol_seed=41, schur_seed=42, block_lattice=self.LATTICE)
         W1 = bc_action_difference(o.qcd, U0, cs, ct).numpy()
         _, rec = o.protocol(U0, cs, ct, self.K)
         W = rec["work"].numpy()
@@ -406,14 +411,14 @@ def hot(batch, seed, scale=3.0):
     return expi(scale * random_algebra(G2.link_shape(batch), torch.Generator().manual_seed(seed)))
 
 
-def make_hot_orex(schur_seed, protocol_seed=77):
+def make_hot_orex(schur_seed, protocol_seed=77, block_lattice="full"):
     """Option 2 at beta 1, kappa 0.22 with the block of `make_blocks` (margin 1, 12 active links)."""
     return FermionOREX(G2, BETA_HOT, KAPPA_HOT, DMASK, LADDER, make_blocks(), protocol_steps=4, option=2,
                        block_tau=0.5, block_md_steps=4, block_gauge_substeps=2, block_tol=1e-12, schur_tol=1e-12,
                        protocol_generator=torch.Generator().manual_seed(protocol_seed),
                        schur_generator=torch.Generator().manual_seed(schur_seed), n_chains=1, tau=1.0,
                        n_steps=2, n_gauge_substeps=3, swap_parity="alternating",
-                       swap_generator=torch.Generator().manual_seed(5))
+                       swap_generator=torch.Generator().manual_seed(5), block_lattice=block_lattice)
 
 
 def eta_on_P(term, blocks, U, generator):
@@ -484,6 +489,15 @@ class RecordingDDHMC(orex_module.DDHMC):
         return out
 
 
+class RecordingSubHMC(orex_module.SubLatticeBlockHMC):
+    """The same spy on the block HMC of `block_lattice="sub"` (into `RecordingDDHMC.proposals`)."""
+
+    def trajectory(self, U, generator=None):
+        out = super().trajectory(U, generator)
+        RecordingDDHMC.proposals.append((out[0].clone(), out[1].clone()))
+        return out
+
+
 def schur_step_check(o, U, c):
     """One option-2 `update` of o at the couplings c, with spies on the Schur term and the block HMC,
     against the dense expectation from the same random numbers (class doc of SchurStepTest).
@@ -507,7 +521,8 @@ def schur_step_check(o, U, c):
     state = {"block_accepted": [], "schur_accepted": [], "dH": [], "force": False}
     RecordingDDHMC.proposals = []
     try:
-        with mock.patch.object(orex_module, "DDHMC", RecordingDDHMC):
+        with mock.patch.object(orex_module, "DDHMC", RecordingDDHMC), \
+                mock.patch.object(orex_module, "SubLatticeBlockHMC", RecordingSubHMC):
             U_out = o.update(U, c, state)
     finally:
         del term.refresh, term.action
@@ -573,13 +588,14 @@ def balance(pf, pr, rho, n):
 
 class SchurStepTest(unittest.TestCase):
     B, SEEDS, N = 16, 40, 8192
+    LATTICE = "full"
 
     def test_deterministic(self):
         U = hot(self.B, 71)
         c = torch.full((self.B,), 0.5, dtype=torch.float64)
         found = None
         for s in range(self.SEEDS):
-            failures, cases, info = schur_step_check(make_hot_orex(1000 + s), U, c)
+            failures, cases, info = schur_step_check(make_hot_orex(1000 + s, block_lattice=self.LATTICE), U, c)
             if cases["block accepted, Schur rejected"] and cases["both accepted"]:
                 found = 1000 + s
                 break
@@ -589,7 +605,8 @@ class SchurStepTest(unittest.TestCase):
         self.assertIsNotNone(found, "\n".join(lines))
         caught = {}
         for variant in VARIANTS[1:]:
-            caught[variant], _, _ = schur_step_check(inject(make_hot_orex(found), variant), U, c)
+            caught[variant], _, _ = schur_step_check(inject(make_hot_orex(found, block_lattice=self.LATTICE), variant),
+                                                     U, c)
             lines.append(("MUTATION " if variant.startswith("mutant") else "") + f"deterministic, {variant}: "
                          + ("caught by: " + "; ".join(caught[variant]) if caught[variant] else "passes"))
         print("\n" + "\n".join(lines))
@@ -672,6 +689,7 @@ class SchurStepTest(unittest.TestCase):
 # ---- 5. distribution -----------------------------------------------------------------------------------
 class DistributionTest(unittest.TestCase):
     THERM, MEAS, CHAINS = 15, 80, 16
+    LATTICE = "full"
 
     @classmethod
     def setUpClass(cls):
@@ -685,7 +703,7 @@ class DistributionTest(unittest.TestCase):
     #  [' .]   one seed per option, the reference has its own
     def _run(self, option, seed):
         o = make_orex(option=option, K=3, n_chains=self.CHAINS, swap_seed=seed, protocol_seed=seed + 1,
-                      schur_seed=seed + 2, periodic_translation=True)
+                      schur_seed=seed + 2, periodic_translation=True, block_lattice=self.LATTICE)
         gen = torch.Generator().manual_seed(seed + 3)
         for _ in range(self.THERM + self.MEAS):
             o.step(gen)
@@ -715,6 +733,24 @@ class DistributionTest(unittest.TestCase):
 
     def test_option2(self):
         self._run(2, 400)
+
+
+# ---- 3-5 with the block updates on the sub-lattice --------------------------------------------------------
+class ProtocolStructureSubTest(ProtocolStructureTest):
+    LATTICE = "sub"
+
+
+class JarzynskiSubTest(JarzynskiTest):
+    LATTICE = "sub"
+
+
+class SchurStepSubTest(SchurStepTest):
+    LATTICE = "sub"
+    test_acceptance_statistics = None  # Schur step only: nothing of the block updates
+
+
+class DistributionSubTest(DistributionTest):
+    LATTICE = "sub"
 
 
 # ---- 6. the driver ---------------------------------------------------------------------------------------

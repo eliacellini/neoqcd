@@ -113,6 +113,11 @@ def parse_args(argv=None):
                    help="Block and Schur solves: double, or complex64 inner CG with complex128 residuals.")
     g.add_argument("--orex-kernel", choices=KERNEL_CHOICES, default="off",
                    help="Hop of the block and Schur terms: off (the fast torch operator) or a fused kernel.")
+    g.add_argument("--orex-block-lattice", choices=("full", "sub"), default="full",
+                   help="Where the block-only updates run: full (default: whole-lattice operators with masks) or "
+                        "sub (the region around the block gathered into a lattice of the block's size, the same "
+                        "operators and kernels there, the active links scattered back; the same random draws, "
+                        "equal to the full path to rounding and solver tolerance; doc/fermions.md 5j).")
     args = p.parse_args(argv)
     validate_common(args)
     validate_kernels(args)
@@ -312,12 +317,15 @@ def main(argv=None):
                        block_md_steps=args.block_md_steps, block_gauge_substeps=args.block_gauge_substeps,
                        updates_per_step=args.updates_per_step, block_tol=args.block_tol, schur_tol=args.schur_tol,
                        block_max_iter=args.max_iter, orex_precision=args.orex_precision, orex_kernel=args.orex_kernel,
-                       protocol_seed=derived_seed(args.seed, 0, STREAM_PROTOCOL),
+                       block_lattice=args.orex_block_lattice, protocol_seed=derived_seed(args.seed, 0, STREAM_PROTOCOL),
                        schur_seed=derived_seed(args.seed, 0, STREAM_SCHUR),
                        n_chains=args.n_chains, tau=args.tau, n_steps=args.n_steps, integrator=args.integrator_levels,
                        n_gauge_substeps=args.n_gauge_substeps, swap_parity=args.swap_parity,
                        periodic_translation=args.periodic_translation, U=U, swap_generator=swap_generator,
                        **akw, **fermion_kwargs(args), **kernel_kwargs(args, md_target))
+    block_info["block_lattice"] = args.orex_block_lattice
+    if orex.sub is not None:
+        block_info["sub_lattice"] = orex.sub.describe()
     info = run_info("main/main_orex_fermions.py", argv, device, args)
     info.update(lattice=list(geometry.lattice), start_source=source, B=B, n_rungs=n_rungs, block=block_info,
                 fused_kernel=fused_info, md_kernels=md_info)

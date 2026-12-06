@@ -63,6 +63,14 @@ per-pair draws) are those of `rex.FermionREX`; the block updates draw from `prot
 the option-2 uniforms from `schur_generator`. A protocol of K <= 1 draws nothing else (the labels and
 links of `FermionREX` for the same seeds), and option 2 with every Schur step accepted follows the
 option-1 path bitwise (the same W_gauge).
+
+Where the block updates run (`block_lattice`): "full" (default) applies whole-lattice operators with
+masks (the operator of D_Lambda over the full volume with the links outside Lambda zeroed, the gauge
+force and the link updates on every link); "sub" gathers the region around Lambda into a lattice of
+the block's size and runs the same trajectory there (`block_lattice.SubLatticeBlockHMC`: the same
+draws from `protocol_generator`, so the same eta, momenta and uniforms; the result equals the full
+path's to rounding and solver tolerance, see that module). Only the block updates change; the Schur
+term and the swaps are the same in both.
 """
 
 import time
@@ -70,16 +78,19 @@ import time
 import torch
 
 from neoqcd.fermions.action import bc_plaquette_weights
+from neoqcd.fermions.block_lattice import BlockSubLattice, SubLatticeBlockHMC, SubLatticeFastLambda, SubLatticeFusedLambda
 from neoqcd.fermions.ddhmc import DDHMC, MaskedActionTerm
 from neoqcd.fermions.defect_block import FastLambdaTwoFlavour, FrozenSchurEstimator, FusedLambdaTwoFlavour
 from neoqcd.fermions.fast_ddhmc import FastSchurTwoFlavour
 from neoqcd.fermions.hmc import Hamiltonian, WilsonGaugeAction
 from neoqcd.fermions.rex import FermionREX, bc_action_difference, derived_seed
 
-__all__ = ["FermionOREX", "BlockOnlyHamiltonian", "protocol_points", "STREAM_PROTOCOL", "STREAM_SCHUR", "OPTIONS"]
+__all__ = ["FermionOREX", "BlockOnlyHamiltonian", "protocol_points", "STREAM_PROTOCOL", "STREAM_SCHUR", "OPTIONS",
+           "BLOCK_LATTICES"]
 
 STREAM_PROTOCOL, STREAM_SCHUR = 3, 4  # stream tags of `rex.derived_seed` (rex.py uses 0, 1, 2)
 OPTIONS = (1, 2)
+BLOCK_LATTICES = ("full", "sub")
 _COST_KEYS = ("protocols", "updates", "schur_replica_solves", "block_replica_solves", "block_seconds", "schur_seconds",
               "protocol_seconds")
 
@@ -133,6 +144,8 @@ class FermionOREX(FermionREX):
             and iteration cap of the block and Schur terms.
         orex_precision: "double" or "mixed" (complex64 inner CG) for the block and Schur solves.
         orex_kernel: "off" (the fast torch operator) or a fused hop kernel (`fused.KERNELS`) for them.
+        block_lattice: "full" (default) or "sub": where the block updates run (module doc,
+            `block_lattice.py`); the attribute `sub` is the `BlockSubLattice` (None for "full").
         protocol_generator / protocol_seed, schur_generator / schur_seed: the two extra streams
             (module doc), generators on the device of the links (built from the seeds at first use).
 
@@ -147,12 +160,14 @@ class FermionOREX(FermionREX):
     def __init__(self, geometry, beta, kappa, defect_mask, ladder, blocks, protocol_steps=4, option=1,
                  block_tau=1.0, block_md_steps=3, block_gauge_substeps=4, block_integrator="omelyan",
                  updates_per_step=1, block_tol=1e-10, schur_tol=1e-10, block_max_iter=5000,
-                 orex_precision="double", orex_kernel="off", protocol_generator=None, protocol_seed=None,
-                 schur_generator=None, schur_seed=None, **rex_kwargs):
+                 orex_precision="double", orex_kernel="off", block_lattice="full", protocol_generator=None,
+                 protocol_seed=None, schur_generator=None, schur_seed=None, **rex_kwargs):
         if rex_kwargs.get("fermions", "wilson") != "wilson" or kappa is None:
             raise ValueError("FermionOREX: N_f = 2 Wilson fermions only")
         if int(option) not in OPTIONS:
             raise ValueError(f"option must be one of {OPTIONS}, got {option!r}")
+        if block_lattice not in BLOCK_LATTICES:
+            raise ValueError(f"block_lattice must be one of {BLOCK_LATTICES}, got {block_lattice!r}")
         steps = [protocol_steps] if isinstance(protocol_steps, int) else list(protocol_steps)
         if not steps or any(int(k) < 0 for k in steps):
             raise ValueError(f"protocol_steps must be integers >= 0, got {protocol_steps!r}")
@@ -174,7 +189,17 @@ class FermionOREX(FermionREX):
         time_sign = float(rex_kwargs.get("time_sign", -1.0))
         common = dict(time_sign=time_sign, solver_tol=block_tol, action_tol=block_tol, max_iter=block_max_iter,
                       reuse_guess=False, force_guess="zero", precision=orex_precision)
-        if orex_kernel == "off":
+        self.block_lattice = block_lattice
+        self.sub = None
+        self.block_profile = None  # a dict: synchronised seconds per section of the sub-lattice trajectory
+        if block_lattice == "sub":
+            self.sub = BlockSubLattice(blocks)
+            self._sub_defect = self.sub.sub_defect_mask(torch.as_tensor(defect_mask))
+            if orex_kernel == "off":
+                self.block_term = SubLatticeFastLambda(kappa, self.sub, **common)
+            else:
+                self.block_term = SubLatticeFusedLambda(kappa, self.sub, kernel=orex_kernel, **common)
+        elif orex_kernel == "off":
             self.block_term = FastLambdaTwoFlavour(kappa, blocks, **common)
         else:
             self.block_term = FusedLambdaTwoFlavour(kappa, blocks, kernel=orex_kernel, **common)
@@ -356,14 +381,25 @@ class FermionOREX(FermionREX):
         if n < len(points) - 2:
             state["U"] = self.update(U, points[n + 1], state)
 
+    def block_hmc(self, c):
+        """The block-only HMC at the couplings c ((B,)): `ddhmc.DDHMC` (translation None) on the full
+        lattice, or `block_lattice.SubLatticeBlockHMC` on the sub-lattice (the gauge action there with
+        the defect weights of the gathered defect mask)."""
+        D = self.geometry.D
+        if self.sub is None:
+            gauge = WilsonGaugeAction(self.qcd.beta, self.geometry, bc_plaquette_weights(self.qcd.defect_mask, c, D))
+            ham = BlockOnlyHamiltonian(self.blocks, self.block_term, gauge, self.block_gauge_substeps)
+            return DDHMC(self.geometry, ham, self.block_tau, self.block_md_steps, translation=None,
+                         integrator=self.block_integrator)
+        gauge = WilsonGaugeAction(self.qcd.beta, self.sub.geometry, bc_plaquette_weights(self._sub_defect, c, D))
+        ham = BlockOnlyHamiltonian(self.sub.masks, self.block_term, gauge, self.block_gauge_substeps)
+        return SubLatticeBlockHMC(self.sub, ham, self.block_tau, self.block_md_steps, integrator=self.block_integrator,
+                                  profile=self.block_profile)
+
     def update(self, U, c, state):
         """`updates_per_step` block-only updates at the couplings c ((B,)); option 2 adds the Schur
         accept/reject to each (`schur_step`, module doc)."""
-        D = self.geometry.D
-        gauge = WilsonGaugeAction(self.qcd.beta, self.geometry, bc_plaquette_weights(self.qcd.defect_mask, c, D))
-        ham = BlockOnlyHamiltonian(self.blocks, self.block_term, gauge, self.block_gauge_substeps)
-        hmc = DDHMC(self.geometry, ham, self.block_tau, self.block_md_steps, translation=None,
-                    integrator=self.block_integrator)
+        hmc = self.block_hmc(c)
         view = (U.shape[0],) + (1,) * (U.dim() - 1)
         for _ in range(self.updates_per_step):
             U_prop, acc, dH, _ = self._timed("block_seconds", hmc.trajectory, U, self.protocol_generator)
