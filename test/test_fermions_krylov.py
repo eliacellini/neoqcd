@@ -221,7 +221,8 @@ class _Reliable(_Path):
                         self.assertEqual(int(res.iterations[i]), int(a.iterations[0]))
                 say(f"{self.name()} rucg freeze every {every}: counts {res.iterations.tolist()}, loops "
                     f"{info['loop_iterations']}")
-                self.assertLess(int(res.iterations[0]), int(res.iterations[2]))  # easy and hard sample
+                if every == 1:  # at interval 10 the counts are rounded up to the check
+                    self.assertLess(int(res.iterations[0]), int(res.iterations[2]))  # easy and hard sample
 
     #   ><(((('>   a NaN swims in the batch: the others must not notice
     def test_initial_guess_and_nan_sample(self):
@@ -276,7 +277,7 @@ class _Term(_Path):
         """solver "cg" is the default; "rucg" needs precision "mixed"; bad values are refused."""
         self.assertEqual(SOLVERS, ("cg", "rucg"))
         t = self.term(0.13)
-        self.assertEqual((t.solver, t.reliable_delta), ("cg", 0.1))
+        self.assertEqual((t.solver, t.reliable_delta), ("cg", 0.01))
         self.assertEqual(self.term(0.13, precision="mixed", solver="rucg").solver, "rucg")
         for bad in (dict(solver="rucg"), dict(solver="bicgstab", precision="mixed"),
                     dict(solver="rucg", precision="mixed", reliable_delta=1.0)):
@@ -328,7 +329,6 @@ class _Term(_Path):
                     one = self.hmc(k[i:i + 1], precision="mixed", solver=solver, force_guess="zero", force_tol=1e-7)
                     one.hamiltonian.fermion.refresh(U[i:i + 1], None)
                     one.hamiltonian.fermion._phi_h = ham.fermion._phi_h[i:i + 1].clone()
-                    one.hamiltonian.fermion._clear_refresh()
                     Ui, _, _ = one.integrate(U[i:i + 1], P[i:i + 1])
                     self.assertLess(rel(Ui[0], U1[i]), 1e-9)
         diff = (dH["rucg"] - dH["cg"]).abs().max().item()
@@ -415,8 +415,10 @@ class OtherSolversTest(unittest.TestCase):
                     say(f"normal_solve {name} tol {tol:g}: loops {info['loop_iterations']}, passes {info['passes']}")
 
     def test_cg_spectrum(self):
-        """The extreme Ritz values of the CG-Lanczos matrix match the dense eigenvalues of M (4^4 SU(3),
-        one configuration, 1536 x 1536)."""
+        """The extreme Ritz values of the CG-Lanczos matrix bound the dense eigenvalues of M from inside
+        and are within 1% of them (4^4 SU(3), one configuration, 1536 x 1536). They are estimates: CG
+        stops at 1e-12 after a few tens of steps, before the edge is resolved from its neighbours
+        (eigenvalue spacing ~1e-3 here)."""
         op = self.alone(2)
         n = G44.volume // 2 * G44.spin * G44.N
         eye = torch.eye(n, dtype=C).reshape(n, G44.volume // 2, G44.spin, G44.N)
@@ -427,8 +429,10 @@ class OtherSolversTest(unittest.TestCase):
         ritz = lanczos_ritz(sp["alpha"][0], sp["beta"][0], m)
         say(f"cg_spectrum: {m} steps, Ritz min {ritz[0].item():.6e} max {ritz[-1].item():.6e}; dense "
             f"{ev[0].item():.6e} {ev[-1].item():.6e}")
-        self.assertLess(abs(ritz[0].item() / ev[0].item() - 1), 1e-6)
-        self.assertLess(abs(ritz[-1].item() / ev[-1].item() - 1), 1e-6)
+        self.assertGreaterEqual(ritz[0].item(), ev[0].item() * (1 - 1e-10))
+        self.assertLessEqual(ritz[-1].item(), ev[-1].item() * (1 + 1e-10))
+        self.assertLess(abs(ritz[0].item() / ev[0].item() - 1), 1e-2)
+        self.assertLess(abs(ritz[-1].item() / ev[-1].item() - 1), 1e-2)
         self.assertLess(rel(sp["x"], self.ref.x[2:]), 1e-9)
 
 

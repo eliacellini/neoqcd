@@ -22,11 +22,14 @@ reliable_cg   CG on a hermitian positive operator with the iterations in complex
               arXiv:0911.3191): x is accumulated in complex128; at a check, a sample whose complex64
               residual has dropped below `delta` times its largest value since the last update, or
               below the target, gets x += x_low and r = b - A x computed in complex128 (one complex128
-              application for the batch), and keeps its search direction p. A sample is converged only
-              when its complex128 true residual is below the target; if the complex64 residual said
-              converged but the true one does not, its p restarts from r. Unlike the defect correction
-              of `mixed_precision_cg` the Krylov space is never thrown away, so the complex64 iteration
-              count stays that of a double CG.
+              application for the batch), and its search direction becomes p + (r_true - r_rec), the
+              direction the recursion builds from the true residual (p = r + beta p_old): while the two
+              residuals agree p is kept, and a recursion that ran below its complex64 floor within one
+              check interval (r_rec << r_true) restarts from r_true instead of blowing up. A sample is
+              converged only when its complex128 true residual is below the target; if the complex64
+              residual said converged but the true one does not, or grew by 100 since the last update,
+              its p restarts from r. Unlike the defect correction of `mixed_precision_cg` the Krylov
+              space is not thrown away, so the complex64 iteration count stays that of a double CG.
 bicgstab      BiCGStab (van der Vorst 1992) for a general operator (D_hat or D_hat^dag), two operator
               applications per iteration, torch linear algebra.
 cr            conjugate residual on a hermitian positive operator (minimises |r| over the Krylov
@@ -79,7 +82,7 @@ def _relative(rr, b2):
 
 
 # ---- reliable-update CG -----------------------------------------------------------------------------
-def reliable_cg(apply_high, apply_low, b, x0=None, tol=1e-10, max_iter=1000, check_every=10, delta=0.1, info=None,
+def reliable_cg(apply_high, apply_low, b, x0=None, tol=1e-10, max_iter=1000, check_every=10, delta=0.01, info=None,
                 step=None, max_stalls=3):
     """CG for A x = b with complex64 iterations and complex128 reliable updates (module docstring).
 
@@ -93,7 +96,8 @@ def reliable_cg(apply_high, apply_low, b, x0=None, tol=1e-10, max_iter=1000, che
         check_every: host check interval (the reliable updates happen only at checks, so every
             decision of a sample depends on its own history alone).
         delta: a sample is updated when its complex64 |r| has dropped below delta times its largest
-            value at the checks since its last update (or below the target).
+            value at the checks since its last update (or below the target). 0.01 measured faster
+            than 0.1 at 8^4 and 16^4 (fewer complex128 applications, the same complex64 count).
         step: optional fused iteration (`fused_hmc.FusedCGStep`, the `step` of `fast.lean_cg`), run on
             the complex64 vectors.
         max_stalls: a sample whose true residual failed to drop by 2 over this many consecutive
@@ -149,7 +153,8 @@ def reliable_cg(apply_high, apply_low, b, x0=None, tol=1e-10, max_iter=1000, che
             newly_dead = ~stop & ~fin
             dead = dead | newly_dead
             stop = stop | newly_dead
-            want = ~stop & fin & ((rr_c <= target) | (rr_c <= delta2 * rmax))
+            blown = rr_c > 1e4 * rr_true  # the recursion diverged since the last update
+            want = ~stop & fin & ((rr_c <= target) | (rr_c <= delta2 * rmax) | blown)
             if n_total >= max_iter:  # budget spent: the last update of every running sample, then exit
                 want = ~stop
             done, any_update = torch.stack((stop.all(), want.any())).tolist()
@@ -166,9 +171,11 @@ def reliable_cg(apply_high, apply_low, b, x0=None, tol=1e-10, max_iter=1000, che
                 r_new_low = r_new.to(low)
                 del r_new, x_new
                 good = want & (rr_new <= target)
-                false_conv = want & (rr_c <= target) & ~good
+                # the recursion said converged and the truth did not, or it diverged: restart p from r
+                restart = want & (((rr_c <= target) & ~good) | blown)
+                # p = r + beta p_old with r_true in place of r_rec (module docstring)
+                p = _where(restart, r_new_low, _where(want, p + (r_new_low - r), p))
                 r = _where(want, r_new_low, r)
-                p = _where(false_conv, r_new_low, p)  # the recursion said converged, the truth did not: restart p
                 rr = torch.where(want, rr_new.to(rr.dtype), rr)
                 # stagnation: the true residual did not halve since the last update (floor above target)
                 slow = want & ~good & ~(rr_new * 4.0 <= rr_true)
@@ -204,6 +211,7 @@ def reliable_cg(apply_high, apply_low, b, x0=None, tol=1e-10, max_iter=1000, che
         n_total += 1
     # every converged or stagnated sample had its last update (x_low = 0); a dead one keeps its NaN
     x = x + x_low.to(b.dtype)
+    rr_true = torch.where(dead, torch.full_like(rr_true, float("nan")), rr_true)
     if info is not None:
         info.update(loop_iterations=n_total, double_applications=doubles, updates=updates, checks=checks,
                     converged=converged.clone(), stagnated=stagnated & ~converged)

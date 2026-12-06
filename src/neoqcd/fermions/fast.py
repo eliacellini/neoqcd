@@ -764,7 +764,7 @@ class FastTwoFlavourWilson(TwoFlavourWilson):
             residual; it always freezes converged samples). With "rucg" "cg_loop_iterations" counts
             complex64 applications, "double_applications" the complex128 ones and
             "outer_iterations" the update rounds.
-        reliable_delta: the `delta` of `reliable_cg` (default 0.1).
+        reliable_delta: the `delta` of `reliable_cg` (default 0.01).
 
     Internally `phi` and `X` are half-lattice fields (`_phi_h`, `_X_h`); the attributes `phi`
     and `X` read/write full-lattice tensors (odd sites zero) for compatibility. `_solve(op, tol)`
@@ -785,7 +785,7 @@ class FastTwoFlavourWilson(TwoFlavourWilson):
     def __init__(self, kappa, geometry, time_sign=-1.0, even_odd=True, solver_tol=1e-10, action_tol=None,
                  max_iter=2000, reuse_guess=True, precision="double", check_every=10, inner_tol=1e-6,
                  max_outer=30, colour_product="auto", on_unconverged="raise", force_guess="last", force_tol=None,
-                 freeze=None, solver="cg", reliable_delta=0.1):
+                 freeze=None, solver="cg", reliable_delta=0.01):
         if not even_odd:
             raise ValueError("FastTwoFlavourWilson is even-odd only")
         if precision not in ("double", "mixed"):
