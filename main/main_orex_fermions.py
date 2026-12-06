@@ -121,8 +121,6 @@ def parse_args(argv=None):
                         "equal to the full path to rounding and solver tolerance; doc/fermions.md 5j).")
     g.add_argument("--block-force-tol", type=float, default=None,
                    help="CG tolerance of the block force solves (default: --block-tol; the block Metropolis keeps it).")
-    g.add_argument("--orex-solver", choices=("cg", "rucg"), default="cg",
-                   help="Block solves: cg, or rucg (reliable updates, needs --orex-precision mixed).")
     g.add_argument("--orex-md-kernels", type=str, default="none",
                    help="MD kernels of the block updates with --orex-block-lattice sub: none, all or a comma list of "
                         "gauge_force, update, fermion_force, cg (the CG step kernel; the last two need --orex-kernel).")
@@ -161,8 +159,6 @@ def parse_args(argv=None):
         raise SystemExit("--orex-md-kernels and --schur-lambda-sub need --orex-block-lattice sub")
     if {"fermion_force", "cg"} & set(args.orex_md_kernels) and args.orex_kernel == "off":
         raise SystemExit("--orex-md-kernels fermion_force / cg need --orex-kernel")
-    if args.orex_solver == "rucg" and args.orex_precision != "mixed":
-        raise SystemExit("--orex-solver rucg needs --orex-precision mixed")
     if args.block_force_tol is not None and not args.block_force_tol > 0:
         raise SystemExit("--block-force-tol must be > 0")
     return args
@@ -334,7 +330,7 @@ def build_orex(args, device):
                        updates_per_step=args.updates_per_step, block_tol=args.block_tol, schur_tol=args.schur_tol,
                        block_max_iter=args.max_iter, orex_precision=args.orex_precision, orex_kernel=args.orex_kernel,
                        block_lattice=args.orex_block_lattice, block_force_tol=args.block_force_tol,
-                       orex_solver=args.orex_solver, orex_md_kernels=args.orex_md_kernels,
+                       orex_md_kernels=args.orex_md_kernels,
                        schur_guess=args.schur_guess, schur_lambda_sub=args.schur_lambda_sub,
                        protocol_seed=derived_seed(args.seed, 0, STREAM_PROTOCOL),
                        schur_seed=derived_seed(args.seed, 0, STREAM_SCHUR),

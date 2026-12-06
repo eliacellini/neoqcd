@@ -150,8 +150,6 @@ class FermionOREX(FermionREX):
         block_force_tol: CG tolerance of the block force solves (None: block_tol; the action solves of
             the block Metropolis keep block_tol). The force solves start from zero, so the block MD
             stays reversible at any value (doc/fermions_solver_profile.md 5.3).
-        orex_solver: "cg" (default) or "rucg" (`krylov.reliable_cg`, needs orex_precision "mixed") for the
-            block solves (`fast.FastTwoFlavourWilson` solver).
         orex_md_kernels: components of `fused_hmc.MD_COMPONENTS` ("all", a comma list or a tuple; default
             none) for the block updates, block_lattice "sub" only, on the compiled target of the links'
             device: "gauge_force" (`FusedWilsonGaugeAction`), "update" (`FusedHMC`), "fermion_force" and
@@ -177,7 +175,7 @@ class FermionOREX(FermionREX):
                  block_tau=1.0, block_md_steps=3, block_gauge_substeps=4, block_integrator="omelyan",
                  updates_per_step=1, block_tol=1e-10, schur_tol=1e-10, block_max_iter=5000,
                  orex_precision="double", orex_kernel="off", block_lattice="full", block_force_tol=None,
-                 orex_solver="cg", orex_md_kernels=(), schur_guess=False, schur_lambda_sub=False,
+                 orex_md_kernels=(), schur_guess=False, schur_lambda_sub=False,
                  protocol_generator=None, protocol_seed=None, schur_generator=None, schur_seed=None, **rex_kwargs):
         if rex_kwargs.get("fermions", "wilson") != "wilson" or kappa is None:
             raise ValueError("FermionOREX: N_f = 2 Wilson fermions only")
@@ -215,8 +213,6 @@ class FermionOREX(FermionREX):
                       reuse_guess=False, force_guess="zero", precision=orex_precision)
         if block_force_tol is not None:
             common["force_tol"] = float(block_force_tol)
-        if orex_solver != "cg":
-            common["solver"] = orex_solver
         self.block_lattice = block_lattice
         self.md_kernels = md_kernels
         self.md_target = None

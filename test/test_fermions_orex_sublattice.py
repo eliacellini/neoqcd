@@ -37,8 +37,8 @@ CPU, complex128, SU(3), fixed seeds. Blocks (2D 8 x 8 unless said otherwise):
    D_Lambda solve on the sub-lattice in protocols against the full path; a block force tolerance of 1e-6
    is used and moves W by < 1e-3. Half fields full <-> sub round trip.
 8. CUDA (skipped without a GPU): a 4D 8^4 protocol with the fused cuda hop and mixed precision, sub
-   against full, and sub with every option exact to the tolerances (MD kernels, rucg for the block
-   solves, Schur guess, the Schur refresh's D_Lambda solve on the sub-lattice) against full.
+   against full, and sub with every option exact to the tolerances (MD kernels, Schur guess, the
+   Schur refresh's D_Lambda solve on the sub-lattice) against full.
 The existing tests of test_fermions_orex (protocol structure, Jarzynski, the option-2 Schur step)
 run on the sub path too (their 4 x 4 lattice is the whole sub-lattice: the code path, not the cut).
 """
@@ -582,8 +582,6 @@ class BlockOptionsTest(unittest.TestCase):
             FermionOREX(g, beta, kappa, dm, (0.0, 1.0), blocks, block_lattice="sub", orex_md_kernels="cg", **base)
         with self.assertRaises(ValueError):
             FermionOREX(g, beta, kappa, dm, (0.0, 1.0), blocks, schur_lambda_sub=True, **base)
-        with self.assertRaises(ValueError):
-            FermionOREX(g, beta, kappa, dm, (0.0, 1.0), blocks, block_lattice="sub", orex_solver="rucg", **base)
 
     def test_schur_guess(self):
         for name, option in (("2d", 1), ("2d", 2), ("4d", 2)):
@@ -612,8 +610,8 @@ class BlockOptionsTest(unittest.TestCase):
 @unittest.skipUnless(torch.cuda.is_available(), "needs CUDA")
 class CudaTest(unittest.TestCase):
     """8^4, block 6^4 at margin 2, fused cuda hop, mixed precision: the sub path, and the sub path with every
-    option that is exact to the tolerances (MD kernels, rucg for the block solves, the Schur guess and the
-    Schur refresh's D_Lambda solve on the sub-lattice), against the full path."""
+    option that is exact to the tolerances (MD kernels, the Schur guess and the Schur refresh's D_Lambda
+    solve on the sub-lattice), against the full path."""
 
     def setUp(self):
         g = Geometry(4, 8, 8, 3)
@@ -628,7 +626,7 @@ class CudaTest(unittest.TestCase):
                            orex_precision="mixed", block_tol=1e-10, schur_tol=1e-10)
 
     def test_8x4_all_exact_options(self):
-        opts = {"orex_md_kernels": "all", "orex_solver": "rucg", "schur_guess": True, "schur_lambda_sub": True}
+        opts = {"orex_md_kernels": "all", "schur_guess": True, "schur_lambda_sub": True}
         for option in (1, 2):
             check_protocol(self, "8^4", option, B=8, tol=1e-6, device=torch.device("cuda"), orex_kernel="cuda",
                            orex_precision="mixed", block_tol=1e-10, schur_tol=1e-10, sub_kw=opts)
