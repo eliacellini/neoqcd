@@ -132,6 +132,22 @@ def parse_args(argv=None):
                         "(exact to --schur-tol; fast_ddhmc module doc).")
     g.add_argument("--schur-lambda-sub", action="store_true",
                    help="The D_Lambda solve of each Schur refresh on the sub-lattice (needs --orex-block-lattice sub).")
+    g.add_argument("--orex-compact-md", action="store_true",
+                   help="The block MD on the active links only (link updates, kicks, momenta, kinetic energy and "
+                        "unitarisation on a compact array; the forces on the sub-lattice links, their active links "
+                        "taken). The same draws and per-link arithmetic: equal to --orex-block-lattice sub to rounding "
+                        "(needs it; block_lattice.py module doc).")
+    g.add_argument("--orex-gauge-box", action="store_true",
+                   help="With --orex-compact-md: the gauge force of the block MD on the smallest box of the sub-lattice "
+                        "holding the plaquettes of the active links (the same force on the active links).")
+    g.add_argument("--orex-block-draws", choices=("full", "block"), default="full",
+                   help="Random draws of the block updates: full (default: eta and the momenta drawn with the "
+                        "full-lattice shapes and gathered, the random stream of --orex-block-lattice full) or block "
+                        "(drawn on Lambda and the active links only: ANOTHER random stream, the same law; the run then "
+                        "agrees with the full path in distribution only; needs --orex-block-lattice sub).")
+    g.add_argument("--wgauge-defect-plaquettes", action="store_true",
+                   help="The W_gauge jumps of the protocols from the plaquettes whose weight depends on c only (a "
+                        "precomputed index set) instead of a sum over the lattice; equal to rounding.")
     args = p.parse_args(argv)
     validate_common(args)
     validate_kernels(args)
@@ -160,6 +176,10 @@ def parse_args(argv=None):
         raise SystemExit(f"--orex-md-kernels: {exc}")
     if (args.orex_md_kernels or args.schur_lambda_sub) and args.orex_block_lattice != "sub":
         raise SystemExit("--orex-md-kernels and --schur-lambda-sub need --orex-block-lattice sub")
+    if (args.orex_compact_md or args.orex_block_draws != "full") and args.orex_block_lattice != "sub":
+        raise SystemExit("--orex-compact-md and --orex-block-draws block need --orex-block-lattice sub")
+    if args.orex_gauge_box and not args.orex_compact_md:
+        raise SystemExit("--orex-gauge-box needs --orex-compact-md")
     if {"fermion_force", "cg"} & set(args.orex_md_kernels) and args.orex_kernel == "off":
         raise SystemExit("--orex-md-kernels fermion_force / cg need --orex-kernel")
     if args.block_force_tol is not None and not args.block_force_tol > 0:
@@ -335,7 +355,9 @@ def build_orex(args, device):
                        block_lattice=args.orex_block_lattice, block_force_tol=args.block_force_tol,
                        orex_md_kernels=args.orex_md_kernels,
                        schur_guess=args.schur_guess, schur_lambda_sub=args.schur_lambda_sub,
-                       block_action_guess=args.block_action_guess,
+                       block_action_guess=args.block_action_guess, compact_md=args.orex_compact_md,
+                       gauge_box=args.orex_gauge_box, block_draws=args.orex_block_draws,
+                       wgauge_defect=args.wgauge_defect_plaquettes,
                        protocol_seed=derived_seed(args.seed, 0, STREAM_PROTOCOL),
                        schur_seed=derived_seed(args.seed, 0, STREAM_SCHUR),
                        n_chains=args.n_chains, tau=args.tau, n_steps=args.n_steps, integrator=args.integrator_levels,
@@ -345,6 +367,10 @@ def build_orex(args, device):
     block_info["block_lattice"] = args.orex_block_lattice
     if orex.sub is not None:
         block_info["sub_lattice"] = orex.sub.describe()
+    if orex.gauge_box is not None:
+        block_info["gauge_box"] = orex.gauge_box.describe()
+    if orex.defect_plaquettes is not None:
+        block_info["wgauge_plaquettes"] = orex.defect_plaquettes.n_plaquettes
     return orex, generator, {"B": B, "n_rungs": n_rungs, "source": source, "block": block_info,
                              "fused_kernel": fused_info, "md_kernels": md_info}
 

@@ -78,6 +78,11 @@ Cost: the plaquette fields Re tr U_p are computed once per configuration set and
 swap table (every ladder column), the defect action and the mean plaquette
 (`bc_action_difference`, `swap_action_difference(plaquettes=...)`, `step_observables`); the
 arithmetic is that of `QCDAction.action_difference`, so the numbers are bitwise the same.
+`DefectPlaquettes` gives the same jump S(U; p_new) - S(U; p_old) from the plaquettes whose weight
+depends on bc only (a precomputed index set: those with a link of defect_mask[1] != 0; every other
+plaquette has w_old - w_new = 0 exactly): O(defect) instead of O(V), equal to `bc_action_difference`
+to rounding (the same products per plaquette, another summation order). O-REX uses it for its
+protocol jumps (`orex.FermionOREX(wgauge_defect=True)`).
 """
 
 from contextlib import nullcontext
@@ -86,6 +91,7 @@ import numpy as np
 import torch
 
 from neoqcd.fermions._gauge import (
+    SUN_mul,
     mean_plaquette,
     plaquette_fields,
     replica_observable_series,
@@ -97,7 +103,7 @@ from neoqcd.fermions.fused_hmc import FusedHMC
 from neoqcd.fermions.hmc import HMC
 
 __all__ = ["FermionREXTarget", "FermionREX", "distributed_rex_step", "swap_action_difference", "defect_action",
-           "GlobalRNGStream", "derived_seed", "bc_action_difference", "step_observables"]
+           "GlobalRNGStream", "derived_seed", "bc_action_difference", "step_observables", "DefectPlaquettes"]
 
 STREAM_RUN, STREAM_GLOBAL, STREAM_SWAP = 0, 1, 2  # stream tags of `derived_seed`
 
@@ -151,6 +157,78 @@ def bc_action_difference(qcd, U, p_old, p_new, plaquettes=None):
     if torch.is_tensor(beta):
         beta = beta.to(device=U.device)
     return beta * total / float(N)
+
+
+class DefectPlaquettes:
+    """The plaquettes whose weight depends on bc, as a precomputed index set (module doc, "Cost").
+
+    `defect_mask` (2, D) + lattice (layout of `utils.Defect`). The plaquette at n in the plane
+    (mu, nu), mu < nu, has the links (mu, n), (nu, n - e_mu), (nu, n), (mu, n - e_nu) (`plaquette_retr`:
+    "x + mu" is the roll by +1), and its weight is the product of their couplings c = m0 + m1 bc in the
+    order of `action.bc_plaquette_weights`. It is in the set iff one of the four links has m1 != 0.
+    Attributes: `index` ((4, P) long: flat link indices mu * V + n of the four links, planes in the
+    order of `plaquette_fields`), `n_plaquettes`. `action_difference(qcd, U, p_old, p_new)` is
+    `bc_action_difference` restricted to the set.
+    """
+
+    def __init__(self, defect_mask, D):
+        dm = torch.as_tensor(defect_mask)
+        if not dm.is_floating_point():
+            dm = dm.to(torch.float64)
+        lattice = tuple(dm.shape[2:])
+        if dm.shape[:2] != (2, D) or len(lattice) != D:
+            raise ValueError(f"defect_mask must have shape (2, {D}) + lattice, got {tuple(dm.shape)}")
+        V = int(dm[0, 0].numel())
+        site = torch.arange(V, device=dm.device).view(lattice)
+        dep = (dm[1] != 0).reshape(-1)
+        parts = []
+        #  \       /
+        #   >~~~~~<    the exchange sees only the plaquettes of the defect
+        #  /       \
+        for nu in range(1, D):
+            for mu in range(nu):
+                idx = torch.stack((mu * V + site, nu * V + torch.roll(site, 1, dims=mu), nu * V + site,
+                                   mu * V + torch.roll(site, 1, dims=nu))).reshape(4, -1)
+                parts.append(idx[:, dep[idx].any(0)])
+        self.index = torch.cat(parts, dim=1)
+        self.n_plaquettes = int(self.index.shape[1])
+        self.D = D
+        self._m0 = dm[0].reshape(-1)[self.index]  # (4, P)
+        self._m1 = dm[1].reshape(-1)[self.index]
+        self._on = {}
+
+    def _index_on(self, device):
+        key = str(device)
+        if key not in self._on:
+            self._on[key] = self.index.reshape(-1).to(device)
+        return self._on[key]
+
+    def weights(self, bc):
+        """(B, P) plaquette weights at the couplings bc ((B,) tensor or a float), in the arithmetic of
+        `bc_plaquette_weights` (c = m0 + m1 bc, then c_mu(n) c_nu(n - e_mu) c_mu(n - e_nu) c_nu(n))."""
+        if torch.is_tensor(bc):
+            bc = bc.to(dtype=self._m0.dtype, device=self._m0.device).reshape(-1, 1, 1)
+            c = self._m0.unsqueeze(0) + self._m1.unsqueeze(0) * bc
+        else:
+            c = (self._m0 + self._m1 * float(bc)).unsqueeze(0)
+        return c[:, 0] * c[:, 1] * c[:, 3] * c[:, 2]
+
+    def action_difference(self, qcd, U, p_old, p_new):
+        """S(U; p_new) - S(U; p_old) of the gauge-only bc jump, (B,): `bc_action_difference` from the
+        plaquettes of the set (rounding: another summation order)."""
+        if qcd.parameter_name != "bc":
+            raise ValueError(f"DefectPlaquettes needs a QCDAction with parameter_name 'bc', got {qcd.parameter_name!r}")
+        B, N, P = U.shape[0], U.shape[-1], self.n_plaquettes
+        links = U.reshape(B, -1, N, N).index_select(1, self._index_on(U.device)).view(B, 4, P, N, N)
+        A = SUN_mul(links[:, 0], links[:, 1])
+        C = SUN_mul(links[:, 2], links[:, 3])
+        retr = (A * C.conj()).real.sum((-2, -1))
+        dw = (self.weights(p_old) - self.weights(p_new)).to(device=retr.device, dtype=retr.dtype)
+        total = (dw * retr).sum(1)
+        beta = qcd.beta
+        if torch.is_tensor(beta):
+            beta = beta.to(device=U.device)
+        return beta * total / float(N)
 
 
 def swap_action_difference(qcd, U, parameters, ladder, plaquettes=None):

@@ -70,7 +70,11 @@ force and the link updates on every link); "sub" gathers the region around Lambd
 the block's size and runs the same trajectory there (`block_lattice.SubLatticeBlockHMC`: the same
 draws from `protocol_generator`, so the same eta, momenta and uniforms; the result equals the full
 path's to rounding and solver tolerance, see that module). Only the block updates change; the Schur
-term and the swaps are the same in both.
+term and the swaps are the same in both. With "sub", `compact_md` runs the block MD on the active
+links only and `gauge_box` its gauge force on a small box around them (equal to the sub path to
+rounding), and `block_draws="block"` draws eta and the momenta on the block only (another random
+stream); all three in `block_lattice`'s module doc. `wgauge_defect` takes the jumps of W_gauge from
+the plaquettes whose weight depends on c only (`rex.DefectPlaquettes`, equal to rounding).
 """
 
 import time
@@ -78,13 +82,14 @@ import time
 import torch
 
 from neoqcd.fermions.action import bc_plaquette_weights
-from neoqcd.fermions.block_lattice import BlockSubLattice, SubLatticeBlockHMC, SubLatticeFastLambda, SubLatticeFusedLambda
+from neoqcd.fermions.block_lattice import (DRAWS, BlockSubLattice, GaugeBox, SubLatticeBlockHMC, SubLatticeFastLambda,
+                                           SubLatticeFusedLambda)
 from neoqcd.fermions.ddhmc import DDHMC, MaskedActionTerm
 from neoqcd.fermions.defect_block import FastLambdaTwoFlavour, FrozenSchurEstimator, FusedLambdaTwoFlavour
 from neoqcd.fermions.fast_ddhmc import FastSchurTwoFlavour
 from neoqcd.fermions.fused_hmc import FusedWilsonGaugeAction, parse_md_kernels
 from neoqcd.fermions.hmc import Hamiltonian, WilsonGaugeAction
-from neoqcd.fermions.rex import FermionREX, bc_action_difference, derived_seed
+from neoqcd.fermions.rex import DefectPlaquettes, FermionREX, bc_action_difference, derived_seed
 
 __all__ = ["FermionOREX", "BlockOnlyHamiltonian", "protocol_points", "STREAM_PROTOCOL", "STREAM_SCHUR", "OPTIONS",
            "BLOCK_LATTICES"]
@@ -163,6 +168,16 @@ class FermionOREX(FermionREX):
         block_action_guess: the action solve of every block Metropolis step starts from the last force
             solution of its trajectory (`reuse_guess` of the block term; the force solves keep the zero
             guess, so the MD is unchanged); exact to block_tol. Default False: it starts from zero.
+        compact_md: block_lattice "sub" only: the block MD (link updates, kicks, momenta, kinetic
+            energy, unitarisation) on the active links only (`block_lattice.CompactBlockMD`); equal
+            to the sub path to rounding. Default False.
+        gauge_box: with compact_md: the gauge force of the block MD on the box around the active
+            links (`block_lattice.GaugeBox`; the same values). Default False.
+        block_draws: "full" (default: eta and the momenta of the block updates drawn with the
+            full-lattice shapes, the stream of the full path) or "block" (block_lattice "sub" only:
+            drawn on Lambda and the active links only; another random stream).
+        wgauge_defect: the W_gauge jumps of the protocols from the plaquettes whose weight depends on c
+            only (`rex.DefectPlaquettes`; equal to the whole-lattice sum to rounding). Default False.
         protocol_generator / protocol_seed, schur_generator / schur_seed: the two extra streams
             (module doc), generators on the device of the links (built from the seeds at first use).
 
@@ -179,6 +194,7 @@ class FermionOREX(FermionREX):
                  updates_per_step=1, block_tol=1e-10, schur_tol=1e-10, block_max_iter=5000,
                  orex_precision="double", orex_kernel="off", block_lattice="full", block_force_tol=None,
                  orex_md_kernels=(), schur_guess=False, schur_lambda_sub=False, block_action_guess=False,
+                 compact_md=False, gauge_box=False, block_draws="full", wgauge_defect=False,
                  protocol_generator=None, protocol_seed=None, schur_generator=None, schur_seed=None, **rex_kwargs):
         if rex_kwargs.get("fermions", "wilson") != "wilson" or kappa is None:
             raise ValueError("FermionOREX: N_f = 2 Wilson fermions only")
@@ -193,6 +209,12 @@ class FermionOREX(FermionREX):
             raise ValueError("orex_md_kernels fermion_force and cg need a fused hop (orex_kernel != 'off')")
         if schur_lambda_sub and block_lattice != "sub":
             raise ValueError("schur_lambda_sub needs block_lattice 'sub'")
+        if block_draws not in DRAWS:
+            raise ValueError(f"block_draws must be one of {DRAWS}, got {block_draws!r}")
+        if (compact_md or block_draws != "full") and block_lattice != "sub":
+            raise ValueError("compact_md and block_draws 'block' need block_lattice 'sub'")
+        if gauge_box and not compact_md:
+            raise ValueError("gauge_box needs compact_md")
         steps = [protocol_steps] if isinstance(protocol_steps, int) else list(protocol_steps)
         if not steps or any(int(k) < 0 for k in steps):
             raise ValueError(f"protocol_steps must be integers >= 0, got {protocol_steps!r}")
@@ -222,19 +244,25 @@ class FermionOREX(FermionREX):
         if md_kernels:
             self.md_target = "cuda" if blocks.black.device.type == "cuda" else "cpu"
         self.sub = None
+        self.gauge_box = None
+        self.compact_md = bool(compact_md)
+        self.block_draws = block_draws
         self.block_profile = None  # a dict: synchronised seconds per section of the sub-lattice trajectory
         if block_lattice == "sub":
             self.sub = BlockSubLattice(blocks)
             self._sub_defect = self.sub.sub_defect_mask(torch.as_tensor(defect_mask))
+            if gauge_box:
+                self.gauge_box = GaugeBox(self.sub)
             if orex_kernel == "off":
-                self.block_term = SubLatticeFastLambda(kappa, self.sub, **common)
+                self.block_term = SubLatticeFastLambda(kappa, self.sub, draws=block_draws, **common)
             else:
                 fused = {}
                 if "fermion_force" in md_kernels:
                     fused["md_target"] = self.md_target
                 if "cg" in md_kernels:
                     fused["cg_target"] = self.md_target
-                self.block_term = SubLatticeFusedLambda(kappa, self.sub, kernel=orex_kernel, **common, **fused)
+                self.block_term = SubLatticeFusedLambda(kappa, self.sub, kernel=orex_kernel, draws=block_draws,
+                                                        **common, **fused)
         elif orex_kernel == "off":
             self.block_term = FastLambdaTwoFlavour(kappa, blocks, **common)
         else:
@@ -249,6 +277,7 @@ class FermionOREX(FermionREX):
         self.schur_generator = schur_generator
         self._seeds = (derived_seed(2026, STREAM_PROTOCOL) if protocol_seed is None else int(protocol_seed),
                        derived_seed(2026, STREAM_SCHUR) if schur_seed is None else int(schur_seed))
+        self.defect_plaquettes = DefectPlaquettes(self.qcd.defect_mask, geometry.D) if wgauge_defect else None
         self.force_schur_accept = False
         self.cost = {k: 0.0 if k.endswith("seconds") else 0 for k in _COST_KEYS}
         self._step_n = None
@@ -417,7 +446,10 @@ class FermionOREX(FermionREX):
         (option 2: dS_Schur at a phi drawn for the layer; option 1: nothing here, the final S_Schur sees
         the mapped links). Not implemented."""
         U = state["U"]
-        dW = bc_action_difference(self.qcd, U, points[n], points[n + 1])
+        if self.defect_plaquettes is not None:
+            dW = self.defect_plaquettes.action_difference(self.qcd, U, points[n], points[n + 1])
+        else:
+            dW = bc_action_difference(self.qcd, U, points[n], points[n + 1])
         state["gauge"] = state["gauge"] + dW.to(device=U.device, dtype=torch.float64)
         if n < len(points) - 2:
             state["U"] = self.update(U, points[n + 1], state)
@@ -440,7 +472,8 @@ class FermionOREX(FermionREX):
         ham = BlockOnlyHamiltonian(self.sub.masks, self.block_term, gauge, self.block_gauge_substeps)
         return SubLatticeBlockHMC(self.sub, ham, self.block_tau, self.block_md_steps, integrator=self.block_integrator,
                                   md_target=self.md_target if "update" in self.md_kernels else None,
-                                  profile=self.block_profile)
+                                  profile=self.block_profile, compact=self.compact_md, box=self.gauge_box,
+                                  draws=self.block_draws)
 
     def _schur_lambda_solve(self, U, b, tol):
         """D_Lambda^-1 b for the Schur refresh (b a half-lattice pair on Lambda) on the sub-lattice, with the

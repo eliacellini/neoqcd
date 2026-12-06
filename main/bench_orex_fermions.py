@@ -14,19 +14,23 @@ streams advance, identically for every variant). Reported per (option, K, varian
     wall seconds per repetition (synchronised), mean and sample standard deviation, per attempt (an
     attempt is one pair of one chain: two protocol replicas, as in the driver's cost table);
     the seconds of the block updates and of the Schur part (`FermionOREX.cost`), the rest;
-    solves (batched and per replica) and CG iterations of the block and Schur terms per attempt;
+    solves (batched and per replica) and CG iterations of the block and Schur terms per attempt, and
+    of the block term the loop iterations (operator applications) per attempt and the outer passes of
+    the mixed-precision solver per solve;
     with --bench-profile, one more repetition with synchronised inclusive timers around the parts of
     the attempt (profile keys below), per attempt;
     the cell's own <W>, <min(1, exp(-W_pair))>, and the rms dH and <min(1, exp(-dH))> of its block
     trajectories (standard errors);
     against the first variant and against the previous one (same option and K, repetition by
-    repetition): the number of replicas with another block or Schur acceptance count, the largest and
+    repetition): the number of replicas with another block or Schur acceptance count, the number of
+    attempts whose swap decision log u < -W_pair differs with the same uniforms u, the largest and
     rms |dW|, and the paired differences of min(1, exp(-W_pair)) per attempt and of the block
     trajectories' dH (rms), min(1, exp(-dH)) and exp(-dH) (mean and standard error), as the
     tolerance knee of doc/fermions_solver_profile.md 9.4; the wall-time ratios to both.
 Profile keys (inclusive; nested ones are inside the block trajectory): protocol, W_gauge
-(bc_action_difference), schur (estimator start/action, Schur refresh/action), block_trajectory,
-gather_scatter (sub only), refresh, momenta, md_integrate, fermion_force (solves + bilinear),
+(bc_action_difference, or the restricted sum of --wgauge-defect-plaquettes), schur (estimator
+start/action, Schur refresh/action), block_trajectory, gather_scatter (sub only), refresh, momenta,
+md_integrate (also the compact MD), fermion_force (solves + bilinear; force_active of the compact MD),
 solves, force_bilinear, gauge_force, energy (action solve and kinetic energy), unitarize,
 plaquette_stat (the plaquette of DDHMC.trajectory, full only).
 Output: a table on stdout and --bench-out (JSON, written after every cell).
@@ -142,6 +146,8 @@ class Profiler:
 def install_profile(prof, orex):
     #   @_'-'   slow on purpose: a sync before and after every timed call
     prof.wrap(orex_module, "bc_action_difference", "W_gauge")
+    if orex.defect_plaquettes is not None:
+        prof.wrap(orex.defect_plaquettes, "action_difference", "W_gauge")
     for obj in (orex.estimator,):
         prof.wrap(obj, "start", "schur")
         prof.wrap(obj, "action", "schur")
@@ -152,13 +158,16 @@ def install_profile(prof, orex):
     prof.wrap(block_lattice_module.SubLatticeBlockHMC, "trajectory", "block_trajectory")
     prof.wrap(block_lattice_module.BlockSubLattice, "gather_links", "gather_scatter")
     prof.wrap(block_lattice_module.BlockSubLattice, "scatter_active", "gather_scatter")
+    prof.wrap(block_lattice_module.BlockSubLattice, "scatter_active_compact", "gather_scatter")
     prof.wrap(orex.block_term, "refresh", "refresh")
     prof.wrap(ddhmc_module, "random_momenta", "momenta")
     prof.wrap(block_lattice_module, "random_momenta", "momenta")
     prof.wrap(hmc_module.HMC, "integrate", "md_integrate")
     prof.wrap(fused_hmc_module.FusedHMC, "integrate", "md_integrate")  # with an update target (else HMC's)
+    prof.wrap(block_lattice_module.CompactBlockMD, "integrate", "md_integrate")
     prof.wrap(fused_hmc_module.FusedWilsonGaugeAction, "force", "gauge_force")
     prof.wrap(orex.block_term, "force", "fermion_force")
+    prof.wrap(orex.block_term, "force_active", "fermion_force")  # the compact MD
     prof.wrap(orex.block_term, "_solve", "solves")
     prof.wrap(orex.block_term, "force_from_solution", "force_bilinear")
     prof.wrap(hmc_module.WilsonGaugeAction, "force", "gauge_force")
@@ -188,6 +197,7 @@ def round_batch(orex, parity):
 def counters(orex):
     b, s = orex.block_term.stats, orex.schur.stats
     return {"block_solves": b["solves"], "block_cg_iter": b["cg_iterations"], "schur_solves": s["solves"],
+            "block_cg_loops": b.get("cg_loop_iterations", 0), "block_outer": b.get("outer_iterations", 0),
             "schur_cg_iter": s["cg_iterations"], "block_s": orex.cost["block_seconds"],
             "schur_s": orex.cost["schur_seconds"], "block_replica_solves": orex.cost["block_replica_solves"],
             "schur_replica_solves": orex.cost["schur_replica_solves"]}
@@ -222,6 +232,8 @@ def run_cell(orex, batch, K, reps, warmup, profile, device):
         "rest_per_attempt": float(w.mean() / attempts) - (tot.get("block_s", 0.0) + tot.get("schur_s", 0.0)) / attempts,
         "block_solves_per_attempt": tot.get("block_solves", 0) / attempts,
         "block_cg_iter_per_attempt": tot.get("block_cg_iter", 0) / attempts,
+        "block_cg_loops_per_attempt": tot.get("block_cg_loops", 0) / attempts,
+        "block_outer_per_solve": tot.get("block_outer", 0) / max(tot.get("block_solves", 0), 1),
         "schur_solves_per_attempt": tot.get("schur_solves", 0) / attempts,
         "schur_cg_iter_per_attempt": tot.get("schur_cg_iter", 0) / attempts,
         "block_replica_solves_per_attempt": tot.get("block_replica_solves", 0) / attempts,
@@ -275,7 +287,11 @@ def compare(ref, other):
     d_schur = sum(int((a["schur_accepted"] != b["schur_accepted"]).sum()) for a, b in zip(ref["records"], other["records"]))
     Wa, Wpa, dHa = _series(ref)
     Wb, Wpb, dHb = _series(other)
+    # the swap decisions log u < -W_pair with the same uniforms for both variants (fixed seed)
+    u = np.random.default_rng(12345).random(Wpa.size)
+    d_swap = int(((np.log(u) < -Wpa) != (np.log(u) < -Wpb)).sum()) if Wpa.size == Wpb.size else -1
     out = {"replicas_compared": int(Wa.size), "replicas_block_acc_differ": d_block, "replicas_schur_acc_differ": d_schur,
+           "attempts_swap_differ": d_swap,
            "max_abs_dW": float(np.abs(Wb - Wa).max()) if Wa.size else float("nan"),
            "rms_dW": float(np.sqrt(np.mean((Wb - Wa) ** 2))) if Wa.size else float("nan"),
            "d_min1_exp_minus_W_pair": _mean_err(np.minimum(1.0, np.exp(-Wpb)) - np.minimum(1.0, np.exp(-Wpa)))}
