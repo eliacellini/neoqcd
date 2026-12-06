@@ -24,7 +24,9 @@
 #               validations (0.56626(14) cold start, trajectories 150-499; 0.56584(14) from SRC_A);
 #   fast        --force-guess zero --force-tol 1e-7 --precision mixed (the fastest validated path);
 #   rucg        the same with --solver rucg (complex64 CG with complex128 reliable updates) and the force
-#               tolerance FORCE_TOL (default 1e-7) (doc/fermions_solver_profile.md, section 8).
+#               tolerance FORCE_TOL (default 1e-7) (doc/fermions_solver_profile.md, section 8);
+#   split       process a: fast at FORCE_TOL (default 1e-5), process b: rucg at FORCE_TOL (the analysis
+#               shows each process alone: one check per solver at the loose tolerance).
 # Outputs in output/plaquette_8x8_fermions/<VARIANT>[_tol<FORCE_TOL> when set]/{a,b}/ (observables.csv, run_meta.json, checkpoint.*;
 # main_hmc's log in <VARIANT>/{a,b}.log). A chain whose checkpoint exists is resumed (--resume), so the
 # same command in a new job extends the run (same worktree path, or OUT pointing at the old outputs).
@@ -62,8 +64,12 @@ case "$VARIANT" in
   fast) EXTRA=(--force-guess zero --force-tol 1e-7 --precision mixed); seeds=(52601 52602) ;;
   rucg) EXTRA=(--force-guess zero --force-tol "${FORCE_TOL:-1e-7}" --precision mixed --solver rucg)
         seeds=(52621 52622) ;;
-  *) echo "unknown VARIANT $VARIANT (production | fast | rucg)"; exit 2 ;;
+  split) EXTRA=(--force-guess zero --force-tol "${FORCE_TOL:-1e-5}" --precision mixed)
+         EXTRA_B=("${EXTRA[@]}" --solver rucg); seeds=(52631 52632) ;;
+  *) echo "unknown VARIANT $VARIANT (production | fast | rucg | split)"; exit 2 ;;
 esac
+EXTRA_B=(${EXTRA_B[@]+"${EXTRA_B[@]}"})
+(( ${#EXTRA_B[@]} )) || EXTRA_B=(${EXTRA[@]+"${EXTRA[@]}"})
 SEED_A="${SEED_A:-${seeds[0]}}"
 SEED_B="${SEED_B:-${seeds[1]}}"
 RUN_SECONDS="${RUN_SECONDS:-1560}"
@@ -80,10 +86,11 @@ chain() {
   # chain <name> <source> <seed>: one main_hmc process, stopped at RUN_SECONDS
   local name=$1 src=$2 seed=$3
   local o="$out/$name"
-  local resume=()
+  local resume=() extra=(${EXTRA[@]+"${EXTRA[@]}"})
+  [[ "$name" == b ]] && extra=(${EXTRA_B[@]+"${EXTRA_B[@]}"})
   [[ -f "$o/checkpoint.json" ]] && resume=(--resume)
-  echo "=== chain $name start $(date -Is) source $src seed $seed ${resume[*]:-}"
-  timeout -s TERM "$RUN_SECONDS" python main/main_hmc.py "${COMMON[@]}" ${EXTRA[@]+"${EXTRA[@]}"} \
+  echo "=== chain $name start $(date -Is) source $src seed $seed ${resume[*]:-} extra [${extra[*]:-}]"
+  timeout -s TERM "$RUN_SECONDS" python main/main_hmc.py "${COMMON[@]}" ${extra[@]+"${extra[@]}"} \
     --start-config "$src" --seed "$seed" --out "$o" ${resume[@]+"${resume[@]}"} >> "$o.log" 2>&1
   local rc=$?
   echo "=== chain $name end $(date -Is) rc=$rc (124 = stopped at RUN_SECONDS)"
