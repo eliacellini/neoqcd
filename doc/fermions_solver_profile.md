@@ -803,7 +803,7 @@ Script `main/bench_solvers_fermions.py`, job `job/debug_bench_solvers_fermions.s
   `reliable_cg` docstring); the ensembles converge slowly enough that round 1 never hit the case.
   66390048, round 2: 6 test units passed (`krylov`, `force_solve_options`, `fast`, `fast_terms`,
   `main_hmc`, `fused_hmc_main`); trajectories at two tolerances, knee near 1e-5, reversibility.
-  The validation run is in §9.7.
+  66393232: reversibility in double and mixed precision (§9.5). The validation jobs are in §9.7.
 - **Exactness.** Every solver returns the true residual recomputed in complex128 and must reach the
   same tolerance. All rows below did (column "true res" in the results files; at force tolerance 1e-7
   the maxima are 2.4e-8 to 9.8e-8, at 1e-12 they are 1.8e-13 to 9.7e-13).
@@ -1051,22 +1051,27 @@ tolerance 1e-5; process b: `--solver rucg` at 1e-5. First 100 trajectories of ea
 Gamma method of `main_hmc` (S = 2), all chains as replicas. Reference: 0.566053(54), the long run
 (32 chains × 1805 trajectories, force tolerance 1e-7 and production combined, `doc/fermions.md`).
 
-Job 66391051 (1560 s, 1.21-1.23 s per trajectory per process with the GPU shared):
+Jobs 66391051 and 66393627 (the second resumes the first, `--resume`, bitwise at trajectory 1250);
+1560 s each, 1.21-1.23 s per trajectory per process with the GPU shared:
 
 | sample | chains × trajectories | plaquette (Gamma) | − 0.566053(54) | acceptance | ⟨e^-dH⟩ | rms dH |
 |---|---|---|---|---|---|---|
-| a: present solver, 1e-5 | 16 × 1178 (100-1277) | 0.566022(101) | −0.3σ | 0.9473 | 1.0022(11) | 0.132 |
-| b: `rucg`, 1e-5 | 16 × 1155 (100-1254) | 0.566034(101) | −0.2σ | 0.9481 | 1.0011(10) | 0.131 |
-| a + b | 32 chains, 37328 | **0.566028(72)**, τ_int 12.8(1.3) | **−0.3σ** | 0.9477(12) | 1.0017(7) | 0.131 |
+| a: present solver, 1e-5 | 16 × 2430 (100-2529) | 0.566118(73), τ_int 14.2(1.5) | +0.7σ | 0.9470 | 1.0006(8) | 0.131 |
+| b: `rucg`, 1e-5 | 16 × 2410 (100-2509) | 0.566120(74), τ_int 13.9(1.5) | +0.7σ | 0.9475 | 1.0005(7) | 0.131 |
+| a + b | 32 chains, 77440 | **0.566119(53)**, τ_int 14.5(1.2) | **+0.9σ** | 0.9472(8) | **1.0006(5)** | 0.131 |
 
-(⟨e^-dH⟩ per process: error from 50-trajectory bins; the a + b row is the job's Gamma analysis.
-χ² of the 32 chain means 42.7 / 31, p = 0.08; error from the chain means 0.000082.)
+(⟨e^-dH⟩ per process: the larger of the naive and the 50-trajectory-bin errors; the a + b row is the
+job's Gamma analysis. χ² of the 32 chain means 38.1 / 31, p = 0.18; error from the chain means
+0.000059. The plaquette does not move with the cut: 0.566111(52) with none, 0.566124(57) from
+trajectory 500.)
 
-- **The plaquette agrees with the reference** within 0.3σ, for each solver and combined; the
-  acceptance 0.9477(12) agrees with the long run's 0.9482(9) at force tolerance 1e-7.
-- ⟨e^-dH⟩ = 1.0017(7) is 2.4σ above 1 (process a 2.0σ, b 1.1σ). The tolerance cannot cause it: the
-  paired knee measurement bounds the change of ⟨e^-dH⟩ from 1e-7 to 1e-5 to +2.3(3.5)e-4 (§9.4), and
-  the reversibility violation is 1e-5 of dH (§9.5). The long run at 1e-7 gave 0.9996(5).
+- **The fastest combinations are validated.** The plaquette agrees with the reference within 0.9σ,
+  for each solver within 0.7σ; the acceptance 0.9472(8) agrees with the long run's 0.9482(9) at force
+  tolerance 1e-7 (0.8σ), and ⟨e^-dH⟩ = 1.0006(5) with 1 (1.2σ).
+- After the first job alone ⟨e^-dH⟩ was 1.0017(7) (2.4σ; process a 2.0σ); the extension brought it to
+  1.2σ, as for a fluctuation. The tolerance could not have caused it: the paired knee measurement
+  bounds the change of ⟨e^-dH⟩ from 1e-7 to 1e-5 to +2.3(3.5)e-4 (§9.4). The plaquette of the first
+  job alone was 0.566028(72) (−0.3σ).
 
 ### 9.8 Recommendation
 
@@ -1106,6 +1111,8 @@ P=/leonardo_work/INF26_sft/ecellini/ferm_runs/plaq_e/output/plaquette_8x8_fermio
 VARIANT=split FORCE_TOL=1e-5 OLD=0 SRC_A=$P/a SRC_B=$P/b \
   sbatch --chdir=$PWD -J ferm-<tag>-val job/debug_plaquette_8x8_fermions.sh                 # §9.7
 ```
+
+The validation command submitted again extends the same chains (`--resume`), as the second job did.
 
 The bench job can also run as the command of `job/debug_tests_fermions.sh` (`<units> -- bash
 job/debug_bench_solvers_fermions.sh`), as rounds 1 and 2 did.
