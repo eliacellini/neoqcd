@@ -517,3 +517,61 @@ Restano della parte standard: RHMC a am = 0.05 con più statistica; corsa lunga 
 - **Causa del blocco, ora con la prova** (il test stampa gli stack dal 5 dicembre): il rank 1 era fermo in `dist.destroy_process_group()` (`main_rex_fermions_distributed.py`, `finally` di `main`), con gli altri due rank già usciti e nessun client sullo store. È la chiusura del gruppo Gloo quando tutti i rank escono subito con un errore (qui il rifiuto di sovrascrivere una corsa finita), non la porta del rendezvous. Raro (2 suite intere su circa 6). Non corretto: la correzione va nel driver (uscire senza distruggere il gruppo quando si esce per errore prima di aver comunicato), con un test che lo ripete molte volte. Lo stesso schema può esistere nel driver distribuito di pura gauge: da guardare, non toccato.
 - Cancellati: i rami `wip/snf` e `wip/rex` su origin, la cartella `.resume_2026-11-28/`, i rami locali di soli strumenti `wip/dd`, `wip/infra-fixtest`, `wip/infra-review`.
 - **Leonardo**: i 43 worktree di prova in `ferm_wt/` (4.2 GB) sono rimossi. Gli output delle corse e i log dei job sono in `/leonardo_work/INF26_sft/ecellini/ferm_runs/<tag>/` (3.2 GB, stessi percorsi relativi; log dei test non conservati). In 146 file JSON di metadati il prefisso assoluto `.../ferm_wt/` è stato riscritto in `.../ferm_runs/`, perché `--start-config` fa parte della chiave di resume e le corse partite da un checkpoint non sarebbero più riprendibili (elenco in `ferm_runs/.relocated_files.txt`, nota in `ferm_runs/README.txt`; i `.pt` non sono toccati). I percorsi di default degli script di job puntano a `ferm_runs/`. Regola nuova in `doc/fermions_leonardo.md`: un worktree si rimuove appena i suoi job sono letti.
+
+## Sessione del 5-6 dicembre 2026 (sera e notte)
+
+Stato finale: `fermions` = questo commit su origin, suite intera verde (933 test, job 66396091),
+Leonardo `neoqcd_test` allineato, `ferm_wt/` vuoto, uscite in `ferm_runs/` (README aggiornato).
+Nessun agente, nessun job, nessun ramo di lavoro pendente.
+
+Metodo standard, dubbi chiusi:
+- Placchetta Wilson 8^4: nessuno scarto. Solve veloci 0.566059(62), standard 0.566036(110),
+  differenza +0.00002(13); combinato 0.566053(54). Gli errori vecchi (0.00014) erano sottostimati
+  di 1.3-1.5 volte: tau_int della placchetta 15-19, su catene corte usare la dispersione delle
+  medie di catena e non il solo metodo Gamma.
+- Clover 4^4: <exp(-dH)> = 0.99993(25).
+- Blocco alla chiusura del REX distribuito: stallo sul GIL in torch 2.0 quando il backend Gloo viene
+  distrutto; corretto con `destroy_process_group(device)` (9/273 blocchi prima, 0/330 dopo), stessa
+  correzione in `main_pg_fermions.py`. I driver di pura gauge hanno la chiusura normale (esposti
+  solo su CPU/Gloo): segnalato, non toccati.
+- RHMC am = 0.05: resta -2.35 sigma (0.46454(16) contro 0.46497(8)), ma una revisione in sola
+  lettura e i test esatti densi a 4^4 (`test_fermions_rhmc_exact4d.py`, accordo 1e-10..1e-14) non
+  trovano difetti. Trattato come fluttuazione, riserva scritta in doc 5g. Circa 8 job per 4 sigma.
+
+O-REX con fermioni (doc 5h, 5j; note per Roberto in `doc/fermions_orex_block_update_notes.pdf`):
+- Decomposizione det D = det D_Lambda det D_rest det R per un blocco attorno al difetto
+  (`defect_block.py`). Il rumore del termine di Schur dipende dal margine tra link mossi e bordo
+  del blocco, non dal volume: uno strato in piu' lo divide per 6-13. A 16^4 il blocco 10^4 con
+  margine 4 muove tutti i 104 link che dipendono da c con Var W_Schur 0.06-0.11.
+- Driver `main/main_orex_fermions.py`: opzione 1 (Schur una volta nel lavoro, phi = R(U_0) eta) e
+  opzione 2 (accetta/rifiuta con Schur a ogni update). Piloti: 8^4 accettazione swap 0.39-0.40
+  (REX) -> 0.49-0.52 (K=4) -> 0.52-0.57 (K=8); 16^4 0.36 -> 0.505(30) / 0.529(42) a K=4.
+  Nessuna delle due opzioni e' chiaramente migliore. Limite attuale: gli update di blocco applicano
+  l'operatore su tutto il reticolo (a 16^4 4.0 s su 4.2 s per tentativo): serve un kernel sul solo
+  blocco prima di parlare di guadagno netto. Nessun confronto in C x tau_int(Q^2) (piloti corti).
+- Ensemble 16^4 (16 catene, 301 traiettorie da 8^4 replicato): termalizzato nella placchetta
+  (0.564978(32)), senza storia della carica topologica; tr S(y;y) cambia di 2.6 sigma tra le
+  traiettorie 175 e 301, quindi forse non ancora nei fermioni.
+
+Osservabili (doc 5i, `mesons.py`): a 16^4, beta 5.6, kappa 0.153, massa PCAC nuda 0.1495(10),
+massa efficace del pione ancora in discesa a meta' reticolo, a m_pi <= 0.72: quark pesanti.
+
+Velocita' del solver (`doc/fermions_solver_profile.md` sezioni 8-9), tutto facoltativo:
+- Kernel (`--cg-kernel iter12_c3`, `fused_cg.py`): una chiamata per iterazione, link a 12 reali.
+- Algoritmi: nessun metodo di Krylov batte il CG attuale a queste masse (BiCGStab, CR, GCR,
+  SAP+GCR 0.13-0.62x; deflazione non costruita, stima massima 1.34x). Il guadagno e' la tolleranza
+  della forza: `--force-tol 1e-5` (ginocchio misurato), piu' `--solver rucg` (aggiornamenti
+  affidabili, reversibilita' 14 volte migliore a 16^4).
+- Insieme, misurato nello stesso job (B16, s per traiettoria): 8^4 0.930 -> 0.595 (1.56x),
+  16^4 8.04 -> 5.04 (1.60x). Decisioni di accettazione identiche. Placchetta 8^4 a tolleranza 1e-5:
+  0.566119(53).
+
+Aperto:
+- Kernel per l'update sul solo blocco (O-REX), poi corse vere O-REX contro REX e NEO-REX con i flow.
+- Due punti non capiti della misura di Schur (doc 5h): Var W_Schur che scende con n_step a 16^4
+  con blocco 6^4 e margine 3 (3.5 sigma); un'accettazione al primo update a 2.3 sigma.
+- Topologia e termalizzazione fermionica dell'ensemble a 16^4.
+- Pura gauge, da verificare dall'utente: `Defect.protocol_patch_mask(0)` contiene 68 dei 104 link
+  che dipendono da c, contro la sua docstring (probabile scarto di uno strato temporale).
+- Operatore staggered fuso, clover sul percorso veloce, RHMC con i kernel; pulizia del codice
+  (liste del 14 e 20 novembre); N_f = 2+1.
