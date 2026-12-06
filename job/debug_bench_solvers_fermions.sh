@@ -23,7 +23,8 @@
 #   b16   16^4, batch 16, every section with fewer repetitions (time budget);
 #   r8    8^4, the second round: trajectories present / rucg at force tolerances 1e-7 and 1e-5, the knee
 #         near 1e-5 (16 trajectories x 16 per tolerance), reversibility;
-#   r16   16^4, the same with fewer repetitions.
+#   r16   16^4, the same with fewer repetitions;
+#   rev   reversibility at 8^4 and 16^4: double precision against the mixed solvers, 1e-7 and 1e-5.
 # Extra flags are appended to every run (later flags win).
 # Outputs in output/bench_solvers_fermions/<job id>/<run>/results.json; the log in reports/ (or the job log).
 
@@ -75,6 +76,10 @@ for r in ${RUNS:-b8 b16}; do
     r16) run r16 --config "$CONFIG16" --batch 16 --sections traj knee rev \
            --traj-variants present rucg present@1e-5 rucg@1e-5 --traj-repeats 3 \
            --knee-tols 1e-7 1e-5 3e-5 --knee-repeats 4 --rev-variants present rucg@1e-5 --time-budget 800 "$@" ;;
+    rev) run rev8 --config "$CONFIG8" --batch 16 --sections rev \
+           --rev-variants double double@1e-5 present present@1e-5 rucg rucg@1e-5 "$@"
+         run rev16 --config "$CONFIG16" --batch 16 --sections rev \
+           --rev-variants double double@1e-5 present present@1e-5 rucg rucg@1e-5 "$@" ;;
     *) echo "unknown run $r"; rc_all=2 ;;
   esac
 done

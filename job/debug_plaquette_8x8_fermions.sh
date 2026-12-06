@@ -25,7 +25,7 @@
 #   fast        --force-guess zero --force-tol 1e-7 --precision mixed (the fastest validated path);
 #   rucg        the same with --solver rucg (complex64 CG with complex128 reliable updates) and the force
 #               tolerance FORCE_TOL (default 1e-7) (doc/fermions_solver_profile.md, section 8).
-# Outputs in output/plaquette_8x8_fermions/<VARIANT>/{a,b}/ (observables.csv, run_meta.json, checkpoint.*;
+# Outputs in output/plaquette_8x8_fermions/<VARIANT>[_tol<FORCE_TOL> when set]/{a,b}/ (observables.csv, run_meta.json, checkpoint.*;
 # main_hmc's log in <VARIANT>/{a,b}.log). A chain whose checkpoint exists is resumed (--resume), so the
 # same command in a new job extends the run (same worktree path, or OUT pointing at the old outputs).
 # Then the analysis (neoqcd.obs.Obs, the Gamma method of main_hmc's summary, S = 2): the trajectories
@@ -69,7 +69,7 @@ SEED_B="${SEED_B:-${seeds[1]}}"
 RUN_SECONDS="${RUN_SECONDS:-1560}"
 N_TRAJ="${N_TRAJ:-5000}"
 CUT="${CUT:-100}"
-out="${OUT:-output/plaquette_8x8_fermions/${VARIANT}}"
+out="${OUT:-output/plaquette_8x8_fermions/${VARIANT}${FORCE_TOL:+_tol$FORCE_TOL}}"
 mkdir -p "$out"
 COMMON=(--device cuda --D 4 --T 8 --L 8 --N 3 --fermions wilson --beta 5.6 --kappa 0.153 --batch 16
         --tau 1.0 --n-steps 10 --n-gauge-substeps 4 --integrator omelyan --fast --kernel cuda --md-kernels all
