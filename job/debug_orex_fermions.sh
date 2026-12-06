@@ -56,6 +56,9 @@
 #   plaq16b  the same check again (seeds SSEED (16220) + 1..4): plain REX on chains 0-9 and O-REX option 1
 #            K = 8 (LOREX) on chains 6-15 (the start subsets of plaq16 swapped, from SUB), once with the
 #            defect at t = 0 (block across the time boundary) and once at t = 8, x = 8 (no boundary).
+#   plaq16c  REX against O-REX at c = 1 (seeds SSEED (16230) + 1..4): the 16 chains of the continued HMC
+#            (HSTART) split into start_c (0-7) and start_d (8-15), reused cyclically by SCHAINS (2) ladders
+#            per GPU. GPU 0 rex_c, GPU 1 orex_d, GPU 2 rex_d, GPU 3 orex_c (O-REX option 1 K = 8 with LOREX).
 # BLOCK_LATTICE (full) is --orex-block-lattice of the pilots; OREX_EXTRA (empty) more O-REX driver
 # options for every run (e.g. "--orex-md-kernels all --schur-lambda-sub"); GPU_B (1) is the GPU of
 # their second run (0 on a one-GPU job: both runs share it).
@@ -249,6 +252,37 @@ EOF
     run 2 rex_t8 "$m" "${common[@]}" "${t8[@]}" --orex-steps 1 --start-config "$SUB/start_b/checkpoint" --seed $(( SSEED + 3 ))
     run 3 orex_t8 "$m" "${common[@]}" "${t8[@]}" --orex-steps 8 --start-config "$SUB/start_a/checkpoint" --seed $(( SSEED + 4 ))
     NAMES=(rex_t0 orex_t0 rex_t8 orex_t8)
+    finish "${NAMES[@]}" ;;
+  plaq16c)  # REX against O-REX at c = 1: disjoint start subsets of the continued HMC, swapped between the two pairs
+    SSEED="${SSEED:-16230}" STHERM="${STHERM:-20}" SCHAINS="${SCHAINS:-2}"
+    LADDER_FULL="${LADDER_FULL:-$R/rex/output/rex_fermions/pilot_ladder/ladder2.json}"
+    LOREX="${LOREX:---orex-block-lattice sub --orex-md-kernels all --schur-lambda-sub --schur-guess --block-force-tol 1e-6 --schur-tol 1e-6 --block-action-guess --orex-compact-md --orex-gauge-box --wgauge-defect-plaquettes}"
+    read -r -a lorex <<< "$LOREX"
+    HSTART="${HSTART:-output/orex_fermions/plaq16_66489415/hmc_cont/checkpoint}"
+    python - "$HSTART" "$OUT" <<'EOF' || exit 2
+import sys
+from pathlib import Path
+from neoqcd.fermions.io import load_state, save_state
+from neoqcd.fermions.lattice import Geometry
+U, meta, _ = load_state(sys.argv[1])
+g = meta["geometry"]
+for name, idx in (("start_c", list(range(8))), ("start_d", list(range(8, 16)))):
+    Path(sys.argv[2], name).mkdir(parents=True, exist_ok=True)
+    save_state(Path(sys.argv[2], name, "checkpoint"), U[idx].clone(), geometry=Geometry(g["D"], g["T"], g["L"], g["N"]),
+               beta=meta["beta"], fermions=meta["fermions"], trajectory=meta["trajectory"], time_sign=meta["time_sign"],
+               kappa=meta["kappa"], extra={"source": sys.argv[1], "chains": idx})
+    print(f"=== {name}: chains {idx} of {sys.argv[1]} (trajectory {meta['trajectory']})")
+EOF
+    m=$(minutes_left 1)
+    common=("${P16[@]}" "${FAST[@]}" --force-tol 1e-5 --ladder "$LADDER_FULL" --n-chains "$SCHAINS" --therm "$STHERM"
+            --start-repeat --swap-parity alternating --option 1 --block-size 10 --margin 4 --block-tau 1.0
+            --block-md-steps 3 --block-gauge-substeps 4 --save-every 5 --region-plaquettes --save-config "${OREX[@]}"
+            "${lorex[@]}")
+    run 0 rex_c "$m" "${common[@]}" --orex-steps 1 --start-config "$OUT/start_c/checkpoint" --seed $(( SSEED + 1 ))
+    run 1 orex_d "$m" "${common[@]}" --orex-steps 8 --start-config "$OUT/start_d/checkpoint" --seed $(( SSEED + 2 ))
+    run 2 rex_d "$m" "${common[@]}" --orex-steps 1 --start-config "$OUT/start_d/checkpoint" --seed $(( SSEED + 3 ))
+    run 3 orex_c "$m" "${common[@]}" --orex-steps 8 --start-config "$OUT/start_c/checkpoint" --seed $(( SSEED + 4 ))
+    NAMES=(rex_c orex_d rex_d orex_c)
     finish "${NAMES[@]}" ;;
   bench8|bench16)
     if [[ "$MODE" == bench8 ]]; then
