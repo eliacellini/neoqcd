@@ -17,13 +17,17 @@ streams advance, identically for every variant). Reported per (option, K, varian
     solves (batched and per replica) and CG iterations of the block and Schur terms per attempt;
     with --bench-profile, one more repetition with synchronised inclusive timers around the parts of
     the attempt (profile keys below), per attempt;
-    against the first variant (same option and K, repetition by repetition): the largest |dW| per
-    replica, the number of replicas with another block or Schur acceptance count, and the largest
-    change of min(1, exp(-W_pair)).
+    the cell's own <W>, <min(1, exp(-W_pair))>, and the rms dH and <min(1, exp(-dH))> of its block
+    trajectories (standard errors);
+    against the first variant and against the previous one (same option and K, repetition by
+    repetition): the number of replicas with another block or Schur acceptance count, the largest and
+    rms |dW|, and the paired differences of min(1, exp(-W_pair)) per attempt and of the block
+    trajectories' dH (rms), min(1, exp(-dH)) and exp(-dH) (mean and standard error), as the
+    tolerance knee of doc/fermions_solver_profile.md 9.4; the wall-time ratios to both.
 Profile keys (inclusive; nested ones are inside the block trajectory): protocol, W_gauge
 (bc_action_difference), schur (estimator start/action, Schur refresh/action), block_trajectory,
 gather_scatter (sub only), refresh, momenta, md_integrate, fermion_force (solves + bilinear),
-force_solves, force_bilinear, gauge_force, energy (action solve and kinetic energy), unitarize,
+solves, force_bilinear, gauge_force, energy (action solve and kinetic energy), unitarize,
 plaquette_stat (the plaquette of DDHMC.trajectory, full only).
 Output: a table on stdout and --bench-out (JSON, written after every cell).
 
@@ -55,6 +59,7 @@ import main_orex_fermions as drv  # noqa: E402
 
 import neoqcd.fermions.block_lattice as block_lattice_module  # noqa: E402
 import neoqcd.fermions.ddhmc as ddhmc_module  # noqa: E402
+import neoqcd.fermions.fused_hmc as fused_hmc_module  # noqa: E402
 import neoqcd.fermions.hmc as hmc_module  # noqa: E402
 import neoqcd.fermions.orex as orex_module  # noqa: E402
 
@@ -151,6 +156,8 @@ def install_profile(prof, orex):
     prof.wrap(ddhmc_module, "random_momenta", "momenta")
     prof.wrap(block_lattice_module, "random_momenta", "momenta")
     prof.wrap(hmc_module.HMC, "integrate", "md_integrate")
+    prof.wrap(fused_hmc_module.FusedHMC, "integrate", "md_integrate")  # with an update target (else HMC's)
+    prof.wrap(fused_hmc_module.FusedWilsonGaugeAction, "force", "gauge_force")
     prof.wrap(orex.block_term, "force", "fermion_force")
     prof.wrap(orex.block_term, "_solve", "solves")
     prof.wrap(orex.block_term, "force_from_solution", "force_bilinear")
@@ -202,7 +209,8 @@ def run_cell(orex, batch, K, reps, warmup, profile, device):
         out["wall"].append(wall)
         out["records"].append({"work": rec["work"].detach().cpu().double().numpy(),
                                "block_accepted": rec["block_accepted"].numpy(),
-                               "schur_accepted": rec["schur_accepted"].numpy(), "counts": d})
+                               "schur_accepted": rec["schur_accepted"].numpy(),
+                               "block_dH": rec["block_dH"].numpy(), "counts": d})
     w = np.array(out["wall"])
     n = max(len(w), 1)
     tot = {k: sum(r["counts"][k] for r in out["records"]) / n for k in out["records"][0]["counts"]} if out["records"] else {}
@@ -234,25 +242,48 @@ def run_cell(orex, batch, K, reps, warmup, profile, device):
     return out
 
 
+def _series(cell):
+    """(W per replica, W_pair per attempt, dH per block trajectory) of all repetitions, flattened."""
+    W, Wp, dH = [], [], []
+    for r in cell["records"]:
+        h = r["work"].size // 2
+        W.append(r["work"])
+        Wp.append(r["work"][:h] + r["work"][h:])
+        dH.append(r["block_dH"].reshape(-1))
+    cat = (lambda xs: np.concatenate(xs) if xs else np.zeros(0))  # noqa: E731
+    return cat(W), cat(Wp), cat(dH)
+
+
+def _mean_err(x):
+    if x.size == 0:
+        return float("nan"), float("nan")
+    return float(x.mean()), float(x.std(ddof=1) / math.sqrt(x.size)) if x.size > 1 else float("nan")
+
+
+def statistics(cell):
+    """The cell's own <W>, <min(1, e^-W_pair)>, dH rms and <min(1, e^-dH)> (errors: standard errors)."""
+    W, Wp, dH = _series(cell)
+    return {"W": _mean_err(W), "min1_exp_minus_W_pair": _mean_err(np.minimum(1.0, np.exp(-Wp))),
+            "block_dH_rms": float(np.sqrt(np.mean(dH ** 2))) if dH.size else float("nan"),
+            "block_min1_exp_minus_dH": _mean_err(np.minimum(1.0, np.exp(-dH))), "block_trajectories": int(dH.size)}
+
+
 def compare(ref, other):
-    """Repetition by repetition against the reference variant (module doc)."""
-    dW, d_block, d_schur, d_p, n = 0.0, 0, 0, 0.0, 0
-    for a, b in zip(ref["records"], other["records"]):
-        dW = max(dW, float(np.abs(a["work"] - b["work"]).max()))
-        d_block += int((a["block_accepted"] != b["block_accepted"]).sum())
-        d_schur += int((a["schur_accepted"] != b["schur_accepted"]).sum())
-        h = a["work"].size // 2
-        pa = np.minimum(1.0, np.exp(-(a["work"][:h] + a["work"][h:])))
-        pb = np.minimum(1.0, np.exp(-(b["work"][:h] + b["work"][h:])))
-        d_p = max(d_p, float(np.abs(pa - pb).max()))
-        n += a["work"].size
-    return {"max_abs_dW": dW, "replicas_block_acc_differ": d_block, "replicas_schur_acc_differ": d_schur,
-            "max_abs_d_min1_exp_minus_W_pair": d_p, "replicas_compared": n}
-
-
-def mean_W(cell):
-    W = np.concatenate([r["work"] for r in cell["records"]]) if cell["records"] else np.zeros(1)
-    return float(W.mean()), float(W.std(ddof=1) / math.sqrt(W.size)) if W.size > 1 else float("nan")
+    """Repetition by repetition against the reference variant (module doc): decisions, and the paired
+    differences of the solver's part (as doc/fermions_solver_profile.md 9.4)."""
+    d_block = sum(int((a["block_accepted"] != b["block_accepted"]).sum()) for a, b in zip(ref["records"], other["records"]))
+    d_schur = sum(int((a["schur_accepted"] != b["schur_accepted"]).sum()) for a, b in zip(ref["records"], other["records"]))
+    Wa, Wpa, dHa = _series(ref)
+    Wb, Wpb, dHb = _series(other)
+    out = {"replicas_compared": int(Wa.size), "replicas_block_acc_differ": d_block, "replicas_schur_acc_differ": d_schur,
+           "max_abs_dW": float(np.abs(Wb - Wa).max()) if Wa.size else float("nan"),
+           "rms_dW": float(np.sqrt(np.mean((Wb - Wa) ** 2))) if Wa.size else float("nan"),
+           "d_min1_exp_minus_W_pair": _mean_err(np.minimum(1.0, np.exp(-Wpb)) - np.minimum(1.0, np.exp(-Wpa)))}
+    if dHa.size and dHa.size == dHb.size:
+        out.update(rms_d_block_dH=float(np.sqrt(np.mean((dHb - dHa) ** 2))),
+                   d_block_min1_exp_minus_dH=_mean_err(np.minimum(1.0, np.exp(-dHb)) - np.minimum(1.0, np.exp(-dHa))),
+                   d_block_exp_minus_dH=_mean_err(np.exp(-dHb) - np.exp(-dHa)))
+    return out
 
 
 def main(argv=None):
@@ -270,24 +301,40 @@ def main(argv=None):
                 if bench.bench_minutes and time.time() - t_start > 60.0 * bench.bench_minutes:
                     print(f"=== time budget reached, skipping option {option} K {K} {name}", flush=True)
                     continue
-                args = drv.parse_args(rest + ["--option", str(option)] + extra)
-                device = drv.choose_device(args.device)
-                orex, _, info = drv.build_orex(args, device)
-                batch = round_batch(orex, bench.bench_parity)
-                cell = run_cell(orex, batch, K, bench.bench_reps, bench.bench_warmup, bench.bench_profile, device)
-                cell.update(option=option, K=K, variant=name, block=info["block"],
-                            W_mean=mean_W(cell))
+                try:
+                    args = drv.parse_args(rest + ["--option", str(option)] + extra)
+                    device = drv.choose_device(args.device)
+                    orex, _, info = drv.build_orex(args, device)
+                    batch = round_batch(orex, bench.bench_parity)
+                    cell = run_cell(orex, batch, K, bench.bench_reps, bench.bench_warmup, bench.bench_profile, device)
+                except Exception as exc:  # noqa: BLE001 - one failing variant must not stop the others
+                    print(f"option {option} K {K} {name:>12s}: FAILED {exc.__class__.__name__}: {exc}", flush=True)
+                    results["cells"].append({"option": option, "K": K, "variant": name,
+                                             "error": f"{exc.__class__.__name__}: {exc}"})
+                    orex = batch = None
+                    continue
+                cell.update(option=option, K=K, variant=name, block=info["block"], statistics=statistics(cell))
+                s = cell["summary"]
                 if name != variants[0][0] and variants[0][0] in cells:
                     cell["vs_reference"] = compare(cells[variants[0][0]], cell)
+                    cell["speedup_vs_reference"] = cells[variants[0][0]]["summary"]["wall_mean"] / s["wall_mean"]
+                if cells:
+                    prev = list(cells)[-1]
+                    cell["previous"] = prev
+                    cell["speedup_vs_previous"] = cells[prev]["summary"]["wall_mean"] / s["wall_mean"]
+                    if prev != variants[0][0]:
+                        cell["vs_previous"] = compare(cells[prev], cell)
                 cells[name] = cell
-                s = cell["summary"]
                 print(f"option {option} K {K} {name:>12s}: {s['per_attempt']:.4f} +- {s['per_attempt_std']:.4f} s/attempt "
                       f"({len(cell['wall'])} reps x {cell['attempts']} attempts, {cell['replicas']} replicas); block "
                       f"{s['block_per_attempt']:.4f} s, Schur {s['schur_per_attempt']:.4f} s, rest {s['rest_per_attempt']:.4f} s; "
                       f"solves/attempt block {s['block_solves_per_attempt']:.2f} ({s['block_cg_iter_per_attempt']:.0f} it) "
                       f"Schur {s['schur_solves_per_attempt']:.2f} ({s['schur_cg_iter_per_attempt']:.0f} it); "
-                      f"<W> {cell['W_mean'][0]:.4f}({cell['W_mean'][1]:.4f})"
-                      + (f"; vs {variants[0][0]}: {cell['vs_reference']}" if "vs_reference" in cell else ""), flush=True)
+                      f"statistics {cell['statistics']}"
+                      + (f"; x{cell['speedup_vs_reference']:.3f} vs {variants[0][0]}: {cell['vs_reference']}"
+                         if "vs_reference" in cell else "")
+                      + (f"; x{cell['speedup_vs_previous']:.3f} vs {cell['previous']}" if "previous" in cell else "")
+                      + (f": {cell['vs_previous']}" if "vs_previous" in cell else ""), flush=True)
                 if "profile" in cell:
                     print("    profile (s/attempt): " + ", ".join(f"{k} {v:.4f}" for k, v in cell["profile"].items()), flush=True)
                 results["cells"].append({k: v for k, v in cell.items() if k != "records"})
