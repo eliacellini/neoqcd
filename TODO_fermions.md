@@ -11,11 +11,9 @@ Last update: 6 December 2026.
 
 Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then NEO-REX.
 
-- [ ] **Optimise an O-REX attempt** (in progress, branch `wip/oblk`). The block-only updates apply
-  the whole-lattice operator with masks: at 16^4 with a 10^4 block they are 4.0 of the 4.2 s of an
-  attempt. To do: the block operator on a sub-lattice with Dirichlet boundaries; the solver
-  options of `doc/fermions_solver_profile.md` 9.10 on the block and Schur solves; gauge force on
-  the block only; whatever else the profile shows above 5%. All opt-in. (doc 5j)
+- [ ] **What is left of the O-REX attempt** (all on: 0.246 s at 16^4, option 1, K = 4; doc 5j "All
+  together"): a link update and kicks on the 768 active links only instead of every sub-lattice
+  link (about 8 %), and W_gauge from the defect plaquettes only (about 5 %). Not implemented.
 - [ ] **Scaling in n_step and L_d.** Swap acceptance and work (mean, variance) against K at
   L_d = 2, 3, 4, at 8^4 and 16^4, options 1 and 2, with real statistics (the pilots have K = 1, 4,
   8 at 8^4 and K = 4 at 16^4, errors of 3-4% on the acceptance). The block side is L_d + 2 margin:

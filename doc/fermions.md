@@ -3504,6 +3504,13 @@ What it does:
   gathered to Λ. So the sub path draws the same numbers in the same order as the full path. The two
   paths agree trajectory by trajectory up to rounding and the solver tolerance, and the protocol
   generator ends in the same state.
+- So `sub` reproduces `full` trajectory by trajectory, not only in distribution: the same block
+  and Schur decisions, works and links equal to rounding and the solver tolerance (tests below;
+  |ΔW| ≤ 7.6e-10 over 48-96 replicas per bench cell). The same holds with the exact options of "The
+  rest of the attempt" (MD kernels, Schur guess, Schur D_Λ on the sub-lattice, block action guess).
+  The two tolerance knees move the works by up to 5.5e-4. No decision changed in any bench cell,
+  but a long run would flip one sooner or later, and from then on it agrees with `full` only in
+  distribution. The pilots with all options on are such runs.
 
 Tests (`test_fermions_orex_sublattice`, CPU, complex128, SU(3); a CUDA class on 8^4):
 - Geometry on 7 blocks (2D 8 × 8 and 4D 8 × 6³): even and odd corners, a block across the time
@@ -3512,7 +3519,10 @@ Tests (`test_fermions_orex_sublattice`, CPU, complex128, SU(3); a CUDA class on 
   full operator to 1e-12 (relative). Three mutants of the geometry (subclasses) are caught: the
   parity of the shift ignored, the time sign on every local t = 0 link, and the time sign on none.
   Their largest deviations are 1.4-2 (the two sign mutants) and far larger (the parity mutant, whose
-  even half holds other sites), against a threshold of 1e-3.
+  even half holds other sites), against a threshold of 1e-3. Each mutant is run on two of the
+  blocks, and the correct class passes the same cases to 1e-12. The zeroed links (no wrap), the force
+  mask and the random streams have no mutant: they are checked directly (the operator against the
+  masked full one, the inactive links bitwise, the generator states equal).
 - Block term against `FastLambdaTwoFlavour`: refresh (φ, η†η, generator state), action, force on
   the active links and action differences, to the solver tolerance; also in mixed precision and
   with the fused loop kernel.
@@ -3523,9 +3533,14 @@ Tests (`test_fermions_orex_sublattice`, CPU, complex128, SU(3); a CUDA class on 
   attempts of the full run (works to 1.3e-15, identical decisions). The classes of
   `test_fermions_orex` run on the sub path too (their 4 × 4 lattice is the whole sub-lattice).
 - CUDA, 8^4, a 6^4 block at margin 2, fused hop in mixed precision: |W_sub − W_full| ≤ 2.5e-11 and
-  identical decisions; with every exact option below on, 7.8e-9 and identical decisions.
-- Jobs 66433130 (sub path: the new file and `test_fermions_orex`, all green), 66436054 and @@JOBS
-  (the options).
+  identical decisions; with every exact option below on, 8.8e-9 and identical decisions.
+- The options: each is checked against the full path in protocols (works, decisions, streams as
+  above). With the block action guess (CPU, double precision) the decisions are the same, the works
+  agree to 3e-14, and the block CG iterations fall by 16-17 % (285 → 238 and 312 → 260).
+- Jobs: 66433130 (the sub path: the new file and `test_fermions_orex`). 66436054 found a regression
+  in `test_fermions_ddhmc_fast`, fixed in the next commit. 66437035 and 66441945 test the options.
+  66444009 ran the whole fermion suite on the final code: 67 units, all green (the usual skips:
+  slow, two-GPU and compiler-only tests).
 
 Cost, sub against full. `main/bench_orex_fermions.py` (`MODE=bench8` / `bench16` of
 `job/debug_orex_fermions.sh`) times the protocols of one swap round at the pilot settings (start
@@ -3568,6 +3583,13 @@ kept only if it was faster for the same result.
   tolerance.
 - `--block-force-tol` (force solves of the block updates; the block Metropolis keeps `--block-tol`)
   and `--schur-tol`: the knees below.
+- `--block-action-guess`: the action solve of each block Metropolis step starts from the last
+  force solution of its trajectory (`reuse_guess` of the block term). The force solves keep the
+  zero guess, so the block MD is unchanged, and the action is exact to `--block-tol`. With the
+  block force tolerance at 1e-6, the inner tolerance of the mixed-precision solver, the last force
+  solve is the first refinement pass of the cold action solve: the same operator, source and inner
+  tolerance. So the guess skips that pass, and the action, dH and every decision are bitwise those
+  of the cold start (job 66441945: all differences exactly 0).
 
 Measured gains at K = 4: the speed-up (time ratio) of each option against the state named in the
 second column, on the same batch in the same job (jobs 66436054 and 66436055 with 3 repetitions,
@@ -3584,15 +3606,20 @@ second column, on the same batch in the same job (jobs 66436054 and 66436055 wit
 | Schur D_Λ on the sub-lattice | MD all | ×1.000 | ×0.987 | ×1.076 | ×1.142 | yes |
 | both Schur options | MD all | ×1.003 | ×1.016 | ×1.095 | ×1.136 | yes |
 | rucg for the Schur solves | the kept options + iter12_c3 + rucg (blocks) | ×0.985 | ×0.958 | ×0.966 | ×0.936 | no |
+| block action guess (job 66441945, 8 repetitions) | all on (below) | ×1.009 | ×1.016 | ×1.037 | ×1.017 | yes |
 
-The spread of single cells is 0.5-1.5 %, so ratios within about 1.02 of 1 are not resolved.
+The spread of single cells is 0.5-1.5 %, so ratios within about 1.02 of 1 are not resolved. The
+block action guess is resolved in its own part: the Metropolis energy of the block updates falls
+from 0.025 to 0.016 s per attempt at 16^4 and from 0.006 to 0.004 s at 8^4 (K = 4), in all eight
+cells (K = 4 and 8, both options, both lattices). At K = 8 the speed-up is ×1.069 / ×1.035 (8^4)
+and ×1.051 / ×1.024 (16^4).
 
 - The gauge force kernel is the largest step: the torch gauge force took 0.354 s of the 0.882 s
   sub attempt at 16^4 (option 1), the kernel 0.011 s.
 - The CG kernel iter12_c3, 1.56× on the whole-lattice HMC (doc/fermions_solver_profile.md §9.10), is
   slower than the step kernel on the 6^4 and 10^4 sub-lattices. rucg (mixed precision, reliable
   updates) is not faster than the mixed-precision CG for the block or the Schur solves. These three
-  options were removed again (commits 8955d65, 6881315).
+  options were removed again (commits 4f24c7b, b2ff952).
 - The Schur guess saves few iterations: 64 → 57 per attempt at 8^4 (option 2), 186 → 185 at 16^4.
   After a block update of 768 active links the residual of the guess is not small. It is kept
   because it is exact and never measurably slower.
@@ -3662,6 +3689,9 @@ attempt at K = 4; "all on" = `--orex-block-lattice sub --orex-md-kernels all --s
 | + Schur tolerance 1e-6 = all on | 0.0442(6) | 0.0591(3) | 0.2460(53) | 0.4329(66) |
 | full / all on | 6.2 | 5.0 | 17.0 | 10.4 |
 | all on, K = 8 (full: jobs 66433728/30) | 0.0916(10) (full 0.627) | 0.1353(25) (full 0.694) | 0.4523(17) (full 9.51) | 0.9926(158) (full 10.49) |
+| + block action guess (job 66441945, 8 repetitions; all on in that job in brackets) | 0.0441(7) [0.0445(3)] | 0.0587(9) [0.0596(11)] | 0.2388(49) [0.2475(48)] | 0.4225(109) [0.4296(105)] |
+| the same, K = 8 | 0.0918(7) [0.0982(6)] | 0.1362(16) [0.1410(17)] | 0.4360(43) [0.4581(45)] | 0.9838(85) [1.0071(91)] |
+| full / (all on + block action guess), K = 4, across the two jobs | 6.2 | 5.1 | 17.5 | 10.6 |
 
 - K = 1 (plain REX swap) costs 0.0003 s (8^4) and 0.0030 s (16^4) per attempt in every state.
 - In every cell all block and Schur decisions are those of the full path (48 replicas at 16^4, 96 at
@@ -3674,13 +3704,15 @@ attempt at K = 4; "all on" = `--orex-block-lattice sub --orex-md-kernels all --s
   |---|---|---|---|---|
   | block updates | 0.036 (82 %) | 0.036 (61 %) | 0.150 (61 %) | 0.151 (35 %) |
   | of which force solves and force | 0.025 | 0.026 | 0.091 | 0.091 |
-  | of which Metropolis energy (action solve at 1e-10) | 0.006 | 0.006 | 0.025 | 0.025 |
+  | of which Metropolis energy (action solve at 1e-10; with the block action guess) | 0.006 (0.004) | 0.006 (0.004) | 0.025 (0.016) | 0.025 (0.016) |
   | of which gauge force kernel | 0.002 | 0.002 | 0.011 | 0.011 |
   | Schur part | 0.007 (16 %) | 0.022 (37 %) | 0.084 (34 %) | 0.270 (62 %) |
   | rest (W_gauge, swap bookkeeping) | 0.001 | 0.001 | 0.012 (5 %) | 0.013 (3 %) |
 
-  The rest of the block part (link update, momenta, gather and scatter, unitarisation) is
-  0.003-0.02 s. Nothing outside the solves is above 5 % of an attempt.
+  The rest of the block part (link update, kicks and masks of the MD, momenta, gather and scatter,
+  unitarisation) is 0.003 s at 8^4 and 0.023 s at 16^4. About 0.020 s of it is the MD outside the
+  forces, 8 % of a 16^4 option-1 attempt. With W_gauge (0.012 s, 5 %) these are the only parts
+  outside the solves at or above 5 % of an attempt. Both are left open (Not done).
 - Solves per attempt at 16^4, K = 4, all on: 24 block solves per replica on the 10^4 sub-lattice
   (65 CG iterations each, batched over the 16 replicas), and 3 (option 1) or 9 (option 2) Schur
   solves per replica (96 and 101 iterations each). Of the Schur solves only the D_Λ solve of each
@@ -3689,12 +3721,51 @@ attempt at K = 4; "all on" = `--orex-block-lattice sub --orex-md-kernels all --s
 - One O-REX step against one REX step at 16^4 (the pilot: 8 attempts per step, HMC 8.17 s per step
   for the 16 configurations, 22 solves per configuration): a K = 4 step costs 8.17 + 8 × 0.246 =
   10.1 s (option 1) and 8.17 + 8 × 0.433 = 11.6 s (option 2), i.e. 1.24× and 1.42× the REX step,
-  against 5.1-5.4× before. Per configuration and step that is 24 block solves on the sub-lattice
-  plus 3 or 9 Schur solves on top of the 22 HMC solves. The 16^4 pilot below with all on measured
+  against 5.1-5.4× before. With the block action guess: 1.23× and 1.41×. Per configuration and step
+  that is 24 block solves on the sub-lattice plus 3 or 9 Schur solves on top of the 22 HMC solves.
+- Measured step ratio. The 16^4 pilot below (all on, without the block action guess) measured
   1.30× (option 1) and 1.47× (option 2): K = 4 steps of 23.1 and 26.4 s against K = 1 steps of 17.8
-  and 18.0 s. Its two runs shared one A100, which slows the HMC 2.2× and the protocols 2.4-2.6×.
+  and 18.0 s. Its two runs shared one A100, which slows the HMC 2.2× and the protocols 2.4-2.6×, so
+  the ratio is a little above the estimate. The 8^4 pilot (same sharing) measured K = 4 / K = 1 =
+  1.61× and 1.79× and K = 8 / K = 1 = 2.27× and 2.87× (options 1 and 2). There the HMC of 40
+  configurations is cheap (2.2 s per step shared), and 16 attempts per step carry the protocols.
 
-@@PILOTS
+**Pilots with all on** (job 66440290 at 8^4, job 66438946 at 16^4). Setup:
+- `MODE=pilot8` / `pilot16` with `BLOCK_LATTICE=sub` and the all-on options in `OREX_EXTRA`, without
+  the block action guess.
+- The settings, seeds and start configurations of the pilots above. Both options ran on one A100
+  (`GPU_B=0`), 27.7 minutes each.
+- Measured steps: 469 (option 1) and 408 (option 2) at 8^4, 73 and 67 at 16^4.
+
+Acceptance pooled over the pairs, with the error from the spread of the 8 ladder means. In brackets:
+the number of swap attempts behind each value. The pilots above had 248-272 attempts per pair and K
+at 8^4 (992-1088 pooled over the four pairs), and 216 (option 1) and 208 (option 2) per K at 16^4.
+
+| lattice, option | K = 1 | K = 2 | K = 4 | K = 8 |
+|---|---|---|---|---|
+| 8^4, 1, all on | 0.408(16) [1888] | 0.450(9) [1872] | 0.508(15) [1856] | 0.514(5) [1888] |
+| 8^4, 1, pilot above (full) | 0.394(7) | 0.432(15) | 0.490(14) | 0.520(12) |
+| 8^4, 2, all on | 0.404(12) [1632] | 0.440(11) [1632] | 0.518(10) [1632] | 0.570(9) [1632] |
+| 8^4, 2, pilot above (full) | 0.401(17) | 0.420(13) | 0.524(12) | 0.566(14) |
+| 16^4, 1, all on | 0.365(31) [296] | – | 0.514(25) [288] | – |
+| 16^4, 1, pilot above (full) | 0.366(29) [216] | – | 0.505(30) [216] | – |
+| 16^4, 2, all on | 0.335(15) [272] | – | 0.527(16) [264] | – |
+| 16^4, 2, pilot above (full) | 0.356(28) [208] | – | 0.529(42) [208] | – |
+
+- Every difference is within 1.2σ. These runs agree with the earlier pilots in distribution, not
+  step by step: the tolerances differ, so their decisions part at some point. They share the seeds
+  and the start, so they are not independent of the earlier pilots either.
+- Block HMC acceptance: 0.984-0.993 at 8^4 (before 0.985-0.99), 0.880 and 0.878 at 16^4 (before
+  0.876(11) and 0.874(9)).
+- Option-2 Schur acceptance: 0.873 at 16^4 (before 0.880(8)), 0.88-0.91 per pair at 8^4.
+- Var W_Schur at 16^4, option 1, K = 4: 0.092 (before 0.098(9)).
+- Plaquette at the periodic rung, 8^4: 0.56596(11) (option 1) and 0.56609(9) (option 2), against
+  0.566053(54) for plain HMC. The errors are the per-rung Gamma errors of `run_meta.json`.
+- At 16^4 the per-rung plaquettes are 0.56498(5) and 0.56495(5) for option 1, against the
+  thermalisation reference 0.564978(32). For option 2 they are 0.56477(5) and 0.56484(6): lower
+  again, as in the earlier option-2 pilot (0.564779(111)). That run is not independent (same seed
+  and start), and these Gamma errors are known to be too small here (see the pilot above). So the
+  gap is not resolved.
 
 **Not done.**
 - Option 3.
@@ -3710,7 +3781,10 @@ attempt at K = 4; "all on" = `--orex-block-lattice sub --orex-md-kernels all --s
 - K > 4 at 16^4, and tuning of the block HMC there.
 - Outputs, read only: `ferm_wt/orexd_e/output/orex_fermions/pilot8_66388884/` and
   `ferm_wt/orexd_ec/output/orex_fermions/pilot16_66391235/`. Each has attempts.npz, steps.csv,
-  replica_history.npz and run_meta.json for both options, plus the logs.
+  replica_history.npz and run_meta.json for both options, plus the logs. The all-on pilots are in
+  `ferm_wt/oblk_e/output/orex_fermions/pilot8_66440290/` and `pilot16_66438946/`. The bench
+  JSONs (`bench*.json`, one per directory, named by mode and job) are in the same folder:
+  `bench8_*`, `bench16_*`, `rec*`, `kbf*`, `kst*`, `fin*` and `ag*`.
 
 ## 6. Known limitations and TODO
 
