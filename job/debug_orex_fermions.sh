@@ -53,6 +53,9 @@
 #            1e-10), and GPU 3 iv_on, the same with LOREX: both on chains 0-9, seed SSEED + 3. One ladder of
 #            LADDER_FULL (L_d = 2), 10^4 block at margin 4, STHERM (20) plain steps, HMC force solves at 1e-5,
 #            --region-plaquettes and --save-config.
+#   plaq16b  the same check again (seeds SSEED (16220) + 1..4): plain REX on chains 0-9 and O-REX option 1
+#            K = 8 (LOREX) on chains 6-15 (the start subsets of plaq16 swapped, from SUB), once with the
+#            defect at t = 0 (block across the time boundary) and once at t = 8, x = 8 (no boundary).
 # BLOCK_LATTICE (full) is --orex-block-lattice of the pilots; OREX_EXTRA (empty) more O-REX driver
 # options for every run (e.g. "--orex-md-kernels all --schur-lambda-sub"); GPU_B (1) is the GPU of
 # their second run (0 on a one-GPU job: both runs share it).
@@ -230,6 +233,23 @@ EOF
       --seed $(( SSEED + 3 ))
     NAMES=(ii_rex iii_off iv_on)
     finish hmc_cont "${NAMES[@]}" ;;
+  plaq16b)  # the block plaquettes of plaq16 again, start subsets swapped, and a defect away from t = 0
+    SSEED="${SSEED:-16220}" STHERM="${STHERM:-20}"
+    LADDER_FULL="${LADDER_FULL:-$R/rex/output/rex_fermions/pilot_ladder/ladder2.json}"
+    LOREX="${LOREX:---orex-block-lattice sub --orex-md-kernels all --schur-lambda-sub --schur-guess --block-force-tol 1e-6 --schur-tol 1e-6 --block-action-guess --orex-compact-md --orex-gauge-box --wgauge-defect-plaquettes}"
+    read -r -a lorex <<< "$LOREX"
+    SUB="${SUB:-output/orex_fermions/plaq16_66489415}"  # start_a = chains 6-15, start_b = chains 0-9
+    m=$(minutes_left 1)
+    common=("${P16[@]}" "${FAST[@]}" --force-tol 1e-5 --ladder "$LADDER_FULL" --n-chains 1 --therm "$STHERM"
+            --swap-parity alternating --option 1 --block-size 10 --margin 4 --block-tau 1.0 --block-md-steps 3
+            --block-gauge-substeps 4 --save-every 5 --region-plaquettes --save-config "${OREX[@]}" "${lorex[@]}")
+    t8=(--time-slice 8 --space-slice 8)
+    run 0 rex_t0 "$m" "${common[@]}" --orex-steps 1 --start-config "$SUB/start_b/checkpoint" --seed $(( SSEED + 1 ))
+    run 1 orex_t0 "$m" "${common[@]}" --orex-steps 8 --start-config "$SUB/start_a/checkpoint" --seed $(( SSEED + 2 ))
+    run 2 rex_t8 "$m" "${common[@]}" "${t8[@]}" --orex-steps 1 --start-config "$SUB/start_b/checkpoint" --seed $(( SSEED + 3 ))
+    run 3 orex_t8 "$m" "${common[@]}" "${t8[@]}" --orex-steps 8 --start-config "$SUB/start_a/checkpoint" --seed $(( SSEED + 4 ))
+    NAMES=(rex_t0 orex_t0 rex_t8 orex_t8)
+    finish "${NAMES[@]}" ;;
   bench8|bench16)
     if [[ "$MODE" == bench8 ]]; then
       common=("${P8[@]}" "${FAST[@]}" "${OREX[@]}" --ladder "$LADDER8" --n-chains "$CHAINS8" --block-size "$BLOCK8"
