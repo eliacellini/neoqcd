@@ -244,6 +244,7 @@ periodic top rung (guarded). The swap uniforms come from a separate CPU generato
 | `pg.py`, `_gauge_cnf.py` | PG training of a flow field with fermions (§5d): `pseudofermion_pg_term`, `fermion_path_gradient_loss`, `quenched_path_gradient_loss`, `loss_actions`, `FermionCNFREXTrainer`, `DistributedFermionCNFREXTrainer`; measurements `measure_fields`, `flowed_works`, `phi_noise_sample`, `phi_floor_sample` |
 | `io.py` | `save_state`/`load_state` (`.pt` + `.json` sidecar), `restore_generator`, `ObservableWriter`, `read_observables`, `write_npz`, `atomic_json_save`, `n_flavours` |
 | `defect_block.py` | one block around the defect (§5h): `DefectBlockDecomposition`, `defect_block_origin`, `defect_link_mask`, `restricted_dirac`, `restricted_log_det`, `dense_schur_complement`, `FrozenSchurEstimator`; the block pseudofermion on Λ only, `FastLambdaTwoFlavour` / `FusedLambdaTwoFlavour` (`LambdaOnlyHeatBath`) |
+| `mesons.py` | pion correlators and the PCAC mass (§5i): `PointPropagator`, `point_source`, `bilinear_gammas`, `meson_correlator(s)`, `local_trace`, `CHANNELS`; numpy analysis `symmetrise`, `cosh_effective_mass`, `pcac_mass`, `jackknife`, `analyse_correlators` |
 
 ## 4. How to test
 
@@ -269,6 +270,7 @@ Hasenbusch and staggered-action files (their times not yet measured), all passin
 | `dirac` | Clifford algebra, γ5 = γ0γ1γ2γ3, literal gamma matrices, gauge covariance, γ5-hermiticity, sparse = dense (2^3×4, 4^4), flattening order, free spectrum, plane-wave momentum sign, batch independence, Schur complement and det, even-odd solve | 5s |
 | `solver` | CG/BiCGstab residuals, per-sample κ convergence, b = 0 and tol = 0, conj-view rhs, breakdown, even-odd solve and fewer iterations, solve_normal | 2s |
 | `free_correlators` | free pion correlator from the solver against the momentum sum, quark pole mass log(1 + m0), log det against analytic eigenvalues | 3s |
+| `mesons` | C_PP, C_AP and tr S(y; y) against an independent numpy momentum sum (free field, κ 0.1 and 0.12, both source parities), PCAC mass near m0, wrong contractions detected, γ5-hermiticity against a second inversion, gauge and translation covariance, reference = fast = mixed, batch independence, CUDA twin, analysis formulas (§5i) | – |
 | `staggered` | phases and their algebra, gauge covariance, K anti-hermitian, sparse = dense, free spectrum of D and D†D (detects wrong phases), parity block structure and determinants, CG with per-sample mass | 5s |
 | `hmc` | su(N) basis, expi against matrix_exp (gradient at 0), unitarize, momentum normalisation, batched defect weights, gauge action = `Wilson_action`, force against finite differences, reversibility (per level), ΔH ∝ ε², SU(N) preserved, ⟨P⟩ against the HBOR heat bath (SU(2), SU(3)) | 37s |
 | `pseudofermion` | dense assembly = sparse, refresh distribution, ⟨e^{−ΔS_pf}⟩ = exact det ratio (4D, 2D; pins N_f = 2), force against finite differences, hopping-derivative bilinear, ⟨force⟩ = −∇log det (pins the normalisation) | 21s |
@@ -2981,6 +2983,215 @@ What 16^4 shows:
 - The topological charge of the 16^4 chains as a history, to show that its distribution has
   equilibrated. Continue the chains with `MODE=resume`, and measure Q on saved checkpoints.
 - Margins above 4, and more than 16 chains at 16^4: the 16^4 errors are 10-20 %.
+
+## 5i. Pion correlators and the PCAC quark mass (`mesons.py`, `main/measure_mesons_fermions.py`)
+
+Why: the runs at β = 5.6, κ = 0.153 took the point from arXiv:2401.10874 (model C) with no
+measurement of where the quark mass is. This section gives the basic N_f = 2 Wilson observables on
+the kept ensembles. Everything is new and opt-in (a module, a script, a job, a test file); nothing
+existing changes.
+
+**Definitions and conventions** (module doc of `mesons.py`).
+- Propagator. S(x; y) = D^{−1}(x, y) with D = 1 − κH of §2, an (S N) × (S N) matrix per pair of
+  sites. A point source y costs S N = 12 solves (one per source spin and colour), each batched over
+  the gauge fields. In the standard normalisation (D_std = D/(2κ)) the propagator is 2κ S and every
+  correlator carries (2κ)²; it cancels in the masses.
+- Orientation. The code's x + μ is array index n − 1 (§2), so the physical coordinate of array index
+  n is x = −n (the plane waves e^{−ip·n} of §2 are e^{ip·x}). Correlators are functions of the
+  physical separation τ = x_0 − y_0 = (t_y − t) mod T, with t and t_y the array times of sink and
+  source. C_PP is even under τ → T − τ and C_AP is odd, so reading the time in array order leaves
+  C_PP alone and flips the sign of C_AP and of the PCAC mass. The free-field test pins this.
+- Correlators. Two degenerate flavours 1 ≠ 2, bilinears P = ψ̄_1 γ5 ψ_2 and A_0 = ψ̄_1 γ_0γ5 ψ_2
+  (chiral basis of §2), and C_XY(τ) = −Σ_x⃗ ⟨X_12(x) Y_21(y)⟩. Wick's theorem (one closed quark
+  loop, a factor −1) and γ5-hermiticity, S(y; x) = γ5 S(x; y)† γ5, give on every gauge field
+
+      C_XY(τ) = Σ_x⃗ tr[Γ_X S(x; y) Γ_Y γ5 S(x; y)† γ5] = Σ_x⃗ tr[(γ5Γ_X) S (Γ_Yγ5) S†],
+
+  so C_PP = Σ_x⃗ tr[S S†] > 0 on every configuration and C_AP = −Σ_x⃗ tr[γ_0 S S†], real because
+  S S† is hermitian. The overall sign is a convention and cancels in both masses.
+- Periodicity. S is antiperiodic in each time argument, S(x + T0̂; y) = −S(x; y). A meson
+  correlator holds one S(x; y) and one S(y; x), so the two signs cancel and C(τ + T) = C(τ): the
+  meson correlator is periodic. In the transfer-matrix picture, antiperiodic fermions give the
+  plain trace Z = Tr e^{−TH}, and for T large against the inverse gap
+
+      C_PP(τ) = Σ_n |⟨0|P|n⟩|² / (2E_n) · [e^{−E_n τ} + e^{−E_n (T−τ)}]
+
+  up to terms of order e^{−E T}. The ground state gives A cosh(m (τ − T/2)) and C_AP the matching
+  sinh.
+- Effective mass. m_eff(τ), τ = 0 … T/2 − 1, solves
+  C_PP(τ)/C_PP(τ+1) = cosh(m (τ − T/2)) / cosh(m (τ + 1 − T/2)) on the symmetrised C_PP (bisection
+  in a bracket of width log 2, to rounding).
+- PCAC mass. From ∂_μ A_μ = 2m P summed over a time slice,
+  m_PCAC(τ) = ∂̃_0 C_AP(τ) / (2 C_PP(τ)) with the symmetric derivative
+  ∂̃_0 f(τ) = [f(τ+1) − f(τ−1)]/2 in the physical time, τ = 1 … T/2, on the antisymmetrised C_AP
+  and the symmetrised C_PP. It is bare, unimproved (local A_0, c_A = 0; c_sw = 0 anyway) and
+  unrenormalised (Z_A = Z_P = 1): m_PCAC = (Z_P/Z_A) m_R + O(a). At tree level it is m0 up to
+  O(m0²): 0.1566 for m0 = 1/6 and 0.0318 for m0 = 0.0323 on a free 32 × 4^3 lattice (numpy).
+- (Anti)symmetrisation under τ → T − τ is an exact symmetry of the ensemble average, not of one
+  configuration, and is applied before both masses.
+- tr S(y; y) at the source comes for free. The bare condensate per flavour in the standard
+  normalisation is −2κ tr S(y; y), power divergent with Wilson fermions; no subtraction is made.
+- Errors. The configurations are single gauge fields of independent chains, so every error is a
+  delete-one jackknife over chains, after averaging the sources of each chain. There is no time
+  series and no Gamma analysis.
+
+**Solver.** `PointPropagator` solves D x = b through the even-odd system
+D̂†D̂ x_e = D̂†(b_e + κH_eo b_o) and x_o = b_o + κH_oe x_e. The default of the script is the fast
+path with the fused hop (`--kernel auto`) and mixed precision (complex64 inner CG, complex128
+residuals), with `freeze=True`, so each gauge field's propagator does not depend on the others in
+the batch. The CG tolerance 1e-10 is on the normal equation. The true residual |b − D x|/|b| is
+recomputed after every solve and recorded; above 1e-6 the solve raises. `--method reference` uses
+`solver.solve` (cgne on `EvenOddWilsonDirac`), the ground truth of the tests.
+
+**Tests** (`test/test_fermions_mesons.py`, CPU complex128 with fixed seeds, plus a CUDA twin;
+15 tests, 20 s on a debug node, job 66389195, all pass).
+- Free field (unit links, 8 × 4^3, SU(3), antiperiodic time). An independent numpy evaluation
+  writes the momentum-space propagator in physical coordinates (plane waves e^{ip·x}, literal
+  gamma matrices) on the same finite lattice and boundary conditions, and sums over p⃗ for the
+  zero-momentum correlators. C_PP, C_AP and tr S(y; y) from the solver agree with it to 1e-9
+  relative at κ = 0.1 and 0.12, for a source at the origin and one at (3, 1, 2, 1) (odd parity).
+  On the Mac the numpy reference itself was checked against a dense position-space inversion in the
+  code's array convention, to 2e-15. At κ = 0.12 the PCAC mass at τ = T/2 is 0.1604, within 4 % of
+  m0 = 1/6, and positive for τ ≥ 2. This pins the A_0 sign and the time orientation without relying
+  on the numpy reference.
+- The same comparison rejects wrong contractions (relative deviation ≥ 1): A_0 with the wrong sign
+  (γ5γ0), A_0 built with the Dirac-basis γ_0 (= the chiral γ5), and the time read in array order.
+- Random Haar fields (4^4, SU(3), two fields, κ = 0.15):
+  - γ5-hermiticity: S(y; x) from a second inversion with the source at x equals γ5 S(x; y)† γ5 to
+    1e-9;
+  - gauge covariance: S^Ω(x; y) = Ω(x) S(x; y) Ω(y)† and the correlators and tr S(y; y) are
+    unchanged to 1e-9;
+  - translations by (1, 2, 3, 1) and (2, 0, 0, 0) of field and source leave the correlators
+    unchanged to 1e-9. The odd time shift moves the source to the other parity and the field
+    across the antiperiodic boundary; the boundary only flips the sign of S on some time slices,
+    which cancels in a meson correlator;
+  - C_PP > 0, the reference solver = the fast one (1e-9), mixed = double precision (1e-7), each
+    field's propagator = that of the field solved alone (1e-10), an unconverged solve raises, and
+    on CUDA the fused hop in mixed precision = the CPU result (1e-7).
+- Analysis: the cosh mass of an exact cosh to 1e-12, the PCAC formula on an exact cosh/sinh pair,
+  the jackknife of a mean = the standard error, `symmetrise`, `analyse_correlators` on synthetic
+  data.
+- Mutation runs (`MODES=mutants` of `job/debug_mesons_fermions.sh`; each mutant in its own copy
+  of src/, the test file run on it). All six are killed (job 66390942; the first five also in job
+  66389195):
+
+  | mutant of `mesons.py` | killed by |
+  |---|---|
+  | A_0 sign: γ5γ0 instead of γ0γ5 | free-field comparison (all 4 κ × source subtests), PCAC near m0, wrong-contraction test |
+  | A_0 from the Dirac-basis γ_0 (`g0 = g5`) | the same three |
+  | γ5 Γ_X written Γ_X γ5 at the sink (flips C_AP) | the same three |
+  | γ5 dropped at the source (Γ_Y instead of Γ_Yγ5) | the same three, and C_PP > 0 in the gauge test |
+  | time read in array order: sink time (t_y + τ) instead of (t_y − τ) | the same three |
+  | time index (τ − t_y) instead of (t_y − τ) (also reflects the source) | the same three, and translation covariance |
+
+**Measurement** (jobs 66389195 and 66390942; `job/debug_mesons_fermions.sh`, one A100, β = 5.6,
+κ = 0.153 from the checkpoints, antiperiodic quarks). Point sources at t_k = k T/8, k = 0 … 7,
+spatial points from `--source-seed` (the same sites on every configuration), the fast fused path
+in mixed precision. Per source a batched solve takes 151 CG iterations (mean) at 8^4 and 192-197 at
+16^4, with true residuals ≤ 2.4e-10. One source on 16 configurations takes 0.8 s at 8^4 and 6.3 s at
+16^4; the whole measurement of job 66389195 (both lattices, 4 ensembles) took under 3 minutes.
+
+Ensembles (single configurations of independent chains, read only):
+- `w8_t1900`: the 32 chains of `ferm_runs/plaq_e/.../fast/{a,b}` at trajectory 1900 (§5b; mean
+  plaquette of these 32 configurations 0.56481(52)).
+- `w8_t606`: the 32 chains of `.../production/{a,b}` at trajectory ≈ 606 (0.56610(40)). They
+  started from the same 32 configurations as `w8_t1900` at trajectory 500 of the earlier runs, with
+  other seeds, 600 and 1900 trajectories before these snapshots: independent of `w8_t1900`.
+- `w16_t301`: the 16 chains of `ferm_runs/orex16_e/output/thermalise16/66380032/hmc/` at trajectory
+  301 (0.564897(150)). **Thermalised in the plaquette only**: tiled from 8^4, the plaquette is
+  stationary over the last 150 trajectories, but there is no topological-charge history (§5h).
+- `w16_t175`: the same 16 chains at trajectory 175 (`hmc_traj175/`, 0.564858(212)), at the end of
+  the plaquette drift.
+
+8^4 (8 sources per configuration; jackknife over chains):
+
+| τ | m_eff `w8_t1900` | m_eff `w8_t606` | m_PCAC `w8_t1900` | m_PCAC `w8_t606` |
+|---|---|---|---|---|
+| 0 | 2.1867(22) | 2.1847(19) | | |
+| 1 | 1.4474(38) | 1.4509(42) | −0.0192(2) | −0.0189(2) |
+| 2 | 1.1299(69) | 1.1318(59) | 0.3765(24) | 0.3750(21) |
+| 3 | 0.9940(85) | 0.9918(66) | 0.2310(29) | 0.2278(19) |
+| 4 | | | 0.1842(29) | 0.1786(20) |
+
+The two sets agree: 1900 − 606 is +0.002(11) in m_eff(3) and +0.0055(35) in m_PCAC(4). All 64
+together: m_eff(3) = 0.9929(53) and m_PCAC(4) = 0.1814(18).
+
+Reference cross-check (job 66390942): one source, (0, 6, 5, 4), on all 64 configurations with
+`--method reference --precision double` (cgne on `EvenOddWilsonDirac`, 140 CG iterations mean)
+against the same source of job 66389195 (fast fused hop, mixed precision): C_PP agrees to 3.5e-9
+relative at every τ, C_AP to 5e-8 and tr S(y; y) to 6e-12. All residuals ≤ 2e-10.
+
+16^4 (16 sources per configuration: the 8 of job 66389195 and 8 more with `--source-seed 1` in
+job 66390942, the same times and other spatial points; jackknife over the 16 chains):
+
+| τ | m_eff `w16_t301` | m_eff `w16_t175` | m_PCAC `w16_t301` | m_PCAC `w16_t175` |
+|---|---|---|---|---|
+| 0 | 2.1820(22) | 2.1850(16) | | |
+| 1 | 1.4436(27) | 1.4440(18) | −0.0208(1) | −0.0209(1) |
+| 2 | 1.1288(28) | 1.1310(28) | 0.3714(22) | 0.3756(17) |
+| 3 | 0.9249(27) | 0.9290(32) | 0.2360(13) | 0.2384(18) |
+| 4 | 0.8085(27) | 0.8128(43) | 0.1800(11) | 0.1814(19) |
+| 5 | 0.7537(30) | 0.7552(49) | 0.1606(11) | 0.1606(17) |
+| 6 | 0.7275(33) | 0.7284(54) | 0.1540(12) | 0.1534(17) |
+| 7 | 0.7196(33) | 0.7177(52) | 0.1500(10) | 0.1497(14) |
+| 8 | | | 0.1491(9) | 0.1483(13) |
+
+C_PP on `w16_t301` (16 sources, τ = 0 … 8, before symmetrisation): 15.945(9), 1.7994(34), 0.4244(18), 0.1375(10),
+0.05447(51), 0.02437(28), 0.01187(17), 0.006714(110), 0.005308(87). τ ≤ 2 in m_PCAC carry the
+contact term of C_AP(0) and are not physics.
+
+Checks at 16^4:
+- The two source seeds agree: seed 0 − seed 1 is −0.0038(37) in m_eff(7) and −0.0008(9) in
+  m_PCAC over τ ∈ [7, 8] on `w16_t301`, and −0.0038(45) and −0.0010(10) on `w16_t175`.
+- Trajectory 301 against 175 (the same chains, paired jackknife, 16 sources): +0.0020(72) in
+  m_eff(7) and +0.0005(19) in m_PCAC over [7, 8]. The masses do not move after the plaquette drift.
+- Reflection τ → T − τ, C_PP(τ) − C_PP(T − τ) and C_AP(τ) + C_AP(T − τ), τ = 1 … 7, on the 16
+  sources: |pull| ≤ 0.81 (C_PP) and ≤ 1.96 (C_AP) on `w16_t301`, ≤ 1.81 and ≤ 1.71 on `w16_t175`.
+- **A deviation that remains unexplained in detail.** With the seed-0 sources alone, `w16_t175`
+  breaks the reflection: C_PP(τ) − C_PP(T − τ) has pulls −2.6, −3.3, −2.8, −2.4 at τ = 4 … 7 (−2 to
+  −3 % relative, 13 of 16 chains negative, in both halves of the sources), and C_AP up to 3.6. The
+  seed-1 sources on the same configurations show nothing (|pull| ≤ 0.65 in both). Together with the
+  checks above (`w16_t301` and 8^4 clean, seed 0 = seed 1 in the masses) this reads as a
+  fluctuation of these 16 configurations seen from the seed-0 points (the same points on every
+  configuration), not as a code defect, but it was not investigated further.
+- tr S(y; y) moves between the two trajectories: 11.1540(56) at 301, 11.1713(45) at 175, paired
+  difference −0.0173(67) (14 of 16 chains), while the plaquette does not (+0.00004(25)). The 8^4
+  values are 11.159(5) (`w8_t1900`) and 11.147(6) (`w8_t606`). The bare condensate per flavour
+  −2κ tr S(y; y) is −3.4131(17) on `w16_t301` (lattice units, dominated by the power divergence,
+  unsubtracted).
+
+**Where the runs are** (bare, unimproved, unrenormalised; β = 5.6, κ = 0.153, N_f = 2 Wilson):
+- am_PCAC = 0.1495(10) on `w16_t301` (mean over τ ∈ [7, 8]; τ = 8 alone 0.1491(9)). It still
+  falls by about 0.001 per step at τ = 7, 8, comparable with the statistical error. Z_A/Z_P and
+  c_A are not included.
+- am_π ≤ 0.72: m_eff(7) = 0.7196(33) on `w16_t301` and 0.7177(52) on `w16_t175`. C_PP is a sum of
+  positive spectral weights, so the effective mass approaches the ground state from above, and it
+  still falls by 0.008 between τ = 6 and 7. T = 16 has no plateau; a pion mass needs a longer T or
+  a two-state fit, neither done. With this bound, m_π L ≲ 11.5 at L = 16 and ≲ 5.8 at L = 8.
+- Heavy quarks: am_π ≈ 0.7 is far from the chiral regime. No scale (r_0, t_0) has been measured,
+  so no number is given in physical units.
+- 8^4 gives finite-volume indications only, not a pion mass. At equal τ, m_PCAC(4) agrees between
+  8^4 (0.1814(18), 64 chains) and 16^4 (0.1800(11)), but m_eff(3) does not (0.993(5) against
+  0.925(3)). With T = 8 the cosh mass at τ = 3 uses the two slices next to the midpoint, where the
+  excited states from both directions still contribute, and L = 8 adds a finite spatial volume;
+  the two effects are not separated. On 16^4, m_PCAC still falls by 0.03 from τ = 4 to 8, so 8^4
+  has no τ far enough from the source for either mass.
+- The 16^4 ensembles are **thermalised in the plaquette only**, with no topological-charge history
+  and one configuration per chain. The errors are the spread of 16 chains (jackknife), with about
+  18 % uncertainty on the errors themselves. tr S(y; y) above already differs between trajectories
+  175 and 301.
+- Literature: this file has no number for β = 5.6, κ = 0.153, so no comparison is made. The table
+  in `fermions_plan.md` has this point only as normalised figures (arXiv:2401.10874), with am_PCAC
+  from κ = 0.1575 on.
+
+Not done: Z2 wall or stochastic sources, Z_A, Z_P and O(a) improvement (c_A), a correlated or
+two-state fit, other channels (vector), the subtraction of the condensate, a scale setting, and any
+autocorrelation or topology study (single configurations, no time series).
+
+Outputs (Leonardo, kept): `ferm_wt/obs_e/output/mesons/66389195/{w8,w16}` and
+`ferm_wt/obs_eb/output/mesons/66390942/{ref8,seed1,mutants}`. Each holds `results.json` and
+`<ensemble>.npz`, with C_PP, C_AP, tr S, residuals, iterations, sites and plaquette per
+configuration and source.
 
 ## 6. Known limitations and TODO
 
