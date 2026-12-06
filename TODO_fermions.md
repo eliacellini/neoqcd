@@ -11,9 +11,12 @@ Last update: 6 December 2026.
 
 Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then NEO-REX.
 
-- [ ] **What is left of the O-REX attempt** (all on: 0.246 s at 16^4, option 1, K = 4; doc 5j "All
-  together"): a link update and kicks on the 768 active links only instead of every sub-lattice
-  link (about 8 %), and W_gauge from the defect plaquettes only (about 5 %). Not implemented.
+- [ ] **What is left of the O-REX attempt** (every option on: 0.201 s at 16^4, option 1, K = 4, and
+  0.384 s for option 2; doc 5j "All together"). Only solves remain at 5 % of an attempt or more:
+  the block force solves (46 % of option 1), the block Metropolis action solve (8 %) and the Schur
+  solves (41 % of option 1, 70 % of option 2, mostly the whole-lattice D_rest and full solves). No
+  cheaper exact form of the Schur solves has been tried. Done: the compact MD with its gauge box
+  and W_gauge from the defect plaquettes (×1.19 at 16^4, option 1).
 - [ ] **Scaling in n_step and L_d.** Swap acceptance and work (mean, variance) against K at
   L_d = 2, 3, 4, at 8^4 and 16^4, options 1 and 2, with real statistics (the pilots have K = 1, 4,
   8 at 8^4 and K = 4 at 16^4, errors of 3-4% on the acceptance). The block side is L_d + 2 margin:

@@ -3214,8 +3214,9 @@ whole-lattice operator.
 - A K = 4 protocol costs about 4 HMC trajectories of the two replicas at 16^4.
 - A K = 8 protocol costs about 10 at 8^4.
 - With the opt-in options below ("All together": the block updates on a sub-lattice, the MD
-  kernels, the two Schur options and the measured tolerance knees) a K = 4 attempt is 17× (option 1)
-  and 10× (option 2) cheaper at 16^4. A K = 4 O-REX step then costs about 1.2× (option 1) and 1.4×
+  kernels, the two Schur options, the measured tolerance knees, the block action guess, the compact
+  MD with its gauge box and W_gauge from the defect plaquettes) a K = 4 attempt is 21× (option 1)
+  and 12× (option 2) cheaper at 16^4. A K = 4 O-REX step then costs about 1.2× (option 1) and 1.4×
   (option 2) a plain REX step, against 5.1-5.4× before.
 
 The pilots are too short for τ_int(Q²). So there is no C·τ comparison with plain REX, and the
@@ -3590,6 +3591,43 @@ kept only if it was faster for the same result.
   solve is the first refinement pass of the cold action solve: the same operator, source and inner
   tolerance. So the guess skips that pass, and the action, dH and every decision are bitwise those
   of the cold start (job 66441945: all differences exactly 0).
+- `--orex-compact-md` (sub only): the block MD on the compact array of the active links
+  (`block_lattice.CompactBlockMD`). Link updates, kicks, momenta, kinetic energy and unitarisation
+  act on the 768 active links (16^4; 32 at 8^4) instead of the 40000 (5184) sub-lattice links. The
+  forces are still computed from the sub-lattice links: the moved active links are written into a
+  work copy before each force, and only the force on the active links is kept. The per-link
+  arithmetic is that of the sub path (the same kicks and exponentials, the update kernel with
+  `update`), so the links are bitwise those of the sub path; only the kinetic energy is summed in
+  another order (rms ΔdH 1.6e-14 at 16^4).
+- `--orex-gauge-box` (with `--orex-compact-md`): the gauge force of the block MD on the smallest box
+  of the sub-lattice that holds the active links and their staples (`block_lattice.GaugeBox`: the
+  endpoints of the active links grown by one site; 6^4 instead of 10^4 at 16^4, 4^4 instead of 6^4
+  at 8^4). Every plaquette of an active link lies in the box (checked at construction). The box
+  keeps its own copy of the links, and only the active links are written into it before each
+  force. The same kernel on the same values: bitwise the same force on the active links.
+- `--wgauge-defect-plaquettes`: the W_gauge jump of every protocol step (and of a K = 1 swap) from
+  the plaquettes whose weight depends on c only (`rex.DefectPlaquettes`, a precomputed index set:
+  36 plaquettes for the 2^3 defect cube of the pilots, against 6V on the whole lattice). It equals
+  the whole-lattice sum to rounding (another summation order): |ΔW| ≤ 5.3e-15 in the benches.
+- `--orex-block-draws block` (sub only; **changes the random stream**): eta drawn on the even sites
+  of Λ and the momenta on the active links only, instead of the full-lattice shapes gathered (the
+  same law). The trajectories then agree with the default ones in distribution only, not one by
+  one. It saves the full-shape momentum draw: 0.0024 s per attempt at 16^4 (1.2 % of option 1,
+  0.6 % of option 2) and 0.0002 s at 8^4. The eta draw is not measurable (refresh 0.0021 s either
+  way). Kept as a separate option, not in "all on".
+- Tests of these four (`test_fermions_orex_compact`, 13 tests, CPU complex128 SU(3) and a CUDA class
+  on 8^4):
+  - The compact MD (with and without the box, torch and host update kernel) against the sub path
+    on six blocks: links and momenta bitwise, the same accept decisions, dH to 7e-15.
+  - Reversibility of the compact MD to 3e-15.
+  - The box force on the active links equal to the sub-lattice force.
+  - `DefectPlaquettes` against the whole-lattice sum on nearly Haar links: 2D and 4D, defects
+    that wrap the boundaries, three couplings, scalar and per-replica jumps; relative difference
+    ≤ 8e-16. The index set is exactly the set of plaquettes whose weight changes with c.
+  - Protocols and the driver against the sub path.
+  - Three mutants are caught: one active link left out of the compact set (|ΔU| 1.3), a box grown
+    by 0 with the plaquette check switched off (force off by 0.67-0.85), and one c-dependent
+    plaquette left out (relative ΔW 0.43-0.94).
 
 Measured gains at K = 4: the speed-up (time ratio) of each option against the state named in the
 second column, on the same batch in the same job (jobs 66436054 and 66436055 with 3 repetitions,
@@ -3607,12 +3645,35 @@ second column, on the same batch in the same job (jobs 66436054 and 66436055 wit
 | both Schur options | MD all | ×1.003 | ×1.016 | ×1.095 | ×1.136 | yes |
 | rucg for the Schur solves | the kept options + iter12_c3 + rucg (blocks) | ×0.985 | ×0.958 | ×0.966 | ×0.936 | no |
 | block action guess (job 66441945, 8 repetitions) | all on (below) | ×1.009 | ×1.016 | ×1.037 | ×1.017 | yes |
+| compact MD (jobs 66454721 at 16^4 and 66454722 at 8^4, 8 repetitions) | all on + block action guess | ×1.037 | ×1.033 | ×1.089 | ×1.046 | yes |
+| gauge box | the line above | ×1.008 | ×1.003 | ×1.036 | ×1.015 | yes |
+| W_gauge from the defect plaquettes | the line above | ×1.012 | ×1.017 | ×1.057 | ×1.035 | yes |
+| block draws (another random stream) | the line above | ×1.022 | ×1.009 | ×1.029 | ×1.003 | opt-in |
 
 The spread of single cells is 0.5-1.5 %, so ratios within about 1.02 of 1 are not resolved. The
 block action guess is resolved in its own part: the Metropolis energy of the block updates falls
 from 0.025 to 0.016 s per attempt at 16^4 and from 0.006 to 0.004 s at 8^4 (K = 4), in all eight
 cells (K = 4 and 8, both options, both lattices). At K = 8 the speed-up is ×1.069 / ×1.035 (8^4)
 and ×1.051 / ×1.024 (16^4).
+
+The last four lines form one chain in one job per lattice (the same batch and seeds as the
+"All together" cells; each line against the one above). Their profile pass (16^4, option 1, K = 4,
+seconds per attempt):
+- The compact MD takes the MD outside the forces from 0.016 s to 0.002 s (MD 0.1217 → 0.1057) and
+  the unitarisation from 0.0007 to 0.0001 s.
+- The gauge box takes the gauge force from 0.0109 to 0.0029 s (0.0020 → 0.0010 at 8^4).
+- The defect plaquettes take W_gauge from 0.0119 to 0.0002 s (0.0010 → 0.0001 at 8^4).
+- The estimate was about 8 % and 5 %. Measured: ×1.089 for the compact MD, ×1.036 for the box and
+  ×1.057 for W_gauge, ×1.192 together (×1.241 at K = 8).
+- At 8^4 the gauge box is not resolved in the wall time (×1.008 and ×1.003); it is kept because its
+  part of the profile halves and it is never slower.
+- Every block, Schur and swap decision is that of all on + block action guess in every cell of the
+  three exact lines (128 replicas at 16^4, 256 at 8^4; K = 1, 4 and 8). The works are bitwise with
+  the compact MD and the box, and |ΔW| ≤ 5.3e-15 with W_gauge (its other summation order); rms ΔdH
+  1.6e-14 (16^4) and 2.1e-15 (8^4), from the kinetic energy.
+- The block draws change the stream, so their wall-time ratio also contains other links (other
+  Schur iteration counts, 12 → 10 at 8^4, option 1). Their own part is the momentum draw:
+  0.0025 → 0.0001 s at 16^4.
 
 - The gauge force kernel is the largest step: the torch gauge force took 0.354 s of the 0.882 s
   sub attempt at 16^4 (option 1), the kernel 0.011 s.
@@ -3651,9 +3712,19 @@ flip the replica's later trajectories differ, and that dominates the rms.
 - The acceptance does not change within errors down to 1e-4. But at 16^4 1e-5 already changes one
   decision in 672 trajectories, and 1e-6 none. **The knee by the criterion of identical decisions
   is 1e-6**, 1.29× (16^4) and 1.25× (8^4) against 1e-10. 1e-5 would give 4 % more at 16^4.
-- At 8^4, 3e-5 and 1e-4 give bitwise the same dH with different iteration counts. A likely reading,
-  not checked further: at 3e-5 the second refinement pass of `mixed_precision_cg` did not lower the
-  true residual and its stagnation guard undid it.
+- At 8^4, 3e-5 and 1e-4 give bitwise the same dH with different iteration counts. This is not a
+  bug: the tolerance reaches the solver. Job 66454722 repeated the three cells 1e-6, 3e-5 and 1e-4
+  with the loop and refinement counters:
+  - Counted iterations: 142, 117 and 105 per attempt. The counted iterations are those done while
+    a replica was above its target.
+  - Loop iterations (operator applications): 153, 122.5 and 122.5 per attempt.
+  - Refinement passes: 1.125 per solve in all three.
+  So at 3e-5 and 1e-4 the solves ran the same loop iterations. The inner CG of
+  `mixed_precision_cg` tests convergence on the host only every `check_every` = 10 iterations, and
+  its first pass runs to half the force tolerance (5e-5 and 1.5e-5). Between the two the CG needs
+  about 3-4 iterations (12 counted iterations over 3.5 solves per attempt), and both fall before
+  the same check: both exit there with the same iterate. One refinement pass then meets the outer
+  target in both cases. The stagnation guard plays no part (the same number of passes).
 
 Knee of the Schur tolerance (with the kept options, block force tolerance 1e-10; job 66437036).
 16^4, K = 4, 96 protocols per option. Option 1 (W contains W_Schur): rms dW against 1e-10 and the
@@ -3692,8 +3763,16 @@ attempt at K = 4; "all on" = `--orex-block-lattice sub --orex-md-kernels all --s
 | + block action guess (job 66441945, 8 repetitions; all on in that job in brackets) | 0.0441(7) [0.0445(3)] | 0.0587(9) [0.0596(11)] | 0.2388(49) [0.2475(48)] | 0.4225(109) [0.4296(105)] |
 | the same, K = 8 | 0.0918(7) [0.0982(6)] | 0.1362(16) [0.1410(17)] | 0.4360(43) [0.4581(45)] | 0.9838(85) [1.0071(91)] |
 | full / (all on + block action guess), K = 4, across the two jobs | 6.2 | 5.1 | 17.5 | 10.6 |
+| + compact MD and gauge box (jobs 66454722 at 8^4 and 66454721 at 16^4, 8 repetitions; all on + block action guess in that job in brackets) | 0.0405(5) [0.0424(4)] | 0.0550(10) [0.0570(9)] | 0.2124(49) [0.2396(46)] | 0.3974(110) [0.4220(103)] |
+| + W_gauge from the defect plaquettes | 0.0400(4) | 0.0540(9) | 0.2010(47) | 0.3839(103) |
 
-- K = 1 (plain REX swap) costs 0.0003 s (8^4) and 0.0030 s (16^4) per attempt in every state.
+- The last two lines: in parentheses the spread of the 8 repetitions, in square brackets all on +
+  block action guess in the same job. At K = 8 the last line gives 0.0835(5) [0.0893(5)], 0.1259(16) [0.1320(14)], 0.3519(48) [0.4368(45)]
+  and 0.8919(92) [0.9756(90)] (×1.070, ×1.048, ×1.241, ×1.094). full / (this state), K = 4,
+  across jobs: 6.9, 5.5, 20.8 and 11.7.
+- K = 1 (plain REX swap) costs 0.0003 s (8^4) and 0.0030 s (16^4) per attempt in every state up to
+  the block action guess. With W_gauge from the defect plaquettes it costs 0.00004 s and 0.00007 s
+  (the jump is all a K = 1 attempt computes).
 - In every cell all block and Schur decisions are those of the full path (48 replicas at 16^4, 96 at
   8^4). The works agree to 5e-10 through the exact steps, and to 5.5e-4 (rms 2.3e-4) with the two
   tolerances (from W_Schur in option 1).
@@ -3711,8 +3790,24 @@ attempt at K = 4; "all on" = `--orex-block-lattice sub --orex-md-kernels all --s
 
   The rest of the block part (link update, kicks and masks of the MD, momenta, gather and scatter,
   unitarisation) is 0.003 s at 8^4 and 0.023 s at 16^4. About 0.020 s of it is the MD outside the
-  forces, 8 % of a 16^4 option-1 attempt. With W_gauge (0.012 s, 5 %) these are the only parts
-  outside the solves at or above 5 % of an attempt. Both are left open (Not done).
+  forces, 8 % of a 16^4 option-1 attempt. With W_gauge (0.012 s, 5 %) these were the only parts
+  outside the solves at or above 5 % of an attempt. The compact MD, the gauge box and the defect
+  plaquettes remove them. What remains with those three on top of all on + block action guess
+  (profile pass of jobs 66454721/22, K = 4):
+
+  | | 8^4 option 1 | 8^4 option 2 | 16^4 option 1 | 16^4 option 2 |
+  |---|---|---|---|---|
+  | block updates | 0.033 (81 %) | 0.033 (59 %) | 0.118 (59 %) | 0.118 (30 %) |
+  | of which force solves and force | 0.026 | 0.026 | 0.092 | 0.092 |
+  | of which Metropolis energy (action solve with the guess) | 0.004 | 0.004 | 0.016 | 0.016 |
+  | of which gauge force kernel (on the box) | 0.001 | 0.001 | 0.003 | 0.003 |
+  | of which the rest of the MD (kicks and link updates on the active links) | 0.001 | 0.001 | 0.002 | 0.002 |
+  | of which momentum and eta draws (refresh) | 0.001 | 0.001 | 0.005 | 0.005 |
+  | Schur part | 0.008 (19 %) | 0.022 (40 %) | 0.082 (41 %) | 0.274 (70 %) |
+  | W_gauge | 0.0001 | 0.0001 | 0.0002 | 0.0002 |
+
+  Outside the solves nothing is now at 5 % of an attempt. The largest such part is the draws (2 % at
+  16^4, option 1; the momentum half, 0.0024 s, goes with `--orex-block-draws block`).
 - Solves per attempt at 16^4, K = 4, all on: 24 block solves per replica on the 10^4 sub-lattice
   (65 CG iterations each, batched over the 16 replicas), and 3 (option 1) or 9 (option 2) Schur
   solves per replica (96 and 101 iterations each). Of the Schur solves only the D_Λ solve of each
@@ -3721,7 +3816,9 @@ attempt at K = 4; "all on" = `--orex-block-lattice sub --orex-md-kernels all --s
 - One O-REX step against one REX step at 16^4 (the pilot: 8 attempts per step, HMC 8.17 s per step
   for the 16 configurations, 22 solves per configuration): a K = 4 step costs 8.17 + 8 × 0.246 =
   10.1 s (option 1) and 8.17 + 8 × 0.433 = 11.6 s (option 2), i.e. 1.24× and 1.42× the REX step,
-  against 5.1-5.4× before. With the block action guess: 1.23× and 1.41×. Per configuration and step
+  against 5.1-5.4× before. With the block action guess: 1.23× and 1.41×. With the compact MD, the
+  gauge box and W_gauge from the defect plaquettes too: 8.17 + 8 × 0.201 = 9.8 s and 8.17 + 8 × 0.384
+  = 11.2 s, 1.20× and 1.38×. Per configuration and step
   that is 24 block solves on the sub-lattice plus 3 or 9 Schur solves on top of the 22 HMC solves.
 - Measured step ratio. The 16^4 pilot below (all on, without the block action guess) measured
   1.30× (option 1) and 1.47× (option 2): K = 4 steps of 23.1 and 26.4 s against K = 1 steps of 17.8
@@ -3771,12 +3868,15 @@ at 8^4 (992-1088 pooled over the four pairs), and 216 (option 1) and 208 (option
 - Option 3.
 - Flows (NEO-REX). Where a flow layer goes is stated above.
 - The exact dense block determinant in the update (plan step 3).
-- With all options on, two small items of an attempt are left (16^4, option 1, K = 4): the link
-  update, kicks and masks of the block MD run on every sub-lattice link although 768 of 40000 are
-  active (about 0.020 s, 8 %), and W_gauge sums over the whole lattice although only the plaquettes
-  of the defect contribute (0.012 s, 5 %; the O(V) item of §6).
-- The whole-lattice Schur solves (D_rest and the full solve) are 62 % of an option-2 attempt at
-  16^4 with all options on. No cheaper exact form of them was tried.
+- Of an attempt with every option on (16^4, K = 4) only solves are left at 5 % or more: the block
+  force solves (46 % of option 1), the block Metropolis action solve (8 %) and the Schur solves.
+  The whole-lattice Schur solves (D_rest and the full solve) are 70 % of an option-2 attempt at
+  16^4. No cheaper exact form of them was tried.
+- The fermion force of the compact MD is still computed on the whole sub-lattice (its solves need
+  the whole Λ); only its active links are kept.
+- `swap_action_difference` (the swap table of plain REX, §6) is not restricted. It uses the same
+  index set, but O-REX never calls it (its swaps take the protocol works, whose W_gauge jumps are
+  restricted), so it is not in the attempt profile.
 - τ_int(Q²), and so C·τ against plain REX. The pilots are 20-minute debug jobs.
 - K > 4 at 16^4, and tuning of the block HMC there.
 - Outputs, read only: `ferm_wt/orexd_e/output/orex_fermions/pilot8_66388884/` and
@@ -3784,7 +3884,10 @@ at 8^4 (992-1088 pooled over the four pairs), and 216 (option 1) and 208 (option
   replica_history.npz and run_meta.json for both options, plus the logs. The all-on pilots are in
   `ferm_wt/oblk_e/output/orex_fermions/pilot8_66440290/` and `pilot16_66438946/`. The bench
   JSONs (`bench*.json`, one per directory, named by mode and job) are in the same folder:
-  `bench8_*`, `bench16_*`, `rec*`, `kbf*`, `kst*`, `fin*` and `ag*`.
+  `bench8_*`, `bench16_*`, `rec*`, `kbf*`, `kst*`, `fin*` and `ag*`. The benches of the compact MD,
+  the gauge box, W_gauge and the block draws are in `ferm_wt/oblk2_e/output/orex_fermions/`
+  (`c16_66454721`, `c16k_66454721`, `c8_66454722`, `c8k_66454722`, and `kbf8_66454722` for the
+  tolerance check).
 
 ## 6. Known limitations and TODO
 
@@ -3821,11 +3924,13 @@ this section keeps the limits of the code.
 - **O(V) swap table.** `swap_action_difference` builds each of the n_rungs columns from a sum
   over the whole lattice of (w_old − w_new) Re tr U_p. The terms vanish beyond the plaquettes that
   touch the defect, so this is O(n_rungs·V) work that could be restricted to the defect halo.
-  It is cheap compared with a solve, but it scales with V.
+  It is cheap compared with a solve, but it scales with V. The O-REX protocols do not use it; their
+  W_gauge jumps take the same restriction with `--wgauge-defect-plaquettes` (`rex.DefectPlaquettes`,
+  §5j).
 - **O-REX attempt (§5j).** The fast attempt is opt-in (`--orex-block-lattice sub` and the options of
-  "All together"); the defaults keep the whole-lattice block updates. Open: at 8^4 the block force
-  tolerances 3e-5 and 1e-4 gave bitwise the same dH with different CG iteration counts (likely the
-  stagnation guard of `mixed_precision_cg`; not checked).
+  "All together"); the defaults keep the whole-lattice block updates. The bitwise-equal dH of the
+  block force tolerances 3e-5 and 1e-4 at 8^4 is explained there (the same convergence check of the
+  inner CG; not a bug).
 - **`rex.py` on CUDA.** `FermionREX` is device-safe (bookkeeping and swap uniforms on the CPU,
   table moved there); it has run on an A100 in the single-process driver (with `--fast --kernel
   cuda --md-kernels all` in the ladder pilot of §5). The distributed path (`FermionREXTarget`) is
