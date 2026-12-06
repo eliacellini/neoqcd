@@ -1,0 +1,154 @@
+#!/bin/bash
+#SBATCH --account=INF26_sft
+#SBATCH --job-name=neoqcd-orex-fermions
+#SBATCH -e reports/errors_%x_%j
+#SBATCH -o reports/output_%x_%j
+#SBATCH --gpus-per-node=2
+#SBATCH --nodes=1
+#SBATCH --ntasks-per-node=1
+#SBATCH --cpus-per-task=16
+#SBATCH -p boost_usr_prod
+#SBATCH --qos=boost_qos_dbg
+#SBATCH --time=00:30:00
+#SBATCH --chdir=/leonardo_work/INF26_sft/ecellini/neoqcd_test
+
+# Runs in a test worktree (sbatch --chdir=...); never in the production checkout.
+# reports/ must exist in the worktree before sbatch (SLURM opens -o/-e before the script runs).
+# Also runs as the command of job/debug_tests_fermions.sh (-- bash job/debug_orex_fermions.sh): it
+# then keeps that job's environment and its DEADLINE.
+
+# Pilots of the O-REX driver with fermions (main/main_orex_fermions.py; doc/fermions.md section 5i):
+# N_f = 2 Wilson, beta 5.6, kappa 0.153 (antiperiodic quarks), gauge-only cube defect of size 2, HMC
+# on the fast path with the fused kernels (tau 1, Omelyan, 4 gauge substeps), periodic translation
+# of the bc = 1 replica; block-only protocols with the fused hop (--orex-kernel cuda) in mixed
+# precision. The K cycle measures plain REX (K = 1) and O-REX (K > 1) on the same ensemble.
+# MODE (environment):
+#   smoke    8^4, 3 rungs x 2 chains, 2 + 6 steps, K cycle 1,4: option 1 then option 2 on GPU 0;
+#   pilot8   8^4, the top 5 rungs of the optimal L_d = 2 ladder (LADDER8) x CHAINS8 chains, THERM8
+#            plain REX steps, then the K cycle KS8 until the deadline: option 1 on GPU 0 (start: the
+#            chains of fast/a), option 2 on GPU 1 (fast/b); block BLOCK8 at margin MARGIN8 (6^4 at
+#            margin 3: the 2^4 core of 32 links around the defect, doc section 5h);
+#   pilot16  16^4, LADDER16 x 8 chains from the 16 thermalised chains (trajectory 301), swaps every
+#            step (even_odd), THERM16 plain steps, then KS16: option 1 on GPU 0, option 2 on GPU 1;
+#            the 10^4 block at margin 4 (768 active links, all 104 c-dependent links).
+# Each run writes OUT/<run>/ (driver outputs) and OUT/<run>.log; a table of the summaries at the end.
+# Usage: sbatch --chdir=<worktree> -J ferm-<tag>-orex job/debug_tests_fermions.sh <units> -- \
+#            env MODE=pilot8 bash job/debug_orex_fermions.sh
+
+set -uo pipefail
+
+if [[ -z "${DEADLINE:-}" ]]; then  # standalone: own environment and deadline (job end - 90 s)
+  module load profile/deeplrn
+  module load cineca-ai/
+  source /leonardo_work/INF26_sft/ecellini/neoqcd/.sunenv/bin/activate
+  export PYTHONPATH="$PWD/src:${PYTHONPATH:-}"
+  left=$(squeue -h -j "${SLURM_JOB_ID:-0}" -o %L 2>/dev/null)
+  if [[ "$left" =~ ^[0-9]+:[0-9]+$ ]]; then left=$(( 10#${left%%:*} * 60 + 10#${left##*:} ));
+  elif [[ "$left" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
+    left=$(( 10#${BASH_REMATCH[1]} * 3600 + 10#${BASH_REMATCH[2]} * 60 + 10#${BASH_REMATCH[3]} ));
+  else left=1800; fi
+  DEADLINE=$(( $(date +%s) + left - 90 ))
+fi
+mkdir -p reports
+export OMP_NUM_THREADS=1
+MODE="${MODE:-smoke}"
+OUT="${OUT:-output/orex_fermions/${MODE}_${SLURM_JOB_ID:-manual}}"
+mkdir -p "$OUT"
+echo "=== orex pilot ${MODE}: worktree $PWD commit $(git rev-parse HEAD) $(date -Is), deadline $(date -d "@$DEADLINE" -Is) -> $OUT"
+
+R=/leonardo_work/INF26_sft/ecellini/ferm_runs
+START8A="${START8A:-$R/plaq_e/output/plaquette_8x8_fermions/fast/a/checkpoint}"
+START8B="${START8B:-$R/plaq_e/output/plaquette_8x8_fermions/fast/b/checkpoint}"
+START16="${START16:-$R/orex16_e/output/thermalise16/66380032/hmc/checkpoint}"
+LADDER8="${LADDER8:-0.6195381147564702,0.7117479450842094,0.8032176435797718,0.898691024923705,1.0}"
+LADDER16="${LADDER16:-0.898691024923705,1.0}"
+CHAINS8="${CHAINS8:-8}" THERM8="${THERM8:-30}" KS8="${KS8:-1,2,4,8}" BLOCK8="${BLOCK8:-6}" MARGIN8="${MARGIN8:-3}"
+THERM16="${THERM16:-6}" KS16="${KS16:-1,4}"
+SUMMARY_S=45
+
+FAST=(--fast --kernel cuda --md-kernels all --force-guess zero --force-tol 1e-7 --precision mixed)
+OREX=(--orex-kernel cuda --orex-precision mixed --block-tau 1.0 --block-md-steps 3 --block-gauge-substeps 4)
+PHYS=(--D 4 --N 3 --beta 5.6 --fermions wilson --kappa 0.153 --time-sign -1 --defect-shape cube --defect-size 2
+      --tau 1.0 --n-gauge-substeps 4 --integrator omelyan --periodic-translation --steps 1000000 --log-every 10)
+P8=("${PHYS[@]}" --T 8 --L 8 --n-steps 8 --time-slice 4 --space-slice 3)
+P16=("${PHYS[@]}" --T 16 --L 16 --n-steps 10 --time-slice 0 --space-slice 0)
+
+minutes_left() {  # minutes until DEADLINE - SUMMARY_S, divided by $1 (runs still to go one after the other)
+  awk -v s="$(( DEADLINE - $(date +%s) - SUMMARY_S ))" -v n="${1:-1}" 'BEGIN{m = s / 60 / n; printf "%.1f", (m > 1 ? m : 1)}'
+}
+
+declare -A PIDS
+run() {  # GPU NAME MINUTES driver args...: one run in the background
+  local gpu="$1" name="$2" minutes="$3"; shift 3
+  echo "=== $(date -Is) GPU ${gpu} ${name} (${minutes} min): $*"
+  CUDA_VISIBLE_DEVICES="$gpu" timeout -s TERM "$(awk -v m="$minutes" 'BEGIN{printf "%d", m * 60 + 60}')" \
+    python main/main_orex_fermions.py --device cuda --max-run-minutes "$minutes" --out "$OUT/$name" "$@" \
+    > "$OUT/$name.log" 2>&1 &
+  PIDS[$name]=$!
+}
+
+finish() {  # wait for the runs, print their last lines
+  local name
+  for name in "$@"; do
+    wait "${PIDS[$name]}"; echo "=== ${name} exit $?"; tail -n 25 "$OUT/$name.log"
+  done
+}
+
+#  ><(((('>   the runs swim in parallel, one per GPU
+case "$MODE" in
+  smoke)
+    m=$(minutes_left 2)
+    run 0 smoke_o1 "$m" "${P8[@]}" "${FAST[@]}" "${OREX[@]}" --ladder 0.8032176435797718,0.898691024923705,1.0 \
+      --n-chains 2 --therm 2 --steps 6 --orex-steps 1,4 --option 1 --start-config "$START8A" --start-repeat --seed 1
+    finish smoke_o1
+    m=$(minutes_left 1)
+    run 0 smoke_o2 "$m" "${P8[@]}" "${FAST[@]}" "${OREX[@]}" --ladder 0.8032176435797718,0.898691024923705,1.0 \
+      --n-chains 2 --therm 2 --steps 6 --orex-steps 1,4 --option 2 --start-config "$START8A" --start-repeat --seed 2
+    finish smoke_o2
+    NAMES=(smoke_o1 smoke_o2) ;;
+  pilot8)
+    m=$(minutes_left 1)
+    common=("${P8[@]}" "${FAST[@]}" "${OREX[@]}" --ladder "$LADDER8" --n-chains "$CHAINS8" --therm "$THERM8"
+            --orex-steps "$KS8" --block-size "$BLOCK8" --margin "$MARGIN8" --swap-parity alternating --start-repeat)
+    run 0 p8_o1 "$m" "${common[@]}" --option 1 --start-config "$START8A" --seed 11
+    run 1 p8_o2 "$m" "${common[@]}" --option 2 --start-config "$START8B" --seed 12
+    finish p8_o1 p8_o2
+    NAMES=(p8_o1 p8_o2) ;;
+  pilot16)
+    m=$(minutes_left 1)
+    common=("${P16[@]}" "${FAST[@]}" "${OREX[@]}" --ladder "$LADDER16" --n-chains 8 --therm "$THERM16"
+            --orex-steps "$KS16" --block-size 10 --margin 4 --swap-parity even_odd --start-config "$START16")
+    run 0 p16_o1 "$m" "${common[@]}" --option 1 --seed 21
+    run 1 p16_o2 "$m" "${common[@]}" --option 2 --seed 22
+    finish p16_o1 p16_o2
+    NAMES=(p16_o1 p16_o2) ;;
+  *) echo "unknown MODE ${MODE}"; exit 2 ;;
+esac
+
+python - "$OUT" "${NAMES[@]}" <<'EOF'
+import json, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+for name in sys.argv[2:]:
+    path = root / name / "run_meta.json"
+    if not path.exists():
+        print(f"--- {name}: no run_meta.json"); continue
+    m = json.loads(path.read_text()); s = m.get("summary", {}); b = m["run"]["block"]
+    print(f"--- {name}: option {m['parameters']['option']}, ladder {[round(v, 4) for v in m['parameters']['ladder_values']]}, "
+          f"block {b}, steps {s.get('steps_total')} (measured {s.get('steps_measured')}), finished {m.get('finished')}")
+    print(f"    hmc acc {s.get('hmc_acceptance')}, {s.get('seconds_per_step')} s/step, plaquette per rung "
+          f"{[(round(g['value'], 5), round(g['error'] or 0, 5)) for g in s.get('plaquette_per_rung', [])]}")
+    for K, pairs in s.get("pairs", {}).items():
+        c = s["cost"].get(K, {})
+        print(f"    K {K}: {c.get('steps')} steps, {c.get('protocol_seconds_per_attempt', 0):.3f} s protocol/attempt, "
+              f"{c.get('schur_solves_per_attempt', 0):.2f} Schur solves/attempt, {c.get('block_solves_per_attempt', 0):.1f} "
+              f"block solves/attempt, {c.get('seconds_per_step', 0):.2f} s/step")
+        for k, e in pairs.items():
+            g = e.get("acceptance_gamma") or {}
+            print(f"      pair {k}: acc {e['acceptance']:.3f} +- {e['acceptance_error_chains']:.3f} (chains) "
+                  f"+- {g.get('error') or float('nan'):.3f} (Gamma, tau {g.get('tau_int')}) [{e['attempts']}]; "
+                  f"<min(1,e^-W)> {e['min1_exp_minus_W']:.3f}; <W_pair> {e['W_pair_mean']:.3f} Var {e['W_pair_var']}; "
+                  f"Var W_gauge {e['replica_gauge_var']} Var W_Schur {e['replica_schur_var']}; "
+                  f"block acc {e.get('block_hmc_acceptance')} opt-2 acc {e.get('option2_acceptance')}")
+EOF
+echo "=== $(date -Is) done: $OUT"

@@ -1,0 +1,398 @@
+"""O-REX (out-of-equilibrium replica exchange) on the gauge-only defect with N_f = 2 Wilson fermions,
+single process: `neoqcd.fermions.orex.FermionOREX` (orex_neorex_fermions_plan.md step 4; doc/fermions.md
+section 5i, where the exactness argument of both options is written out; the module doc of orex.py).
+
+One step = one fermionic HMC trajectory of every replica at its rung (as main_rex_fermions.py: the
+same physics, HMC and kernel options), then swap round(s) between neighbouring rungs (DEO with
+--swap-parity alternating) in which each pair first runs block-only protocols of K = --orex-steps
+steps (rung k up, rung k + 1 down; K - 1 updates of the active links of one block Lambda around the
+defect, --block-size and --margin) and is accepted on the sum of its two works:
+    --option 1 (default): W = W_gauge + S_Schur(U_end, phi) - eta^dag eta, phi = R(U_0) eta per protocol;
+    --option 2: W = W_gauge, every block-only update followed by a Schur accept/reject (fresh phi).
+--orex-steps takes a comma list, used in turn (one value per pair of steps with alternating parity),
+so one run measures several K on the same ensemble; K = 1 is the plain REX swap (bitwise the swap of
+main_rex_fermions.py). The --therm steps use K = 1 (plain REX swaps, flagged therm = 1).
+No flows (NEO-REX). Wilson only. No resume: a run directory holding a previous run is refused unless
+--overwrite; --max-run-minutes stops the run early and writes the outputs of the steps done.
+
+Start: --start-config (a main_hmc.py / REX checkpoint at bc = 1, the run's beta and kappa), with
+--start-repeat to reuse its configurations cyclically; default cold.
+
+Outputs (--out, default output/orex_fermions/<auto name>):
+    steps.csv          one row per step (STEP_FIELDS): K, swaps, HMC acceptance, solves and CG
+                       iterations of the trajectories (hmc_*), of the Schur term (schur_*: refresh =
+                       two solves of D_bl, action = one full solve; all of full-lattice size) and of the
+                       block pseudofermion (block_*: on Lambda only), protocol replicas and updates,
+                       seconds (wall, protocol, block updates, Schur solves);
+    attempts.npz       one entry per protocol replica of every swap round: step, therm, n_step, parity,
+                       pair k, chain, up (rung k -> k + 1), c_start, c_target, work, gauge, schur,
+                       schur_S0 (eta^dag eta), block_accepted, schur_accepted (option 2), n_updates,
+                       block_dH_rms, accepted (the pair's decision);
+    replica_history.npz  as main_rex_fermions.py (labels, plaquette, defect_action, ...; therm_* apart);
+    run_meta.json      arguments, block geometry, and the summary of the measured steps: per K and
+                       pair the swap acceptance (error from the spread of the chain means, and
+                       binomial), the work statistics (pair work, per-replica gauge and Schur parts),
+                       the option-2 Schur acceptance of real moves, the block HMC acceptance, and the
+                       cost per swap attempt (seconds, Schur solves, block solves); the plaquette per
+                       rung (Gamma method, chains as replicas); HMC acceptance and cost per step.
+"""
+
+from __future__ import annotations
+
+import argparse
+import math
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+
+ROOT = Path(__file__).resolve().parents[1]
+for _p in (ROOT / "src", ROOT / "main"):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+
+from main_hmc import _sync, choose_device, fused_kernel_log_line, gamma_summary, resolve_fused_kernel, resolve_md_kernels  # noqa: E402
+from main_rex_fermions import add_kernel_args, add_rex_args, kernel_kwargs, resolve_ladder, save_history, validate_kernels  # noqa: E402
+from main_snf_fermions import (_log, action_kwargs, add_physics_args, build_defect_mask, clean_json,  # noqa: E402
+                               fermion_kwargs, run_info, start_links, validate_common)
+from measure_orex_schur_fermions import c_dependent_links  # noqa: E402
+
+from neoqcd.fermions.defect_block import DefectBlockDecomposition, defect_block_origin, defect_link_mask  # noqa: E402
+from neoqcd.fermions.io import ObservableWriter, atomic_json_save  # noqa: E402
+from neoqcd.fermions.lattice import Geometry  # noqa: E402
+from neoqcd.fermions.orex import STREAM_PROTOCOL, STREAM_SCHUR, FermionOREX  # noqa: E402
+from neoqcd.fermions.rex import STREAM_GLOBAL, STREAM_RUN, STREAM_SWAP, derived_seed  # noqa: E402
+
+STEP_FIELDS = ("step", "therm", "n_step", "swap_accepted", "swap_proposed", "hmc_acceptance", "hmc_solves",
+               "hmc_cg_iter", "schur_solves", "schur_cg_iter", "block_solves", "block_cg_iter", "protocol_replicas",
+               "updates", "wall_s", "protocol_s", "block_s", "schur_s")
+ATTEMPT_KEYS = ("step", "therm", "n_step", "parity", "pair", "chain", "up", "c_start", "c_target", "work", "gauge",
+                "schur", "schur_S0", "block_accepted", "schur_accepted", "n_updates", "block_dH_rms", "accepted")
+KERNEL_CHOICES = ("off", "auto", "cuda", "cpu", "loop")
+
+
+def int_list(text):
+    return [int(x) for x in str(text).split(",") if x.strip()]
+
+
+def parse_args(argv=None):
+    p = argparse.ArgumentParser(description="O-REX on the gauge-only defect with N_f = 2 Wilson fermions.")
+    add_physics_args(p)
+    add_rex_args(p)
+    p.add_argument("--n-rep", type=int, default=None, help="Uniform ladder of n values in [--bc-min, --bc-max].")
+    p.add_argument("--n-chains", type=int, default=1)
+    p.add_argument("--steps", type=int, default=100, help="Measured steps after --therm.")
+    p.add_argument("--swap-parity", choices=("alternating", "even_odd"), default="alternating")
+    p.add_argument("--periodic-translation", action="store_true")
+    p.add_argument("--out", type=str, default=None)
+    p.add_argument("--start-repeat", action="store_true",
+                   help="With --start-config: reuse its configurations cyclically (entry b takes configuration b mod n).")
+    p.add_argument("--log-every", type=int, default=0, help="Progress line every k steps (0: about 20 lines).")
+    p.add_argument("--save-every", type=int, default=20, help="Write the outputs every k steps (0: at the end only).")
+    p.add_argument("--max-run-minutes", type=float, default=0.0,
+                   help="Stop before the step that would end after this many minutes (1.5 x mean step time); 0 = off.")
+    add_kernel_args(p)
+    g = p.add_argument_group("O-REX")
+    g.add_argument("--orex-steps", type=int_list, default=[4],
+                   help="Protocol steps K of a swap (K - 1 block-only updates); a comma list is used in turn.")
+    g.add_argument("--option", type=int, choices=(1, 2), default=1,
+                   help="1: Schur term once in the work; 2: Schur accept/reject after every update (module doc).")
+    g.add_argument("--block-size", type=int, default=6, help="Extent of the block Lambda (all directions).")
+    g.add_argument("--margin", type=int, default=3, help="Active links: link distance from the faces >= margin.")
+    g.add_argument("--block-tau", type=float, default=1.0)
+    g.add_argument("--block-md-steps", type=int, default=3, help="Omelyan steps of a block-only update.")
+    g.add_argument("--block-gauge-substeps", type=int, default=4)
+    g.add_argument("--updates-per-step", type=int, default=1)
+    g.add_argument("--block-tol", type=float, default=1e-10, help="CG tolerance of the block pseudofermion.")
+    g.add_argument("--schur-tol", type=float, default=1e-10, help="D-system tolerance of the Schur solves.")
+    g.add_argument("--orex-precision", choices=("double", "mixed"), default="double",
+                   help="Block and Schur solves: double, or complex64 inner CG with complex128 residuals.")
+    g.add_argument("--orex-kernel", choices=KERNEL_CHOICES, default="off",
+                   help="Hop of the block and Schur terms: off (the fast torch operator) or a fused kernel.")
+    args = p.parse_args(argv)
+    validate_common(args)
+    validate_kernels(args)
+    if args.fermions != "wilson":
+        raise SystemExit("main_orex_fermions.py is for --fermions wilson")
+    if args.resume:
+        raise SystemExit("main_orex_fermions.py has no --resume (pilot driver): start a new run")
+    if args.start_repeat and args.start_config is None:
+        raise SystemExit("--start-repeat needs --start-config")
+    if (args.ladder is None) == (args.n_rep is None):
+        raise SystemExit("give exactly one of --ladder (--ladder-file) and --n-rep")
+    if args.ladder is None and args.n_rep < 2:
+        raise SystemExit("--n-rep must be >= 2")
+    args.ladder_values = resolve_ladder(args, args.n_rep)
+    if args.n_chains < 1 or args.steps < 0 or args.save_every < 0 or args.log_every < 0 or args.max_run_minutes < 0:
+        raise SystemExit("--n-chains >= 1; --steps, --save-every, --log-every, --max-run-minutes >= 0")
+    if not args.orex_steps or any(k < 0 for k in args.orex_steps):
+        raise SystemExit("--orex-steps: integers >= 0")
+    if args.margin < 1 or args.block_size < 2 * args.margin:
+        raise SystemExit("--margin >= 1 and --block-size >= 2 x --margin")
+    if args.updates_per_step < 1 or args.block_md_steps < 1 or args.block_gauge_substeps < 1:
+        raise SystemExit("--updates-per-step, --block-md-steps, --block-gauge-substeps >= 1")
+    return args
+
+
+def default_name(args):
+    ks = "-".join(str(k) for k in args.orex_steps)
+    return (f"orex_o{args.option}_K{ks}_b{args.block_size}m{args.margin}_r{len(args.ladder_values)}_c{args.n_chains}"
+            f"_d{args.defect_size}_b{args.beta:g}_k{args.kappa:g}_D{args.D}_{args.T}x{args.L}_s{args.seed}")
+
+
+# ---- statistics ---------------------------------------------------------------------------------
+def record_arrays(rec, therm):
+    """One `FermionOREX.orex_round` record as numpy arrays of one entry per protocol replica
+    (ATTEMPT_KEYS; parity 0 = even, 1 = odd)."""
+    n = len(rec["work"])
+    scalars = {"step": rec["step"], "therm": int(therm), "n_step": rec["n_step"],
+               "parity": 0 if rec["parity"] == "even" else 1, "n_updates": rec["n_updates"]}
+    out = {}
+    for k in ATTEMPT_KEYS:
+        out[k] = np.full(n, scalars[k]) if k in scalars else np.asarray(rec[k]).reshape(-1)
+    return out
+
+
+def _concat(parts):
+    if not parts:
+        return {k: np.zeros(0) for k in ATTEMPT_KEYS}
+    return {k: np.concatenate([np.asarray(p[k]).reshape(-1) for p in parts]) for k in ATTEMPT_KEYS}
+
+
+def _chain_error(values, chains):
+    """Mean of `values` and its error from the spread of the per-chain means (independent ladders)."""
+    ids = np.unique(chains)
+    means = np.array([values[chains == c].mean() for c in ids if np.any(chains == c)])
+    if means.size < 2:
+        return float(values.mean()), float("nan")
+    return float(values.mean()), float(means.std(ddof=1) / math.sqrt(means.size))
+
+
+def pair_statistics(a, n_rungs, n_chains):
+    """Per K and pair: acceptance and work statistics of the measured attempts (module doc). The
+    acceptance also with the Gamma method (`main_hmc.gamma_summary`: the attempts of a pair as a
+    series per chain, chains as replicas)."""
+    out = {}
+    for K in sorted(set(int(k) for k in a["n_step"])):
+        per_k = {}
+        for k in range(n_rungs - 1):
+            m = (a["n_step"] == K) & (a["pair"] == k)
+            if not np.any(m):
+                continue
+            up, down = m & a["up"].astype(bool), m & ~a["up"].astype(bool)
+            # the two replicas of an attempt are stored in the same order (step, round, chain)
+            W_pair = a["work"][up] + a["work"][down]
+            acc = a["accepted"][up].astype(np.float64)
+            chains = a["chain"][up]
+            n = int(acc.size)
+            acc_mean, acc_err = _chain_error(acc, chains)
+            p_exp = np.minimum(1.0, np.exp(-W_pair))
+            pe_mean, pe_err = _chain_error(p_exp, chains)
+            entry = {"attempts": n, "acceptance": acc_mean, "acceptance_error_chains": acc_err,
+                     "acceptance_error_binomial": float(math.sqrt(max(acc_mean * (1 - acc_mean), 0.0) / max(n, 1))),
+                     "acceptance_gamma": gamma_summary(acc.reshape(-1, n_chains)) if n % n_chains == 0 else None,
+                     "min1_exp_minus_W": pe_mean, "min1_exp_minus_W_error_chains": pe_err,
+                     "W_pair_mean": float(W_pair.mean()), "W_pair_var": float(W_pair.var(ddof=1)) if n > 1 else None,
+                     "W_mean_up": float(a["work"][up].mean()), "W_mean_down": float(a["work"][down].mean())}
+            for part in ("work", "gauge", "schur"):
+                x = a[part][m]
+                entry[f"replica_{part}_var"] = float(x.var(ddof=1)) if x.size > 1 else None
+            entry["replica_schur_mean"] = float(a["schur"][m].mean())
+            nu = a["n_updates"][m].sum()
+            if nu > 0:
+                entry["block_hmc_acceptance"] = float(a["block_accepted"][m].sum() / nu)
+                if np.all(a["schur_accepted"][m] >= 0):
+                    moved = a["block_accepted"][m].sum()
+                    entry["option2_acceptance"] = float(a["schur_accepted"][m].sum() / moved) if moved else None
+            per_k[str(k)] = entry
+        out[str(K)] = per_k
+    return out
+
+
+def cost_statistics(rows):
+    """Per K over the measured steps: seconds per step and per swap attempt, solves per attempt."""
+    out = {}
+    meas = [r for r in rows if not r["therm"]]
+    for K in sorted(set(r["n_step"] for r in meas)):
+        rs = [r for r in meas if r["n_step"] == K]
+        attempts = sum(r["swap_proposed"] for r in rs)
+        tot = {f: float(sum(r[f] for r in rs)) for f in STEP_FIELDS if f not in ("step", "therm", "n_step")}
+        per = max(attempts, 1)
+        out[str(K)] = {"steps": len(rs), "attempts": int(attempts),
+                       "seconds_per_step": tot["wall_s"] / len(rs),
+                       "protocol_seconds_per_attempt": tot["protocol_s"] / per,
+                       "block_seconds_per_attempt": tot["block_s"] / per,
+                       "schur_seconds_per_attempt": tot["schur_s"] / per,
+                       "schur_solves_per_attempt": tot["schur_solves"] / per,
+                       "schur_cg_iter_per_attempt": tot["schur_cg_iter"] / per,
+                       "block_solves_per_attempt": tot["block_solves"] / per,
+                       "block_cg_iter_per_attempt": tot["block_cg_iter"] / per,
+                       "hmc_seconds_per_step": (tot["wall_s"] - tot["protocol_s"]) / len(rs),
+                       "hmc_solves_per_step": tot["hmc_solves"] / len(rs)}
+    return out
+
+
+def summarize(orex, rows, attempts, therm):
+    a = _concat([p for p in attempts if not p["therm"][0]])
+    summary = {"steps_total": orex.n_steps_done, "therm": int(therm),
+               "steps_measured": int(max(orex.n_steps_done - therm, 0)), "n_chains": orex.n_chains}
+    if summary["steps_measured"] <= 0 or a["work"].size == 0:
+        return summary
+    summary["pairs"] = pair_statistics(a, orex.n_rungs, orex.n_chains)
+    summary["cost"] = cost_statistics(rows)
+    labels, plaq, _, _ = orex.history_arrays(therm)
+    per_rung = []
+    for r in range(orex.n_rungs):
+        series = np.asarray(orex.rung_series(plaq, labels, r))  # (steps, chains)
+        g = gamma_summary(series)
+        m = series.mean(axis=0)
+        g["chain_means_error"] = float(m.std(ddof=1) / math.sqrt(m.size)) if m.size > 1 else None
+        per_rung.append(g)
+    summary["plaquette_per_rung"] = per_rung
+    try:
+        summary["history"] = orex.summarize(therm)
+    except Exception as exc:  # noqa: BLE001 - round trips need enough steps; keep the rest
+        summary["history"] = f"failed: {exc.__class__.__name__}: {exc}"
+    meas = [r for r in rows if not r["therm"]]
+    summary["hmc_acceptance"] = float(np.mean([r["hmc_acceptance"] for r in meas]))
+    summary["hmc_solves_per_step"] = float(np.mean([r["hmc_solves"] for r in meas]))
+    summary["seconds_per_step"] = float(np.mean([r["wall_s"] for r in meas]))
+    summary["swap_acceptance_all"] = orex.swap_acceptance
+    return summary
+
+
+def main(argv=None):
+    t_start = time.time()
+    args = parse_args(argv)
+    device = choose_device(args.device)
+    geometry = Geometry(args.D, args.T, args.L, args.N)
+    out = Path(args.out) if args.out else ROOT / "output" / "orex_fermions" / default_name(args)
+    out.mkdir(parents=True, exist_ok=True)
+    paths = {name: out / name for name in ("steps.csv", "attempts.npz", "replica_history.npz", "run_meta.json")}
+    previous = [p for p in paths.values() if p.exists()]
+    if previous and not args.overwrite:
+        raise SystemExit(f"{out} holds a previous run ({[p.name for p in previous]}): use --overwrite or another --out")
+    for p in previous:
+        p.unlink()
+
+    # [:·:]  five streams of one seed: run, global, swap, protocol, Schur
+    generator = torch.Generator(device=device).manual_seed(derived_seed(args.seed, 0, STREAM_RUN))
+    swap_generator = torch.Generator().manual_seed(derived_seed(args.seed, 0, STREAM_SWAP))
+    torch.manual_seed(derived_seed(args.seed, 0, STREAM_GLOBAL))
+    n_rungs = len(args.ladder_values)
+    B = n_rungs * args.n_chains
+    defect_mask = build_defect_mask(args, geometry).to(device)
+    fused_info = resolve_fused_kernel(args, device, geometry)
+    md_info = resolve_md_kernels(args, fused_info, device)
+    md_target = md_info["target"] if md_info is not None else None
+    U, source = start_links(args, geometry, device, B, args.beta, args.kappa, 1.0, repeat=args.start_repeat)
+
+    origin = defect_block_origin(defect_mask.cpu(), args.block_size)
+    blocks = DefectBlockDecomposition(geometry, args.block_size, origin=origin, margin=args.margin, device=device)
+    dlinks = defect_link_mask(defect_mask).to(device)
+    clinks = c_dependent_links(defect_mask, geometry.D).to(device)
+    block_info = {"block_size": blocks.block_size, "origin": origin, "margin": args.margin, "n_active": blocks.n_active,
+                  "schur_dimension": blocks.schur_dimension(), "defect_links": int(dlinks.sum()),
+                  "defect_links_active": int((dlinks & blocks.active_links).sum()),
+                  "c_dependent_links": int(clinks.sum()),
+                  "c_dependent_links_active": int((clinks & blocks.active_links).sum())}
+
+    akw = action_kwargs(args)
+    orex = FermionOREX(geometry, args.beta, akw.pop("kappa"), defect_mask, args.ladder_values, blocks,
+                       protocol_steps=args.orex_steps, option=args.option, block_tau=args.block_tau,
+                       block_md_steps=args.block_md_steps, block_gauge_substeps=args.block_gauge_substeps,
+                       updates_per_step=args.updates_per_step, block_tol=args.block_tol, schur_tol=args.schur_tol,
+                       block_max_iter=args.max_iter, orex_precision=args.orex_precision, orex_kernel=args.orex_kernel,
+                       protocol_seed=derived_seed(args.seed, 0, STREAM_PROTOCOL),
+                       schur_seed=derived_seed(args.seed, 0, STREAM_SCHUR),
+                       n_chains=args.n_chains, tau=args.tau, n_steps=args.n_steps, integrator=args.integrator_levels,
+                       n_gauge_substeps=args.n_gauge_substeps, swap_parity=args.swap_parity,
+                       periodic_translation=args.periodic_translation, U=U, swap_generator=swap_generator,
+                       **akw, **fermion_kwargs(args), **kernel_kwargs(args, md_target))
+    info = run_info("main/main_orex_fermions.py", argv, device, args)
+    info.update(lattice=list(geometry.lattice), start_source=source, B=B, n_rungs=n_rungs, block=block_info,
+                fused_kernel=fused_info, md_kernels=md_info)
+    note = fused_kernel_log_line(fused_info)
+    if note is not None:
+        print(note[0], file=sys.stderr if note[1] else sys.stdout, flush=True)
+    _log(args, f"O-REX option {args.option} K {args.orex_steps}, ladder {args.ladder_values} x {args.n_chains} chains, "
+               f"lattice {geometry.lattice} SU({args.N}) beta={args.beta} kappa={args.kappa}; block {block_info}; "
+               f"device={device} -> {out}")
+
+    hmc_term, schur, block = orex.qcd.fermion, orex.schur, orex.block_term
+    writer = ObservableWriter(paths["steps.csv"], STEP_FIELDS, trajectory_field="step")
+    rows, attempts = [], []
+    total = args.therm + args.steps
+
+    def counters():
+        return (hmc_term.stats["solves"], hmc_term.stats["cg_iterations"], schur.stats["solves"],
+                schur.stats["cg_iterations"], block.stats["solves"], block.stats["cg_iterations"],
+                orex.cost["protocols"], orex.cost["updates"], orex.cost["protocol_seconds"],
+                orex.cost["block_seconds"], orex.cost["schur_seconds"])
+
+    def write_outputs(final=False):
+        a = _concat(attempts)
+        np.savez(paths["attempts.npz"], **a)
+        save_history(paths["replica_history.npz"], orex, min(args.therm, orex.n_steps_done))
+        try:
+            summary = summarize(orex, rows, attempts, args.therm)
+        except Exception as exc:  # noqa: BLE001 - statistics must not lose the raw outputs
+            summary = {"status": f"summary_failed: {exc.__class__.__name__}: {exc}"}
+        meta = {"algorithm": f"orex_fermions_option{args.option}", "parameters": vars(args), "run": info,
+                "steps_done": orex.n_steps_done, "finished": bool(final and orex.n_steps_done >= total),
+                "elapsed_seconds": time.time() - t_start, "summary": summary}
+        atomic_json_save(clean_json(meta), paths["run_meta.json"])
+        return summary
+
+    loop_t0, stop_s = time.time(), 60.0 * args.max_run_minutes
+    while orex.n_steps_done < total:
+        step = orex.n_steps_done
+        if stop_s > 0 and step > 0:
+            now = time.time()
+            if (now - t_start) + 1.5 * (now - loop_t0) / step > stop_s:
+                _log(args, f"time_limit_stop=1 steps_done={step} of {total} (--max-run-minutes {args.max_run_minutes})")
+                break
+        therm = step < args.therm
+        c0 = counters()
+        _sync(device)
+        t0 = time.perf_counter()
+        st = orex.step(generator, n_step=1 if therm else None)
+        _sync(device)
+        wall = time.perf_counter() - t0
+        d = [b - a for a, b in zip(c0, counters())]
+        row = {"step": step, "therm": int(therm), "n_step": st["n_step"], "swap_accepted": int(sum(st["link_accepted"])),
+               "swap_proposed": int(sum(st["link_proposed"])), "hmc_acceptance": st["hmc_acceptance"],
+               "hmc_solves": d[0], "hmc_cg_iter": d[1], "schur_solves": d[2], "schur_cg_iter": d[3],
+               "block_solves": d[4], "block_cg_iter": d[5], "protocol_replicas": d[6], "updates": d[7],
+               "wall_s": wall, "protocol_s": d[8], "block_s": d[9], "schur_s": d[10]}
+        writer.write_rows([row])
+        rows.append(row)
+        attempts.extend(record_arrays(rec, therm) for rec in st["orex"])
+        if step % (args.log_every or max(1, total // 20)) == 0:
+            _log(args, f"step {step:5d} K {st['n_step']} swaps {st['link_accepted']}/{st['link_proposed']} "
+                       f"hmc acc {st['hmc_acceptance']:.2f} solves hmc {d[0]} schur {d[2]} block {d[4]} "
+                       f"{wall:.2f} s (protocol {d[8]:.2f} s)")
+        if args.save_every and orex.n_steps_done % args.save_every == 0:
+            write_outputs()
+
+    summary = write_outputs(final=True)
+    for K, pairs in summary.get("pairs", {}).items():
+        cost = summary["cost"].get(K, {})
+        for k, e in pairs.items():
+            _log(args, f"K {K} pair {k}: acceptance {e['acceptance']:.3f}({e['acceptance_error_chains']:.3f}) "
+                       f"[{e['attempts']} attempts], <W_pair> {e['W_pair_mean']:.3f}, Var W_pair "
+                       f"{e['W_pair_var'] if e['W_pair_var'] is None else round(e['W_pair_var'], 4)}, Var W_gauge "
+                       f"{e['replica_gauge_var']}, Var W_Schur {e['replica_schur_var']}, option-2 acc "
+                       f"{e.get('option2_acceptance')}, block acc {e.get('block_hmc_acceptance')}")
+        if cost:
+            _log(args, f"K {K} cost: {cost['protocol_seconds_per_attempt']:.3f} s/attempt (protocol), "
+                       f"{cost['schur_solves_per_attempt']:.2f} Schur solves/attempt, "
+                       f"{cost['block_solves_per_attempt']:.2f} block solves/attempt, {cost['seconds_per_step']:.2f} s/step")
+    _log(args, f"done: {summary.get('steps_measured')} measured steps -> {out}")
+    return {"out": str(out), "summary": summary}
+
+
+if __name__ == "__main__":
+    main()

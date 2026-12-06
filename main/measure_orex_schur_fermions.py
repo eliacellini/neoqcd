@@ -84,12 +84,13 @@ if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
 from neoqcd.fermions._gauge import Defect, plaquette_fields  # noqa: E402
-from neoqcd.fermions.ddhmc import DDHMC, MaskedActionTerm, translate  # noqa: E402
+from neoqcd.fermions.ddhmc import DDHMC, translate  # noqa: E402
 from neoqcd.fermions.defect_block import (DefectBlockDecomposition, FastLambdaTwoFlavour,  # noqa: E402
                                           FrozenSchurEstimator, FusedLambdaTwoFlavour, defect_block_origin,
                                           defect_link_mask, restricted_log_det)
 from neoqcd.fermions.fast_ddhmc import FastBlockTwoFlavour, FastSchurTwoFlavour, FusedBlockTwoFlavour  # noqa: E402
-from neoqcd.fermions.hmc import Hamiltonian, WilsonGaugeAction, defect_plaquette_weights  # noqa: E402
+from neoqcd.fermions.hmc import WilsonGaugeAction, defect_plaquette_weights  # noqa: E402
+from neoqcd.fermions.orex import BlockOnlyHamiltonian  # noqa: E402
 from neoqcd.fermions.io import load_state  # noqa: E402
 from neoqcd.fermions.lattice import Geometry  # noqa: E402
 from neoqcd.fermions.pf_noise import log_mean_exp, noise_statistics  # noqa: E402
@@ -245,18 +246,7 @@ def c_dependent_links(defect_mask, D):
     return links
 
 
-# ---- block-only update ----------------------------------------------------------------------------
-class BlockOnlyHamiltonian(Hamiltonian):
-    """[block pseudofermion] x 1, [gauge action with the defect weights] x n_gauge_substeps; both forces
-    on the active links of `blocks` only (`DDHMC` draws the momenta there and restores the rest)."""
-
-    def __init__(self, blocks, block_term, gauge, n_gauge_substeps):
-        self.blocks = blocks
-        self.block = block_term
-        self.gauge = MaskedActionTerm(gauge, blocks)
-        super().__init__([([block_term], 1), ([self.gauge], n_gauge_substeps)])
-
-
+# ---- block-only update (BlockOnlyHamiltonian lives in neoqcd.fermions.orex, shared with the O-REX driver)
 def make_block_term(kappa, blocks, args, time_sign):
     common = dict(time_sign=time_sign, solver_tol=args.hmc_tol, action_tol=args.hmc_tol, max_iter=args.max_iter,
                   reuse_guess=False, force_guess="zero")

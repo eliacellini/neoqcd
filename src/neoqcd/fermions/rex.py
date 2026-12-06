@@ -477,6 +477,23 @@ class FermionREX:
         return accepted, proposed, delta
 
     # ---- one REX step ----------------------------------------------------------------------
+    def _swap_step(self, U):
+        """The swap round(s) of a step on the configurations U after the trajectories: (U, accepted,
+        proposed, dS per pair, plaquette fields of the returned U or None). Here the configurations
+        do not move and the plaquette fields of the table are returned for the observables; the O-REX
+        subclass (`orex.FermionOREX`) replaces the swapped configurations and returns None."""
+        plaquettes = plaquette_fields(U, self.geometry.D)  # once per step (twice with translation)
+        table = swap_action_difference(self.qcd, U, self.parameters(), self.ladder, plaquettes=plaquettes).cpu()
+        acc = torch.zeros(self.n_rungs - 1, dtype=torch.long)
+        prop = torch.zeros(self.n_rungs - 1, dtype=torch.long)
+        delta = {}
+        for parity in self._parities():
+            a, p, d = self.swap_round(table, parity)
+            acc += a
+            prop += p
+            delta.update(d)
+        return U, acc, prop, delta, plaquettes
+
     @torch.no_grad()
     def step(self, generator=None):
         """Trajectory of every replica at its bc, swap round(s), optional translation; stats.
@@ -492,19 +509,12 @@ class FermionREX:
         traj_labels = self.labels.clone()
         self.target.set_parameter(self.parameters())
         U, accepted, dH, hmc_stats = self.target.trajectory(self.U, generator)
-        plaquettes = plaquette_fields(U, self.geometry.D)  # once per step (twice with translation)
-        table = swap_action_difference(self.qcd, U, self.parameters(), self.ladder, plaquettes=plaquettes).cpu()
-        acc = torch.zeros(self.n_rungs - 1, dtype=torch.long)
-        prop = torch.zeros(self.n_rungs - 1, dtype=torch.long)
-        delta = {}
-        for parity in self._parities():
-            a, p, d = self.swap_round(table, parity)
-            acc += a
-            prop += p
-            delta.update(d)
+        U, acc, prop, delta, plaquettes = self._swap_step(U)
         self.target.set_parameter(self.parameters())
         if self.periodic_translation:
             U = translate_periodic_replica(U, self.parameters(), 1.0, self.geometry.D, generator)
+            plaquettes = plaquette_fields(U, self.geometry.D)
+        elif plaquettes is None:
             plaquettes = plaquette_fields(U, self.geometry.D)
         self.U = U
         self.n_steps_done += 1
