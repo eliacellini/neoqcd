@@ -63,7 +63,7 @@ from neoqcd.fermions.lattice import Geometry  # noqa: E402
 from neoqcd.fermions.solver import _norm2  # noqa: E402
 
 SECTIONS = ("bandwidth", "hop", "iteration", "trajectory")
-VARIANTS = ("torch", "step", "iter", "fused", "iter12", "fused12", "fused_c3", "fused12_c3")
+VARIANTS = ("torch", "step", "iter", "fused", "iter12", "fused12", "fused_c3", "fused12_c3", "iter12_c3")
 DTYPES = {"complex128": torch.complex128, "complex64": torch.complex64}
 
 
@@ -307,7 +307,7 @@ def make_step(variant):
 def la_passes(variant):
     """Field passes (reads + writes of a whole field) of the linear algebra of one iteration."""
     return {"torch": None, "step": 11, "iter": 11, "iter12": 11, "fused": 6, "fused12": 6, "fused_c3": 6,
-            "fused12_c3": 6}.get(variant)
+            "fused12_c3": 6, "iter12_c3": 11}.get(variant)
 
 
 def section_iteration(args, results):
