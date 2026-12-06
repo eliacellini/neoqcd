@@ -36,6 +36,14 @@
 #            BENCH_OPTIONS (1,2), K in BENCH_KS (1,4,8), BENCH_REPS (3) repetitions and one profiled,
 #            for each variant of BENCH_VARIANTS ('|'-separated "name=driver options"; default full and
 #            sub block lattice); new cells start until BENCH_MINUTES (default: the job's deadline).
+#   ladder   full ladders from c = 0 to 1 (doc section 5j, "Full ladder"): the runs of LRUNS, one per GPU
+#            (LGPUS, default 4), all at once, each until the deadline. LRUNS = "name:K:option:block:margin[:ladder]
+#            ..." (ladder: a comma list or a main/optimal_ladder.py JSON file; default LADDER_FULL, the 8^4
+#            optimal ladder of job 65398036 for L_d = LDEFECT). LAT = 8: the pilot8 physics (time slice 4, corner
+#            3, 8 Omelyan steps, start START8A); LAT = 16: the pilot16 physics (start START16). LCHAINS (8)
+#            ladders per run, LTHERM (40) plain REX steps first, DEO swaps (alternating), periodic
+#            translation, seeds LSEED + 1, 2, ... in the order of LRUNS; HMC force solves at LFORCE_TOL (1e-5,
+#            doc/fermions_solver_profile.md 9.8) and the exact options of doc 5j "All together" (LOREX).
 # BLOCK_LATTICE (full) is --orex-block-lattice of the pilots; OREX_EXTRA (empty) more O-REX driver
 # options for every run (e.g. "--orex-md-kernels all --schur-lambda-sub"); GPU_B (1) is the GPU of
 # their second run (0 on a one-GPU job: both runs share it).
@@ -137,6 +145,26 @@ case "$MODE" in
     run "$GPU_B" p16_o2 "$m" "${common[@]}" --option 2 --seed 22
     finish p16_o1 p16_o2
     NAMES=(p16_o1 p16_o2) ;;
+  ladder)
+    LAT="${LAT:-8}" LDEFECT="${LDEFECT:-2}" LCHAINS="${LCHAINS:-8}" LTHERM="${LTHERM:-40}" LSEED="${LSEED:-8100}"
+    LGPUS="${LGPUS:-4}" LFORCE_TOL="${LFORCE_TOL:-1e-5}"
+    LADDER_FULL="${LADDER_FULL:-$R/rex/output/rex_fermions/pilot_ladder/ladder${LDEFECT}.json}"
+    LOREX="${LOREX:---orex-block-lattice sub --orex-md-kernels all --schur-lambda-sub --schur-guess --block-force-tol 1e-6 --schur-tol 1e-6 --block-action-guess --orex-compact-md --orex-gauge-box --wgauge-defect-plaquettes}"
+    read -r -a lorex <<< "$LOREX"
+    read -r -a specs <<< "${LRUNS:?LRUNS: name:K:option:block:margin[:ladder] ...}"
+    if [[ "$LAT" == 8 ]]; then base=("${P8[@]}" --start-config "$START8A")
+    else base=("${P16[@]}" --start-config "$START16"); fi
+    m=$(minutes_left 1); i=0; NAMES=()
+    # one seed per run: LSEED + its place in LRUNS
+    for spec in "${specs[@]}"; do
+      IFS=: read -r name K opt blk mrg lad <<< "$spec"
+      run $(( i % LGPUS )) "$name" "$m" "${base[@]}" --defect-size "$LDEFECT" "${FAST[@]}" --force-tol "$LFORCE_TOL" \
+        "${OREX[@]}" "${lorex[@]}" --ladder "${lad:-$LADDER_FULL}" --n-chains "$LCHAINS" --therm "$LTHERM" \
+        --start-repeat --swap-parity alternating --orex-steps "$K" --option "$opt" --block-size "$blk" \
+        --margin "$mrg" --seed $(( LSEED + i + 1 )) --save-every 25 --log-every 50
+      NAMES+=("$name"); i=$(( i + 1 ))
+    done
+    finish "${NAMES[@]}" ;;
   bench8|bench16)
     if [[ "$MODE" == bench8 ]]; then
       common=("${P8[@]}" "${FAST[@]}" "${OREX[@]}" --ladder "$LADDER8" --n-chains "$CHAINS8" --block-size "$BLOCK8"
