@@ -245,6 +245,7 @@ periodic top rung (guarded). The swap uniforms come from a separate CPU generato
 | `io.py` | `save_state`/`load_state` (`.pt` + `.json` sidecar), `restore_generator`, `ObservableWriter`, `read_observables`, `write_npz`, `atomic_json_save`, `n_flavours` |
 | `defect_block.py` | one block around the defect (§5h): `DefectBlockDecomposition`, `defect_block_origin`, `defect_link_mask`, `restricted_dirac`, `restricted_log_det`, `dense_schur_complement`, `FrozenSchurEstimator`; the block pseudofermion on Λ only, `FastLambdaTwoFlavour` / `FusedLambdaTwoFlavour` (`LambdaOnlyHeatBath`) |
 | `mesons.py` | pion correlators and the PCAC mass (§5i): `PointPropagator`, `point_source`, `bilinear_gammas`, `meson_correlator(s)`, `local_trace`, `CHANNELS`; numpy analysis `symmetrise`, `cosh_effective_mass`, `pcac_mass`, `jackknife`, `analyse_correlators` |
+| `orex.py` | O-REX with block-only protocols (§5j): `FermionOREX` (options 1 and 2, `protocol`, `protocol_step`, `orex_round`), `protocol_points`, `BlockOnlyHamiltonian` |
 
 ## 4. How to test
 
@@ -2569,7 +2570,7 @@ and `run.rhmc` (degrees 15 / 15 / 9, bias bound b = 2.30e-9).
 ## 5h. One block around the defect, and the noise of the Schur term along a block-only protocol (`defect_block.py`, `main/measure_orex_schur_fermions.py`)
 
 First two steps of `orex_neorex_fermions_plan.md` (its steps 2 and 1): the decomposition and a
-measurement. There is no O-REX/NEO-REX sampler with fermions yet.
+measurement. The O-REX sampler built on them is §5j.
 
 **Verdict.**
 - The factorisation det D = det D_Λ · det D_rest · det R is exact to rounding. Unit tests: 2D
@@ -2975,7 +2976,7 @@ What 16^4 shows:
   term.
 
 **Not done.**
-- The O-REX/NEO-REX driver.
+- The NEO-REX driver (the O-REX driver is §5j).
 - The exact-block-determinant kernel (plan step 3), and block updates that apply the operator on Λ
   only (the measurement's updates still apply it on the whole lattice).
 - The 8^4 check of the estimator against the dense det D ratio (plan §3).
@@ -3192,6 +3193,250 @@ Outputs (Leonardo, kept): `ferm_wt/obs_e/output/mesons/66389195/{w8,w16}` and
 `ferm_wt/obs_eb/output/mesons/66390942/{ref8,seed1,mutants}`. Each holds `results.json` and
 `<ensemble>.npz`, with C_PP, C_AP, tr S, residuals, iterations, sites and plaquette per
 configuration and source.
+
+## 5j. O-REX with fermions (`orex.py`, `main/main_orex_fermions.py`)
+
+Step 4 of `orex_neorex_fermions_plan.md`, options 1 and 2; no flows (NEO-REX) and no option 3.
+
+**Verdict.** Both options work and are exact: the derivation is below, and the tests check the
+Crooks relation and the distribution against the exact determinant. Both raise the swap acceptance
+over plain fermion REX.
+- At 8^4 (four pairs of the L_d = 2 ladder), from 0.39-0.40 to 0.49-0.52 at K = 4 and 0.52-0.57 at
+  K = 8.
+- At 16^4 (the top pair, the 10^4 block at margin 4), from 0.36-0.37 to 0.51-0.53 at K = 4.
+
+The pilots do not show that one option is better.
+- Option 2 has the higher acceptance at 8^4, K = 8 (2.5σ).
+- Option 1 has the smaller Var W_pair at 16^4, K = 4 (2.3σ), and is cheaper there.
+
+The protocols are not cheap yet, because the block updates apply the whole-lattice operator.
+- A K = 4 protocol costs about 4 HMC trajectories of the two replicas at 16^4.
+- A K = 8 protocol costs about 10 at 8^4.
+
+The pilots are too short for τ_int(Q²). So there is no C·τ comparison with plain REX, and the
+acceptance alone does not decide.
+
+**Algorithm.** `FermionOREX` is a `FermionREX` (labels, whole-lattice HMC of every replica at its
+rung, DEO swap rounds, periodic translation, history) whose swap rounds run block-only protocols
+first. A pair (x at rung k, y at rung k + 1) is driven through the points c_0 = c_k, ..., c_K = c_{k+1}
+(x up, y down, the same points bitwise). Step n: the coupling jump c_n → c_{n+1} at fixed links
+(work ΔS_g, no solve), then, at the K − 1 interior points, a block-only update. The pair is
+accepted with min(1, e^{−(W_x + W_y)}); an accepted pair takes the protocol end points and swaps
+labels. K = 1 is the plain REX swap; K = 0 is taken as 1.
+- Block-only update: one HMC trajectory on the active links of one Dirichlet block Λ around the
+  defect (§5h; link distance ≥ margin), with the gauge action at c_n and a pseudofermion for
+  |det D_Λ|² on Λ only, drawn afresh at every update (`FastLambdaTwoFlavour` or
+  `FusedLambdaTwoFlavour`), Omelyan, Metropolis on the block Hamiltonian. Inactive links are
+  bitwise unchanged; D_rest and the cut hops are constant.
+- Option 1 (default): φ = R(U_0)η once per protocol and replica; the updates ignore R;
+  W = W_gauge + S_Schur(U_end, φ) − η†η, S_Schur = |R^{−1}φ|² = φ†(RR†)^{−1}φ. Cost per protocol
+  and replica: one refresh (a D_Λ and a D_rest solve) and one full solve.
+- Option 2 (`--option 2`): after every block update a fresh φ = R(U)η and Metropolis with
+  min(1, e^{−[S_Schur(U′, φ) − η†η]}); W = W_gauge. Cost: a refresh and a full solve per update.
+- Random streams: the run generator (trajectories, translation) and the CPU swap generator are
+  those of `FermionREX`; the block updates draw from a protocol generator, φ and the option-2
+  uniforms from a Schur generator (`derived_seed` tags 3 and 4). With K ≤ 1 nothing else is drawn.
+- Where a flow layer would go (not written): in `FermionOREX.protocol_step`, between the jump and
+  the update, acting on active links only; its work increment would be ΔS_g − log J −
+  Δlog|det D_Λ|² (the block determinant no longer cancels for a deterministic map) plus the Schur
+  part of the option in use.
+
+**Why it is exact** (written out in the module doc of `orex.py`).
+- Crooks. With W = Σ_n [S_{n+1}(x_n) − S_n(x_n)] and every update T_n reversible with respect to
+  ρ_n ∝ e^{−S_n}, ρ_0(x_0)P_fwd / [ρ_K(x_{K−1})P_rev] = (Z_K/Z_0)e^{W}. Only ρ_0 and ρ_K have to be
+  the true targets. The pair move with min(1, e^{−(W_x+W_y)}) then obeys detailed balance on the
+  space of the two paths, and the Z ratios cancel.
+- Option 1. Extended state (U, φ), φ on P, with joint target
+  π_c(U, φ) ∝ e^{−S_g^c}|det D_Λ|²|det D_rest|² e^{−φ†(RR†)^{−1}φ}, whose U-marginal is π_c (the φ
+  integral gives |det R|²). φ = R(U_0)η is a heat bath of φ (heat, not work). Interior
+  distributions ρ_n ∝ e^{−S_g^{c_n}}|det D_Λ|² F(U_Ā, φ), any F; the updates move U_A at fixed
+  (U_Ā, φ). The block and rest determinants and F cancel between consecutive S_n at fixed (U, φ),
+  leaving W = W_gauge + S_Schur(U_end, φ) − S_Schur(U_0, φ), and S_Schur(U_0, φ) = η†η.
+- Option 2. ρ_n = π_{c_n}, so W = W_gauge (the determinant does not depend on c). At fixed φ the
+  Schur step is Metropolis-Hastings for π_{c_n}(U, φ) with the block kernel Q as proposal: Q is
+  reversible with respect to q = e^{−S_g}|det D_Λ|² at fixed U_Ā, so the Hastings ratio is
+  e^{−ΔS_Schur}. A heat bath of φ followed by a kernel reversible at fixed φ is reversible for the
+  U-marginal.
+- The block kernel. With p(U, χ) = q(U)p(χ|U) and T_χ the HMC at fixed χ (reversible with respect
+  to p(·, χ)), Q(U, U′) = ∫dχ p(χ|U)T_χ(U, U′) satisfies q(U)Q(U, U′) = q(U′)Q(U′, U). χ is not part
+  of the protocol state: |det D_Λ|² is sampled exactly by the Λ-only pseudofermion. The force
+  solves start from zero at the block tolerance (reversible to that tolerance).
+- Agreement with the plan and the task: the same formulas. φ = R(U_0)η with S_Schur = φ†(RR†)^{−1}φ
+  (the convention of §5h). The plan prefers an exact dense block determinant for the update (its
+  step 3, not done); the Λ-only pseudofermion is exact as well, at the price of its own noise in
+  the block HMC acceptance only (it never enters W).
+
+**Tests** (`test_fermions_orex`, 11 tests, CPU, complex128; 2D 4 × 4 SU(3), β 5, κ 0.18, the
+two-link defect of `test_fermions_rex`, ladder (0, 0.5, 1); Λ of extents (4, 2) around the defect
+at margin 1: 12 active links, the 2 defect links among them, R of dimension 48, so every
+determinant is also taken densely). The exact reference is HMC with the gauge force only and
+−log det(D†D) from the dense matrix in the Hamiltonian (reversible, volume-preserving MD plus
+Metropolis on the full H: exact, only the acceptance is lower, 0.92).
+- Protocol points palindromic bitwise, exact end points, K = 0 → 1, the K cycle.
+- K = 0 and K = 1 are plain REX: 8 steps × 4 ladders with periodic translation give bitwise the
+  links, labels, histories and run-generator state of `FermionREX` with the same seeds, and the
+  protocol and Schur generators draw nothing.
+- Structure: option 2 with every Schur step accepted follows the option-1 path bitwise (links and
+  W_gauge) and has W = W_gauge; inactive links bitwise unchanged; a closed protocol has W_gauge = 0
+  exactly; the option-1 W_Schur equals the dense |R(U_end)^{−1}R(U_0)η|² − |η|² for the η of the
+  draw (to 1e-13), and the R → R† variant is another number; the option-2 floor S(U) = η†η.
+- Jarzynski (Crooks). 640 starting fields at c = 0.5 from the exact sampler (64 chains × 10
+  snapshots 3 trajectories apart, after 40 of thermalisation); errors from the spread of the 64
+  chain means. Protocols 0.5 → 0.7 with K = 4 against the Z ratio from the same fields at K = 1,
+  Z(0.7)/Z(0.5) = ⟨e^{−ΔS_g}⟩ = 1.699(41) (the determinant does not depend on c), paired:
+  - option 1: ⟨e^{−W}⟩ − ⟨e^{−W_1}⟩ = 0.032(65), 0.5σ; with the η average done exactly (dense
+    |det R(U_end)|²/|det R(U_0)|² in place of e^{−W_Schur}), 0.062(35), 1.7σ. Var W_Schur 0.37 per
+    replica, against Var W_gauge 0.15 (K = 4) and 0.23 (K = 1);
+  - option 2: 0.036(30), 1.2σ; block HMC acceptance 0.996, Schur acceptance of moved fields 0.84;
+  - closed protocol 0.5 → 0.5 (option 1, W = W_Schur): ⟨e^{−W_Schur}⟩ = 0.945(22), 2.5σ low. Split
+    into its two parts: the exact η average ⟨|det R_end|²/|det R_0|²⟩ = 1.0008(49), 0.2σ, and the η
+    noise ⟨e^{−W_Schur} − ratio⟩ = −0.056(23) with the error from the chains. The η noise has mean
+    zero by construction, and its exact variance per field is
+    Var_η e^{−W_Schur} = ∏ 1/(2a − 1) − ∏ 1/a², with a the eigenvalues of A†A, A = R_1^{−1}R_0
+    (finite for a > 1/2; here the smallest is 0.754). The median over fields is 0.43 and the largest
+    is 1.24. This exact variance gives the error 0.027, so the noise is −0.056(27), 2.1σ: a
+    fluctuation, not a bias. The error from the chains was 15 % too small (heavy tails).
+    Job 66393536 has the numbers.
+- Mutations, on the same fields (`MUTATION` lines of the test log):
+  - sign of the Schur term: Jarzynski off by 10σ (open) and 11σ (closed): caught (asserted);
+  - η†η forgotten: W ≈ W + 48, ⟨e^{−W}⟩ ≈ 0, 41σ: caught (asserted); in a run no swap is accepted;
+  - R → R† in the final action: invisible to Jarzynski (0.5σ, 2.4σ closed) because
+    E_η e^{−W} = 1/|det A|² is the same for A = R_1^{−1}R_0 and R_1^{−†}R_0^†; caught only by the
+    dense comparison of W_Schur (structure test);
+  - option 2 with the Schur step left out (every block proposal kept): 0.9σ, not caught at this
+    statistics (its bias is below the noise of the Jarzynski average).
+- Distribution: O-REX with K = 3, 16 ladders × 80 steps after 15, swaps on the alternating parity,
+  periodic translation, against the exact sampler (32 chains × 100 trajectories per rung); errors
+  from the chain means. Plaquette and S_D = dS/dc at c = 0, 0.5, 1: option 1 within 0.5-1.8σ,
+  option 2 within 0.1-1.7σ; swap acceptance 0.46 / 0.36 (option 1) and 0.53 / 0.40 (option 2).
+- The driver end to end on 2D (both options, K cycle 1, 3, outputs and records).
+- Jobs: 66388884 (all files above plus `test_fermions_orex_schur`, `test_fermions_rex*`,
+  `test_fermions_main_snf_rex`: 64 tests, all green) and 66391235 (`test_fermions_orex` at
+  6a19c40, 11 tests, green, 207 s) and 66393536 (`test_fermions_orex` at 7aaf211 with the exact
+  η-noise error, 11 tests, green, 212 s).
+
+**8^4 pilot** (job 66388884, `MODE=pilot8 bash job/debug_orex_fermions.sh` on two A100s).
+- β 5.6, κ 0.153, cube defect L_d = 2 (time slice 4, corner 3, as the REX ladder pilot), the top 5
+  rungs of the optimal L_d = 2 ladder (c = 0.6195, 0.7117, 0.8032, 0.8987, 1; four pairs), 8
+  ladders, DEO swaps (alternating), periodic translation. HMC τ = 1, 8 Omelyan steps × 4 gauge
+  substeps on the fast path with the fused kernels. Block: 6^4 at margin 3 (the 2^4 core of 32 links
+  with the 8 defect links; Λ at corner (1,1,1,1), R of dimension 20736); block updates τ = 1, 3
+  Omelyan steps, 4 gauge substeps; block and Schur solves with the fused hop in mixed precision at
+  1e-10.
+- Start: the 16 chains of `plaquette_8x8_fermions/fast/a` (option 1) and `fast/b` (option 2) at
+  trajectory 1900, reused cyclically for the 40 replicas; 30 plain REX steps of thermalisation, then
+  the K cycle 1, 2, 4, 8 (each K for two consecutive steps) until the time limit: 271 (option 1) and
+  253 (option 2) measured steps, 62-68 per K, 248-272 attempts per pair and K.
+- Errors: acceptance from the spread of the 8 ladder means (the Gamma errors of single pairs, in
+  run_meta.json, agree: τ_int ≈ 0.5); variances with a bootstrap over ladders. Works are per
+  replica within one direction, averaged over the four pairs; W_pair = W_up + W_down.
+
+| option, K | acceptance (4 pairs pooled) | Var W_pair | Var W_gauge | Var W_Schur | option-2 Schur acc. | protocol s / attempt |
+|---|---|---|---|---|---|---|
+| 1, K = 1 (plain REX) | 0.394(7) | 2.95(12) | 1.56(5) | – | – | 0 |
+| 1, K = 2 | 0.432(15) | 2.26(7) | 1.08(3) | 0.072(2) | – | 0.099 |
+| 1, K = 4 | 0.490(14) | 1.87(7) | 0.88(2) | 0.065(2) | – | 0.274 |
+| 1, K = 8 | 0.520(12) | 1.52(6) | 0.70(2) | 0.066(2) | – | 0.625 |
+| 2, K = 1 (plain REX) | 0.401(17) | 3.18(15) | 1.48(4) | – | – | 0 |
+| 2, K = 2 | 0.420(13) | 2.32(9) | 1.13(4) | – | 0.898 | 0.099 |
+| 2, K = 4 | 0.524(12) | 1.89(9) | 0.96(4) | – | 0.899 | 0.297 |
+| 2, K = 8 | 0.566(14) | 1.30(5) | 0.72(2) | – | 0.895 | 0.692 |
+
+- Plain REX on this ladder gives 0.39-0.40, as the ladder was built for (predicted 0.393). O-REX
+  raises the acceptance to 0.49-0.52 at K = 4 and 0.52-0.57 at K = 8, through Var W_gauge, which
+  falls from 1.5 to 0.7 per replica. The block HMC accepts 0.985-0.99.
+- Option 1 pays the Schur noise, Var W_Schur 0.065-0.072 per replica (0.056-0.063 in §5h for the
+  same block on 8^4), and its intermediate distributions lack |det R|²: at K = 8 its acceptance is
+  0.520(12) against 0.566(14) for option 2 (2.5σ), and Var W_pair 1.52(6) against 1.30(5).
+- Option 2 accepts 0.895-0.90 of the moved block configurations at its Schur step (§5h: 0.89-0.91
+  at the first update).
+- Cost per swap attempt (two replicas), in solves of one configuration: option 1, any K > 1: 6
+  Schur solves (per replica a refresh, i.e. a D_Λ and a D_rest solve, and one full solve; 115 CG
+  iterations each on average). Option 2: 6 (K − 1). Both: 16 (K − 1) block solves on Λ (66
+  iterations each; the operator is still applied to the whole lattice). For comparison an HMC
+  trajectory costs 18 solves per configuration (≈ 120 iterations) and 0.030 s per configuration
+  here (1.19 s per step for 40 configurations). A K = 8 protocol costs 0.63-0.69 s per attempt,
+  about 10 HMC trajectories of the two replicas; the block updates are most of it.
+- The plaquette at the periodic rung: 0.565837(167) (option 1) and 0.566262(122) (option 2), Gamma
+  method over 271 / 253 steps × 8 ladders, against 0.566053(54) for plain HMC (§5b): 1.2σ and 1.6σ.
+
+**16^4 pilot** (job 66391235, `MODE=pilot16 bash job/debug_orex_fermions.sh` on two A100s, one
+run per GPU).
+
+Setup:
+- Couplings: β 5.6, κ 0.153.
+- Defect: cube, L_d = 2, at t = 0, x = 0.
+- Ladder: the top pair of the 8^4 ladder (c = 0.8987, 1), 8 ladders. Swaps every step (even_odd),
+  periodic translation.
+- HMC: as at 8^4, but with 10 Omelyan steps (acceptance 0.79-0.80).
+- Block: 10^4 at margin 4, corner (11,12,12,12). It has 768 active links, which hold all 104
+  c-dependent links; R has dimension 96000. The block updates are as at 8^4.
+- Start: the 16 chains of the 16^4 thermalisation (§5h) at trajectory 301, one per replica.
+  8 plain REX steps, then K = 1 and K = 4 alternating step by step until the time limit.
+- Statistics: 54 measured steps for option 1 and 52 for option 2, i.e. 27 and 26 per K, or 216 and
+  208 attempts per K.
+- Errors: as at 8^4, from the 8 ladder means.
+
+| option, K | acceptance | Var W_pair | Var W_gauge | Var W_Schur | block HMC acc. | option-2 Schur acc. | protocol s / attempt |
+|---|---|---|---|---|---|---|---|
+| 1, K = 1 (plain REX) | 0.366(29) | 2.89(30) | 1.40(7) | – | – | – | 0.003 |
+| 1, K = 4 | 0.505(30) | 1.31(14) | 0.61(4) | 0.098(9) | 0.876(11) | – | 4.18 |
+| 2, K = 1 (plain REX) | 0.356(28) | 2.99(36) | 1.47(9) | – | – | – | 0.003 |
+| 2, K = 4 | 0.529(42) | 1.79(15) | 0.87(5) | – | 0.874(9) | 0.880(8) | 4.52 |
+
+What the 16^4 pilot shows:
+- Acceptance. K = 4 raises the acceptance of this pair from 0.36-0.37 (plain REX) to 0.51-0.53,
+  the same gain as at 8^4. Var W_gauge falls from 1.4-1.5 to 0.6-0.9 per replica. The Gamma errors
+  (τ_int ≈ 0.5) agree with the ladder errors.
+- The Schur term. Option 1 has Var W_Schur 0.098(9) per replica and ⟨W_Schur⟩ = 0.030(15). §5h has
+  0.093(15) for this block at n_step 4.
+- Option 2 against option 1 at K = 4. Option 2 has the larger Var W_gauge (0.87(5) against 0.61(4),
+  4σ) and the larger Var W_pair (1.79(15) against 1.31(14), 2.3σ). Its acceptance is the same
+  within errors.
+  - A plausible reason, not tested: option 2 undoes 12 % of its block moves at the Schur step, on
+    top of the 12-13 % that the block HMC rejects, so its active links relax less per update.
+  - At 8^4, where the block HMC accepts 0.99, option 2 was the better option at K = 8.
+- Option-2 Schur acceptance. On the real path it is 0.880(8). §5h has 0.907-0.909 (first update,
+  and mean along the always-accepted option-1 path), 2σ higher.
+- Block HMC acceptance. 0.874-0.876 with 768 active links, as in §5h (0.81-0.98). At 8^4, with 32
+  active links, it was 0.985-0.99. Three MD steps at τ = 1 are coarse for this block; more MD steps
+  would raise the acceptance and the relaxation.
+- Cost per swap attempt (two replicas):
+
+  | | option 1 | option 2 |
+  |---|---|---|
+  | Schur solves (172 CG iterations each) | 6 | 18 |
+  | block solves on Λ (115 iterations each) | 48 | 48 |
+  | protocol time per attempt | 4.18 s | 4.52 s |
+
+  - 4.0 s of each protocol is the block updates. They apply the whole-lattice operator, although Λ
+    is 15 % of the lattice.
+  - For comparison, an HMC trajectory costs 22 solves per configuration (133 iterations), and a
+    step takes 8.17 s for 16 configurations, i.e. 0.51 s per configuration.
+  - So a K = 4 protocol costs about 4 HMC trajectories of the two replicas, and a K = 4 step takes
+    41.6-44.3 s against 8.2 s at K = 1.
+- Plaquette (all replicas, both rungs, error from the 8 ladder means; both runs start from the
+  same 16 configurations):
+  - option 1: 0.564906(81); option 2: 0.564779(111);
+  - reference, the thermalisation run after trajectory 150 (§5h): 0.564978(32);
+  - so −0.8σ and −1.7σ. The two halves of the option-2 run are 0.564705(136) and 0.564852(96).
+  - The per-rung Gamma errors in `run_meta.json` (5e-5, with τ_int 1.3-1.5 from 54 steps) are
+    smaller than the ladder errors; the HMC run had τ_int 3.5.
+- On the two items of §5h that are not understood:
+  - The pilots ran the 6^4 block at margin 3 only on 8^4. There Var W_Schur is flat in K (0.072(2),
+    0.065(2), 0.066(2) at K = 2, 4, 8), as in §5h on 8^4, so they say nothing about the 16^4 fall.
+  - They did not run the 6^4 block at margin 2, where the 2.3σ first-update discrepancy was seen.
+
+**Not done.**
+- Option 3.
+- Flows (NEO-REX). Where a flow layer goes is stated above.
+- The exact dense block determinant in the update (plan step 3).
+- Block updates that apply the operator on Λ only. They are most of the protocol cost.
+- τ_int(Q²), and so C·τ against plain REX. The pilots are 20-minute debug jobs.
+- K > 4 at 16^4, and tuning of the block HMC there.
+- Outputs, read only: `ferm_wt/orexd_e/output/orex_fermions/pilot8_66388884/` and
+  `ferm_wt/orexd_ec/output/orex_fermions/pilot16_66391235/`. Each has attempts.npz, steps.csv,
+  replica_history.npz and run_meta.json for both options, plus the logs.
 
 ## 6. Known limitations and TODO
 
