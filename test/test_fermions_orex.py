@@ -43,9 +43,10 @@ sites of the rest, R has dimension 48, so every determinant can be taken densely
      |1 - rho| / sigma, which must be above 10.
      (ii) a null move (U' = U) is kept with probability 1 (dS = 0 for every eta). The R^dag mutant
      keeps it with probability E_eta min(1, exp(-[|R^-dag R eta|^2 - |eta|^2])) < 1 (dense Monte Carlo).
-     The R^dag mutant is close to exact: its violation of (i) is second order in R R^dag - R^dag R,
-     about 1e-2 here, so (i) cannot see it at any affordable N (numpy estimate: |p_f - rho p_r| below
-     0.005). Only its acceptance formula is wrong, and (ii) and the deterministic check see that.
+     The R^dag mutant is close to exact. Its violation of (i) vanishes when R is normal, and R is
+     nearly normal here (|R R^dag - R^dag R| at most about 0.02), so (i) cannot see it at any
+     affordable N (numpy estimate: |p_f - rho p_r| below 0.005; the dense MC of the test: 0.0000).
+     Only its acceptance formula is wrong, and (ii) and the deterministic check see that.
 5. Distribution: O-REX with K = 3, each option, against the exact-determinant sampler: plaquette
    and defect action S_D = dS/dc on every rung within 4 sigma (errors from the spread of the chain
    means), swaps accepted.

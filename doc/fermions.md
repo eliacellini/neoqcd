@@ -245,7 +245,7 @@ periodic top rung (guarded). The swap uniforms come from a separate CPU generato
 | `io.py` | `save_state`/`load_state` (`.pt` + `.json` sidecar), `restore_generator`, `ObservableWriter`, `read_observables`, `write_npz`, `atomic_json_save`, `n_flavours` |
 | `defect_block.py` | one block around the defect (§5h): `DefectBlockDecomposition`, `defect_block_origin`, `defect_link_mask`, `restricted_dirac`, `restricted_log_det`, `dense_schur_complement`, `FrozenSchurEstimator`; the block pseudofermion on Λ only, `FastLambdaTwoFlavour` / `FusedLambdaTwoFlavour` (`LambdaOnlyHeatBath`) |
 | `mesons.py` | pion correlators and the PCAC mass (§5i): `PointPropagator`, `point_source`, `bilinear_gammas`, `meson_correlator(s)`, `local_trace`, `CHANNELS`; numpy analysis `symmetrise`, `cosh_effective_mass`, `pcac_mass`, `jackknife`, `analyse_correlators` |
-| `orex.py` | O-REX with block-only protocols (§5j): `FermionOREX` (options 1 and 2, `protocol`, `protocol_step`, `orex_round`), `protocol_points`, `BlockOnlyHamiltonian` |
+| `orex.py` | O-REX with block-only protocols (§5j): `FermionOREX` (options 1 and 2, `protocol`, `protocol_step`, `update`, `schur_step`, `orex_round`), `protocol_points`, `BlockOnlyHamiltonian` |
 
 ## 4. How to test
 
@@ -3266,7 +3266,7 @@ labels. K = 1 is the plain REX swap; K = 0 is taken as 1.
   step 3, not done); the Λ-only pseudofermion is exact as well, at the price of its own noise in
   the block HMC acceptance only (it never enters W).
 
-**Tests** (`test_fermions_orex`, 11 tests, CPU, complex128; 2D 4 × 4 SU(3), β 5, κ 0.18, the
+**Tests** (`test_fermions_orex`, 13 tests, CPU, complex128; 2D 4 × 4 SU(3), β 5, κ 0.18, the
 two-link defect of `test_fermions_rex`, ladder (0, 0.5, 1); Λ of extents (4, 2) around the defect
 at margin 1: 12 active links, the 2 defect links among them, R of dimension 48, so every
 determinant is also taken densely). The exact reference is HMC with the gauge force only and
@@ -3300,11 +3300,50 @@ Metropolis on the full H: exact, only the acceptance is lower, 0.92).
 - Mutations, on the same fields (`MUTATION` lines of the test log):
   - sign of the Schur term: Jarzynski off by 10σ (open) and 11σ (closed): caught (asserted);
   - η†η forgotten: W ≈ W + 48, ⟨e^{−W}⟩ ≈ 0, 41σ: caught (asserted); in a run no swap is accepted;
-  - R → R† in the final action: invisible to Jarzynski (0.5σ, 2.4σ closed) because
-    E_η e^{−W} = 1/|det A|² is the same for A = R_1^{−1}R_0 and R_1^{−†}R_0^†; caught only by the
-    dense comparison of W_Schur (structure test);
-  - option 2 with the Schur step left out (every block proposal kept): 0.9σ, not caught at this
-    statistics (its bias is below the noise of the Jarzynski average).
+  - R → R† in option 1, applied consistently (φ = R(U_0)†η and S = |R^{−†}φ|²): invisible to
+    Jarzynski (0.5σ, 2.4σ closed). This is expected, because it is an exact algorithm
+    (|det R†| = |det R|): E_η e^{−W} = 1/|det A|² is the same for A = R_1^{−1}R_0 and
+    A = R_1^{−†}R_0^†. The structure test still pins W_Schur to the dense R formula;
+  - option 2 with the Schur step left out (every block proposal kept): 0.9σ in this Jarzynski
+    average. Its bias is below the noise there; the Schur-step tests below catch it.
+- The option-2 Schur step on hot links (`SchurStepTest`).
+  - Setup: β 1, κ 0.22, nearly Haar-random links, the same block at margin 1, so that |det R|²
+    changes by large factors under a block move. The reference is the dense R of test code.
+  - Two mutants are injected into the code under test:
+    - the Schur step left out;
+    - R → R† in S_Schur, with φ = R(U)η still and S(U′, φ) = |R(U′)^{−†}φ|². This one is not
+      consistent.
+  - A control with S_Schur from the dense R passes every check.
+  - Deterministic check: one update of 16 configurations, with the first Schur seed tried.
+    - The batch has 7 proposals that the block HMC accepted and the Schur step rejected, and 9
+      that both accepted. Their Schur acceptance probabilities min(1, e^{−ΔS}) range from 0.12
+      to 1.
+    - The code passes:
+      - the Schur term is refreshed at U and evaluated at U′, once each;
+      - S(U′, φ) equals the dense |R(U′)^{−1}R(U)η|²;
+      - every decision is log u < −ΔS with the uniforms of the stream (smallest |log u + ΔS| is
+        0.085);
+      - the 7 rejected proposals leave the links bitwise unchanged.
+    - Schur step left out: caught. There is no call of the Schur term, 7 of 16 decisions are
+      wrong, and 7 configurations are not restored.
+    - R → R†: caught. S(U′, φ) is off by up to 0.59.
+  - Statistical check: N = 8192 η per acceptance. The expected values come from the dense matrices
+    and are printed before the code runs.
+
+    | check | expected | code | Schur step left out | R → R† |
+    |---|---|---|---|---|
+    | (i) p_f − ρp_r = 0 | 0 | −0.0035(67) | 0.276, 41.6σ (predicted 0.276, 41.1σ) | −0.0070(67), 0.4σ (predicted 0.0000) |
+    | (ii) null move kept | 1 | 1.0000 | 1.0000 | 0.908, 28.8σ (predicted 0.909, 28.6σ) |
+
+    - (i) is detailed balance for one pair: p_f = ρp_r, with
+      ρ = |det R(U′)|²/|det R(U)|² = 0.724.
+    - (ii): a null move U′ = U must be kept with probability 1.
+  - The R → R† mutant is close to exact, so (i) cannot see it.
+    - Its violation of detailed balance vanishes for a normal R, and R is nearly normal here:
+      |RR† − R†R| is at most about 0.02.
+    - A numpy estimate on this geometry gives |p_f − ρp_r| < 0.005 for 24 pairs.
+    - Only its acceptance formula is wrong; (ii) and the deterministic check see that. Both catches
+      are asserted.
 - Distribution: O-REX with K = 3, 16 ladders × 80 steps after 15, swaps on the alternating parity,
   periodic translation, against the exact sampler (32 chains × 100 trajectories per rung); errors
   from the chain means. Plaquette and S_D = dS/dc at c = 0, 0.5, 1: option 1 within 0.5-1.8σ,
@@ -3313,7 +3352,9 @@ Metropolis on the full H: exact, only the acceptance is lower, 0.92).
 - Jobs: 66388884 (all files above plus `test_fermions_orex_schur`, `test_fermions_rex*`,
   `test_fermions_main_snf_rex`: 64 tests, all green) and 66391235 (`test_fermions_orex` at
   6a19c40, 11 tests, green, 207 s) and 66393536 (`test_fermions_orex` at 7aaf211 with the exact
-  η-noise error, 11 tests, green, 212 s).
+  η-noise error, 11 tests, green, 212 s). After the rebase on `fermions` (49e0661) and with
+  `SchurStepTest`: job 66394760 (commit dd554b7, the seven files of job 66388884, 66 tests, all
+  green, 4 skipped as before; `test_fermions_orex` 13 tests, 272 s).
 
 **8^4 pilot** (job 66388884, `MODE=pilot8 bash job/debug_orex_fermions.sh` on two A100s).
 - β 5.6, κ 0.153, cube defect L_d = 2 (time slice 4, corner 3, as the REX ladder pilot), the top 5
