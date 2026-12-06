@@ -121,6 +121,9 @@ def parse_args(argv=None):
                         "equal to the full path to rounding and solver tolerance; doc/fermions.md 5j).")
     g.add_argument("--block-force-tol", type=float, default=None,
                    help="CG tolerance of the block force solves (default: --block-tol; the block Metropolis keeps it).")
+    g.add_argument("--block-action-guess", action="store_true",
+                   help="Start the action solve of each block Metropolis step from the last force solution of the "
+                        "trajectory (default: from zero; the force solves start from zero either way).")
     g.add_argument("--orex-md-kernels", type=str, default="none",
                    help="MD kernels of the block updates with --orex-block-lattice sub: none, all or a comma list of "
                         "gauge_force, update, fermion_force, cg (the CG step kernel; the last two need --orex-kernel).")
@@ -332,6 +335,7 @@ def build_orex(args, device):
                        block_lattice=args.orex_block_lattice, block_force_tol=args.block_force_tol,
                        orex_md_kernels=args.orex_md_kernels,
                        schur_guess=args.schur_guess, schur_lambda_sub=args.schur_lambda_sub,
+                       block_action_guess=args.block_action_guess,
                        protocol_seed=derived_seed(args.seed, 0, STREAM_PROTOCOL),
                        schur_seed=derived_seed(args.seed, 0, STREAM_SCHUR),
                        n_chains=args.n_chains, tau=args.tau, n_steps=args.n_steps, integrator=args.integrator_levels,

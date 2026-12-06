@@ -35,10 +35,11 @@ CPU, complex128, SU(3), fixed seeds. Blocks (2D 8 x 8 unless said otherwise):
    to the cold start's, fewer CG iterations; double and mixed precision); FermionOREX validation; the
    host MD kernels (gauge force, update) on the sub-lattice, the Schur guess and the Schur refresh's
    D_Lambda solve on the sub-lattice in protocols against the full path; a block force tolerance of 1e-6
-   is used and moves W by < 1e-3. Half fields full <-> sub round trip.
+   is used and moves W by < 1e-3; the block action guess moves W by < 1e-6 with the same decisions and
+   fewer block CG iterations. Half fields full <-> sub round trip.
 8. CUDA (skipped without a GPU): a 4D 8^4 protocol with the fused cuda hop and mixed precision, sub
    against full, and sub with every option exact to the tolerances (MD kernels, Schur guess, the
-   Schur refresh's D_Lambda solve on the sub-lattice) against full.
+   Schur refresh's D_Lambda solve on the sub-lattice, block action guess) against full.
 The existing tests of test_fermions_orex (protocol structure, Jarzynski, the option-2 Schur step)
 run on the sub path too (their 4 x 4 lattice is the whole sub-lattice: the code path, not the cut).
 """
@@ -605,13 +606,21 @@ class BlockOptionsTest(unittest.TestCase):
         self.assertEqual(os_.block_term.force_tolerance, 1e-6)
         self.assertLess(os_.block_term.stats["cg_iterations"], of.block_term.stats["cg_iterations"])
 
+    def test_block_action_guess(self):
+        for name, option in (("2d", 1), ("4d", 2)):
+            rf, rs, (of, os_) = check_protocol(self, name, option, tol=1e-6, sub_kw={"block_action_guess": True})
+            self.assertFalse(of.block_term.reuse_guess)
+            self.assertTrue(os_.block_term.reuse_guess)
+            self.assertEqual(os_.block_term.stats["solves"], of.block_term.stats["solves"])
+            self.assertLess(os_.block_term.stats["cg_iterations"], of.block_term.stats["cg_iterations"])
+
 
 # ---- 8. CUDA ----------------------------------------------------------------------------------------------------
 @unittest.skipUnless(torch.cuda.is_available(), "needs CUDA")
 class CudaTest(unittest.TestCase):
     """8^4, block 6^4 at margin 2, fused cuda hop, mixed precision: the sub path, and the sub path with every
-    option that is exact to the tolerances (MD kernels, the Schur guess and the Schur refresh's D_Lambda
-    solve on the sub-lattice), against the full path."""
+    option that is exact to the tolerances (MD kernels, the Schur guess, the Schur refresh's D_Lambda
+    solve on the sub-lattice and the block action guess), against the full path."""
 
     def setUp(self):
         g = Geometry(4, 8, 8, 3)
@@ -626,7 +635,7 @@ class CudaTest(unittest.TestCase):
                            orex_precision="mixed", block_tol=1e-10, schur_tol=1e-10)
 
     def test_8x4_all_exact_options(self):
-        opts = {"orex_md_kernels": "all", "schur_guess": True, "schur_lambda_sub": True}
+        opts = {"orex_md_kernels": "all", "schur_guess": True, "schur_lambda_sub": True, "block_action_guess": True}
         for option in (1, 2):
             check_protocol(self, "8^4", option, B=8, tol=1e-6, device=torch.device("cuda"), orex_kernel="cuda",
                            orex_precision="mixed", block_tol=1e-10, schur_tol=1e-10, sub_kw=opts)

@@ -160,6 +160,9 @@ class FermionOREX(FermionREX):
             drew phi (`FastSchurTwoFlavour` refresh_guess; exact to the Schur tolerance).
         schur_lambda_sub: the D_Lambda solve of every Schur refresh (its source lies on Lambda) on the
             sub-lattice (block_lattice "sub" only; `FastSchurTwoFlavour.lambda_solve`).
+        block_action_guess: the action solve of every block Metropolis step starts from the last force
+            solution of its trajectory (`reuse_guess` of the block term; the force solves keep the zero
+            guess, so the MD is unchanged); exact to block_tol. Default False: it starts from zero.
         protocol_generator / protocol_seed, schur_generator / schur_seed: the two extra streams
             (module doc), generators on the device of the links (built from the seeds at first use).
 
@@ -175,7 +178,7 @@ class FermionOREX(FermionREX):
                  block_tau=1.0, block_md_steps=3, block_gauge_substeps=4, block_integrator="omelyan",
                  updates_per_step=1, block_tol=1e-10, schur_tol=1e-10, block_max_iter=5000,
                  orex_precision="double", orex_kernel="off", block_lattice="full", block_force_tol=None,
-                 orex_md_kernels=(), schur_guess=False, schur_lambda_sub=False,
+                 orex_md_kernels=(), schur_guess=False, schur_lambda_sub=False, block_action_guess=False,
                  protocol_generator=None, protocol_seed=None, schur_generator=None, schur_seed=None, **rex_kwargs):
         if rex_kwargs.get("fermions", "wilson") != "wilson" or kappa is None:
             raise ValueError("FermionOREX: N_f = 2 Wilson fermions only")
@@ -210,7 +213,7 @@ class FermionOREX(FermionREX):
         self.updates_per_step = int(updates_per_step)
         time_sign = float(rex_kwargs.get("time_sign", -1.0))
         common = dict(time_sign=time_sign, solver_tol=block_tol, action_tol=block_tol, max_iter=block_max_iter,
-                      reuse_guess=False, force_guess="zero", precision=orex_precision)
+                      reuse_guess=bool(block_action_guess), force_guess="zero", precision=orex_precision)
         if block_force_tol is not None:
             common["force_tol"] = float(block_force_tol)
         self.block_lattice = block_lattice
