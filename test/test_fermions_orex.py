@@ -99,7 +99,8 @@ def dense_schur_works(orex, U0, U_end, gen_state, extra=False):
     """(W_Schur, W_Schur with R -> R^dag, eta^dag eta) of the option-1 draw made from a generator in
     `gen_state`: |A eta|^2 - |eta|^2 with A = R(U_end)^-1 R(U_0) (A' = R(U_end)^-dag R(U_0)^dag).
     With `extra`, also the eta average E_eta e^{-W_Schur} = |det R(U_end)|^2 / |det R(U_0)|^2 and the
-    smallest eigenvalue of A^dag A (below 1/2 the variance of e^{-W_Schur} over eta is infinite)."""
+    eigenvalues a of A^dag A (B, n): Var_eta e^{-W_Schur} = prod 1/(2a - 1) - prod 1/a^2, infinite
+    when some a <= 1/2."""
     gen = torch.Generator()
     gen.set_state(gen_state)
     B = U0.shape[0]
@@ -115,8 +116,15 @@ def dense_schur_works(orex, U0, U_end, gen_state, extra=False):
         return out
     ratio = torch.exp(2 * (torch.linalg.slogdet(R1)[1] - torch.linalg.slogdet(R0)[1]))
     A = torch.linalg.solve(R1, R0)
-    a_min = torch.linalg.eigvalsh(A.conj().transpose(-1, -2) @ A)[:, 0]
-    return out + (ratio, a_min)
+    return out + (ratio, torch.linalg.eigvalsh(A.conj().transpose(-1, -2) @ A))
+
+
+def eta_noise_variance(a):
+    """Var_eta e^{-W_Schur} per gauge field from the eigenvalues a (B, n) of A^dag A (inf if a <= 1/2)."""
+    a = np.asarray(a)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        second = np.where(np.all(a > 0.5, axis=1), np.exp(-np.log(np.clip(2 * a - 1, 1e-300, None)).sum(1)), np.inf)
+    return second - np.exp(-2 * np.log(a).sum(1))
 
 
 # ---- the exact-determinant sampler ------------------------------------------------------------------
@@ -290,13 +298,13 @@ class JarzynskiTest(unittest.TestCase):
         state = o.schur_generator.get_state()
         U_end, rec = o.protocol(U0, cs, ct, self.K)
         W, Wg, WS = rec["work"].numpy(), rec["gauge"].numpy(), rec["schur"].numpy()
-        W_S, W_dag, S0, det_ratio, a_min = (x.numpy() for x in dense_schur_works(o, U0, U_end, state, extra=True))
+        W_S, W_dag, S0, det_ratio, a_eig = (x.numpy() for x in dense_schur_works(o, U0, U_end, state, extra=True))
         self.assertLess(np.abs(W_S - WS).max(), 1e-8 * S0.max())
         ratio, ratio_err = chain_mean_error(np.exp(-W1), chains)
         lines = [f"samples {B} (64 chains x 10, exact sampler acceptance {_CACHE['acc']:.3f}); "
                  f"Z({self.C1})/Z({self.C0}) from K = 1: {ratio:.4f}({ratio_err:.4f}); Var W_gauge(K=1) "
                  f"{W1.var():.4f}, K={self.K}: Var W_gauge {Wg.var():.4f}, Var W_Schur {WS.var():.4f}, "
-                 f"<W_Schur> {WS.mean():.4f}; min eigenvalue of A^dag A below 1/2 in {np.mean(a_min < 0.5):.3f}"]
+                 f"<W_Schur> {WS.mean():.4f}; smallest eigenvalue of A^dag A {a_eig[:, 0].min():.3f}"]
         m, e, z = self._z(W, W1, chains)
         lines.append(f"option 1: <e^-W> - <e^-W1> = {m:.4f}({e:.4f}), {z:.2f} sigma")
         # the eta average done exactly: e^{-W_gauge} |det R(U_end)|^2 / |det R(U_0)|^2
@@ -311,16 +319,19 @@ class JarzynskiTest(unittest.TestCase):
         U_c, rc = o.protocol(U0, cs, cs, self.K)
         Wc = rc["work"].numpy()
         self.assertEqual(np.abs(rc["gauge"].numpy()).max(), 0.0)
-        Wc_S, Wc_dag, Sc0, ratio_c, amin_c = (x.numpy() for x in dense_schur_works(o, U0, U_c, state, extra=True))
+        Wc_S, Wc_dag, Sc0, ratio_c, a_c = (x.numpy() for x in dense_schur_works(o, U0, U_c, state, extra=True))
         mc, ec = chain_mean_error(np.exp(-Wc), chains)
         lines.append(f"closed {self.C0} -> {self.C0}: <e^-W_Schur> = {mc:.4f}({ec:.4f}), {abs(mc - 1) / ec:.2f} sigma; "
-                     f"<W_Schur> {Wc.mean():.4f}, Var {Wc.var():.4f}; min eigenvalue of A^dag A below 1/2 in "
-                     f"{np.mean(amin_c < 0.5):.3f}")
+                     f"<W_Schur> {Wc.mean():.4f}, Var {Wc.var():.4f}; smallest eigenvalue of A^dag A {a_c[:, 0].min():.3f}")
         mr, er = chain_mean_error(ratio_c, chains)
         md, ed = chain_mean_error(np.exp(-Wc) - ratio_c, chains)
+        # the eta noise e^{-W_Schur} - ratio has mean zero and the exact variance below (independent eta per field)
+        var_eta = eta_noise_variance(a_c)
+        ed_exact = math.sqrt(var_eta.sum()) / B
         lines.append(f"closed, eta average from dense det R: <|det R_end|^2/|det R_0|^2> = {mr:.4f}({er:.4f}), "
-                     f"{abs(mr - 1) / er:.2f} sigma; eta noise <e^-W_Schur - ratio> = {md:.4f}({ed:.4f}), "
-                     f"{abs(md) / ed:.2f} sigma")
+                     f"{abs(mr - 1) / er:.2f} sigma; eta noise <e^-W_Schur - ratio> = {md:.4f}({ed:.4f} from the "
+                     f"chains, {ed_exact:.4f} exact), {abs(md) / ed_exact:.2f} sigma; Var_eta e^-W_Schur per field: "
+                     f"median {np.median(var_eta):.3f}, largest {var_eta.max():.3g}")
         for name, Wm in {"sign of the Schur term": -Wc, "R -> R^dag": Wc_dag, "eta^dag eta forgotten": Wc + Sc0}.items():
             mm, em = chain_mean_error(np.exp(-Wm), chains)
             lines.append(f"MUTATION option 1 closed, {name}: {mm:.4f}({em:.4f}), {abs(mm - 1) / max(em, 1e-300):.1f} sigma")
@@ -329,6 +340,7 @@ class JarzynskiTest(unittest.TestCase):
         self.assertLess(zd, 4.0, "\n".join(lines))
         self.assertLess(abs(mc - 1.0), 4 * ec, "\n".join(lines))
         self.assertLess(abs(mr - 1.0), 4 * er, "\n".join(lines))
+        self.assertLess(abs(md), 4 * ed_exact, "\n".join(lines))
         self.assertGreater(WS.var(), 1e-3)  # the Schur part is not empty
         # the mutations the statistical checks must catch (sign of the Schur term, eta^dag eta forgotten)
         self.assertGreater(self._z(Wg - WS, W1, chains)[2], 5.0, "\n".join(lines))
