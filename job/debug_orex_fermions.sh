@@ -36,8 +36,9 @@
 #            BENCH_OPTIONS (1,2), K in BENCH_KS (1,4,8), BENCH_REPS (3) repetitions and one profiled,
 #            for each variant of BENCH_VARIANTS ('|'-separated "name=driver options"; default full and
 #            sub block lattice); new cells start until BENCH_MINUTES (default: the job's deadline).
-# BLOCK_LATTICE (full) is --orex-block-lattice of the pilots; GPU_B (1) is the GPU of their second
-# run (0 on a one-GPU job: both runs share it).
+# BLOCK_LATTICE (full) is --orex-block-lattice of the pilots; OREX_EXTRA (empty) more O-REX driver
+# options for every run (e.g. "--orex-md-kernels all --schur-lambda-sub"); GPU_B (1) is the GPU of
+# their second run (0 on a one-GPU job: both runs share it).
 # Each run writes OUT/<run>/ (driver outputs) and OUT/<run>.log; a table of the summaries at the end.
 # Usage: sbatch --chdir=<worktree> -J ferm-<tag>-orex job/debug_tests_fermions.sh <units> -- \
 #            env MODE=pilot8 bash job/debug_orex_fermions.sh
@@ -79,6 +80,8 @@ SUMMARY_S=45
 FAST=(--fast --kernel cuda --md-kernels all --force-guess zero --force-tol 1e-7 --precision mixed)
 OREX=(--orex-kernel cuda --orex-precision mixed --block-tau 1.0 --block-md-steps 3 --block-gauge-substeps 4
       --orex-block-lattice "$BLOCK_LATTICE")
+read -r -a OREX_X <<< "${OREX_EXTRA:-}"
+OREX+=("${OREX_X[@]}")
 PHYS=(--D 4 --N 3 --beta 5.6 --fermions wilson --kappa 0.153 --time-sign -1 --defect-shape cube --defect-size 2
       --tau 1.0 --n-gauge-substeps 4 --integrator omelyan --periodic-translation --steps 1000000 --log-every 10)
 P8=("${PHYS[@]}" --T 8 --L 8 --n-steps 8 --time-slice 4 --space-slice 3)
