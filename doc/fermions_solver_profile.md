@@ -1092,8 +1092,8 @@ trajectory 500.)
   tolerance removes CG iterations (1890 against 2798 loops per trajectory at 8^4, 2070 against 3097
   at 16^4), the kernel makes each one cheaper. Only the part of the trajectory outside the CG loops
   (the gauge and fermion forces, the complex128 residuals; 7-11%, §4) does not shrink. `rucg` hands
-  its complex64 iterations to the same `step` object as the present solver, so it should use the
-  kernel too [not measured].
+  its complex64 iterations to the same `step` object as the present solver, so it uses the kernel
+  too: measured in §9.10.
 - **Nothing else pays at this mass**: CR, BiCGStab and GCR are 0.13-0.62× as implemented and would
   not win fused (§9.2); SAP + FGCR is 0.15-0.19× (5-7× slower); deflation and chronological guesses
   cost more than they save (§9.6). The spectrum (§9.1) says why: condition numbers 190-580 with a
@@ -1120,3 +1120,38 @@ job/debug_bench_solvers_fermions.sh`), as rounds 1 and 2 did.
 Each bench run writes `output/bench_solvers_fermions/<job>/<run>/results.json` (every number above,
 with the per-sample convergence histories in the spectrum section). Single sections:
 `python main/bench_solvers_fermions.py --config CKPT --sections solves --methods dc rucg --out DIR`.
+
+### 9.10 Combined with the CG kernel of §8 [measured]
+
+`--solver rucg` and `--cg-kernel` work together: `krylov.reliable_cg` hands every complex64
+iteration to the term's `step`, which is the `fused_cg` kernel when one is requested
+(`test_fermions_fused_cg.test_reliable_cg_through_the_step`: every variant converges at the complex128
+true residual, every iteration in the library). Job 66396091 timed the eight cells interleaved on
+one A100 (B16, mixed precision, zero guess, tau 1, 10 × 4 Omelyan, the kept ensembles of §8.4; 8^4:
+3 rounds × 3 trajectories, 16^4: 2 × 2; mean ± spread of the trajectories; speed-up against the
+present default, `step`, 1e-7, `cg`):
+
+| kernel | force tol | solver | 8^4 s/traj | × | 16^4 s/traj | × |
+|---|---|---|---|---|---|---|
+| step | 1e-7 | cg | 0.930 ± 0.012 | 1.00 | 8.038 ± 0.011 | 1.00 |
+| iter12_c3 | 1e-7 | cg | 0.788 ± 0.006 | 1.18 | 7.131 ± 0.009 | 1.13 |
+| step | 1e-7 | rucg | 0.984 ± 0.016 | 0.95 | 7.737 ± 0.015 | 1.04 |
+| iter12_c3 | 1e-7 | rucg | 0.769 ± 0.012 | 1.21 | 6.891 ± 0.016 | 1.17 |
+| step | 1e-5 | cg | 0.703 ± 0.002 | 1.32 | 5.756 ± 0.001 | 1.40 |
+| iter12_c3 | 1e-5 | cg | 0.621 ± 0.001 | 1.50 | 5.228 ± 0.002 | 1.54 |
+| step | 1e-5 | rucg | 0.742 ± 0.012 | 1.25 | 5.516 ± 0.003 | 1.46 |
+| iter12_c3 | 1e-5 | rucg | **0.595 ± 0.008** | **1.56** | **5.038 ± 0.001** | **1.60** |
+
+The gains multiply to within 2-4%: kernel × tolerance predicts 1.56 at 8^4 and 1.57 at 16^4, against
+1.50 and 1.54 measured; the kernel's share shrinks a little at 1e-5 (1.13× and 1.10× there) because
+the work outside the CG loops stays. At 8^4 the kernel gains more under `rucg` (1.25-1.28×) than
+under `cg`: the one-call iteration removes the host overhead that makes `rucg` with the default step
+5% slower there, so with the kernel `rucg` is the faster solver at both volumes. Accept decisions
+are identical in all cells (0 of 144 differ at 8^4, 0 of 64 at 16^4; acceptance 0.958 and 0.781);
+the kernel against the default step at equal tolerance and solver changes dH by at most 5e-5
+(8^4) and 1.5e-4 (16^4) under `cg`, 1.1e-6 and 4.6e-6 under `rucg`. The 8^4 times depend on the
+node, because they are partly limited by the host: the default was 1.095 s and the kernel's gain
+1.30× in job 66391352 (§8.4); 16^4 agrees to 2% (8.13 and 7.25 s there). Recommended: `--cg-kernel iter12_c3 --force-tol
+1e-5 --solver rucg`. Reproduce: `job/debug_tests_fermions.sh -- bash job/debug_cg_kernels_fermions.sh
+--sections trajectory --traj-lattices 8 16 --traj-rounds 3 2 --traj-repeats 3 2 --traj-variants
+step:1e-7:cg iter12_c3:1e-7:cg ... iter12_c3:1e-5:rucg` (cells KERNEL:FORCE_TOL:SOLVER).
