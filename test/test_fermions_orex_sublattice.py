@@ -29,10 +29,16 @@ CPU, complex128, SU(3), fixed seeds. Blocks (2D 8 x 8 unless said otherwise):
    the inactive links bitwise, the generator in the same state; reversibility of the sub MD.
 5. O-REX protocols (options 1 and 2, K = 3) with block_lattice "sub" against "full": the same works
    (1e-8), block and Schur decisions, end links (1e-8), streams; on 2D (wrap, odd corner) and 4D.
-6. The driver: --orex-block-lattice sub reproduces the full run's attempts (works to 1e-8, the same
-   decisions) on 2D 8 x 8.
-7. CUDA (skipped without a GPU): a 4D 8^4 protocol with the fused cuda hop and mixed precision, sub
-   against full.
+6. The driver: --orex-block-lattice sub (also with --schur-guess) reproduces the full run's attempts
+   (works to 1e-8, the same decisions) on 2D 8 x 8.
+7. The opt-in options of the attempt: the Schur guess from the refresh (S(U) = eta^dag eta, S(U') equal
+   to the cold start's, fewer CG iterations) and rucg for the Schur solves; FermionOREX validation; the
+   host MD kernels (gauge force, update) on the sub-lattice, the Schur guess and the Schur refresh's
+   D_Lambda solve on the sub-lattice in protocols against the full path; a block force tolerance of 1e-6
+   is used and moves W by < 1e-3. Half fields full <-> sub round trip.
+8. CUDA (skipped without a GPU): a 4D 8^4 protocol with the fused cuda hop and mixed precision, sub
+   against full, and sub with every option exact to the tolerances (MD kernels, CG kernel iter12_c3,
+   rucg, Schur guess) against full.
 The existing tests of test_fermions_orex (protocol structure, Jarzynski, the option-2 Schur step)
 run on the sub path too (their 4 x 4 lattice is the whole sub-lattice: the code path, not the cut).
 """
@@ -60,7 +66,9 @@ from neoqcd.fermions.ddhmc import DDHMC  # noqa: E402
 from neoqcd.fermions.defect_block import (DefectBlockDecomposition, FastLambdaTwoFlavour,  # noqa: E402
                                           FusedLambdaTwoFlavour, defect_block_origin)
 from neoqcd.fermions.fast import HalfLatticeWilson, to_full, to_half  # noqa: E402
+from neoqcd.fermions.fast_ddhmc import FastSchurTwoFlavour  # noqa: E402
 from neoqcd.fermions.fused import backend_status  # noqa: E402
+from neoqcd.fermions.fused_hmc import md_backend_status  # noqa: E402
 from neoqcd.fermions.hmc import WilsonGaugeAction  # noqa: E402
 from neoqcd.fermions.lattice import Geometry, parity  # noqa: E402
 from neoqcd.fermions.orex import BlockOnlyHamiltonian, FermionOREX  # noqa: E402
@@ -170,6 +178,20 @@ class GeometryTest(unittest.TestCase):
                     t0 = sub.sites[0].reshape(-1)
                     t0 = t0[t0 >= 0]
                     self.assertTrue(bool((t0 // (g.volume // g.T) == 0).all()))
+
+    def test_half_fields_round_trip(self):
+        """Full half field on Lambda -> sub half -> full half is the identity; = lambda_half of the full field."""
+        for name in ("odd", "wrap", "odd_ext", "halo", "4d", "4d_span"):
+            blocks = blocks_of(name)
+            sub = BlockSubLattice(blocks)
+            g = blocks.geometry
+            psi = lambda_field(blocks, 2, 3)
+            for p in (0, 1):
+                h = to_half(psi, g, p)
+                s = sub.half_to_sub(h, p)
+                with self.subTest(name=name, parity=p):
+                    self.assertTrue(torch.equal(s, sub.lambda_half(psi, p)))
+                    self.assertTrue(torch.equal(sub.sub_to_half(s, p), h))
 
     def test_halo_too_small_and_odd_extents(self):
         with self.assertRaises(ValueError):
@@ -404,7 +426,8 @@ PROTO = {
 }
 
 
-def make_orex_pair(name, option, device=None, **kw):
+def make_orex_pair(name, option, device=None, sub_kw=None, **kw):
+    """(full, sub) O-REX on PROTO[name] with the same streams; `sub_kw` goes to the second only."""
     g, dm, b, margin, beta, kappa = PROTO[name]
     dm = dm.to(device or "cpu")
     out = []
@@ -416,13 +439,16 @@ def make_orex_pair(name, option, device=None, **kw):
         if device is not None:
             args["U"] = links(g, 3, 1, scale=0.3, device=device)
         args.update(kw)
+        if lattice == "sub":
+            args.update(sub_kw or {})
         out.append(FermionOREX(g, beta, kappa, dm, (0.0, 0.5, 1.0), blocks, **args))
     return out
 
 
-def check_protocol(test, name, option, B=4, tol=1e-8, device=None, **kw):
-    """One batch of K = 3 protocols (both directions, both options' records) with "full" and "sub"."""
-    o_full, o_sub = make_orex_pair(name, option, device=device, **kw)
+def check_protocol(test, name, option, B=4, tol=1e-8, device=None, sub_kw=None, **kw):
+    """One batch of K = 3 protocols (both directions, both options' records) with "full" and "sub"
+    (plus `sub_kw`); returns the two records."""
+    o_full, o_sub = make_orex_pair(name, option, device=device, sub_kw=sub_kw, **kw)
     g = o_full.geometry
     act = o_full.blocks.active_links
     test.assertTrue(bool(act[o_full.qcd.defect_mask[1].bool().to(act.device)].all()), "defect links not active")
@@ -433,10 +459,12 @@ def check_protocol(test, name, option, B=4, tol=1e-8, device=None, **kw):
     Us, rs = o_sub.protocol(U0, cs, ct, 3)
     dW = (rs["work"] - rf["work"]).abs().max().item()
     dU = (Us - Uf).abs().max().item()
-    line = (f"\n{name} option {option} ({o_sub.sub.describe()['lattice']} of {list(g.lattice)}): W full "
-            f"{np.round(rf['work'].cpu().numpy(), 4).tolist()}, |W sub - full| {dW:.2e}, |U_end| {dU:.2e}, block acc "
+    it = [(o.block_term.stats["cg_iterations"], o.schur.stats["cg_iterations"]) for o in (o_full, o_sub)]
+    line = (f"\n{name} option {option} ({o_sub.sub.describe()['lattice']} of {list(g.lattice)}{', ' + str(sub_kw) if sub_kw else ''}): "
+            f"W full {np.round(rf['work'].cpu().numpy(), 4).tolist()}, |W sub - full| {dW:.2e}, |U_end| {dU:.2e}, block acc "
             f"{rf['block_accepted'].tolist()} / {rs['block_accepted'].tolist()}, Schur acc "
-            f"{rf['schur_accepted'].tolist()} / {rs['schur_accepted'].tolist()}")
+            f"{rf['schur_accepted'].tolist()} / {rs['schur_accepted'].tolist()}; CG iterations (block, Schur) full {it[0]}, "
+            f"sub {it[1]}")
     print(line)
     test.assertLess(dW, tol, line)
     test.assertLess(dU, tol, line)
@@ -445,7 +473,7 @@ def check_protocol(test, name, option, B=4, tol=1e-8, device=None, **kw):
     for gen in ("protocol_generator", "schur_generator"):
         test.assertTrue(torch.equal(getattr(o_full, gen).get_state(), getattr(o_sub, gen).get_state()), gen)
     test.assertTrue(torch.equal(Us[:, ~act], U0[:, ~act]))
-    return rf
+    return rf, rs, (o_full, o_sub)
 
 
 class ProtocolTest(unittest.TestCase):
@@ -478,37 +506,135 @@ class DriverTest(unittest.TestCase):
 
     def test_sub_reproduces_full(self):
         main = _load("main_orex_fermions")
+        runs = {"full": ["--orex-block-lattice", "full"], "sub": ["--orex-block-lattice", "sub"],
+                "sub_guess": ["--orex-block-lattice", "sub", "--schur-guess", "--schur-lambda-sub"]}
         with tempfile.TemporaryDirectory() as tmp:
             res = {}
-            for lattice in ("full", "sub"):
-                out = Path(tmp) / lattice
-                main.main(self.ARGS + ["--option", "2", "--orex-block-lattice", lattice, "--out", str(out)])
-                res[lattice] = (np.load(out / "attempts.npz"), json.loads((out / "run_meta.json").read_text()))
-            a, b = res["full"][0], res["sub"][0]
+            for name, extra in runs.items():
+                out = Path(tmp) / name
+                main.main(self.ARGS + ["--option", "2", "--out", str(out)] + extra)
+                res[name] = (np.load(out / "attempts.npz"), json.loads((out / "run_meta.json").read_text()))
+            a = res["full"][0]
             self.assertEqual(res["sub"][1]["run"]["block"]["block_lattice"], "sub")
             self.assertEqual(res["sub"][1]["run"]["block"]["sub_lattice"]["lattice"], [6, 6])
-            self.assertLess(np.abs(a["work"] - b["work"]).max(), 1e-8)
-            for k in ("accepted", "block_accepted", "schur_accepted"):
-                self.assertTrue(np.array_equal(a[k], b[k]), k)
-            print(f"\ndriver: {a['work'].size} protocol replicas, |W sub - full| {np.abs(a['work'] - b['work']).max():.2e}, "
-                  f"accepted {int(a['accepted'].sum())} (identical)")
+            for name in ("sub", "sub_guess"):
+                b = res[name][0]
+                self.assertLess(np.abs(a["work"] - b["work"]).max(), 1e-8, name)
+                for k in ("accepted", "block_accepted", "schur_accepted"):
+                    self.assertTrue(np.array_equal(a[k], b[k]), (name, k))
+                print(f"\ndriver {name}: {a['work'].size} protocol replicas, |W - W_full| "
+                      f"{np.abs(a['work'] - b['work']).max():.2e}, accepted {int(a['accepted'].sum())} (identical)")
 
 
-# ---- 7. CUDA ----------------------------------------------------------------------------------------------------
+# ---- 7. opt-in speed options of the attempt -------------------------------------------------------------------
+class SchurOptionsTest(unittest.TestCase):
+    """`FastSchurTwoFlavour(refresh_guess=True)`: the refresh's y - z solves D(U) x = D_dOmega phi_R (the
+    action at U needs almost no iteration), and at links moved inside the block the action equals the
+    cold start's to the tolerance with fewer CG iterations. solver "rucg" (mixed) equals "cg"."""
+
+    def _run(self, blocks, U, U2, **kw):
+        t = FastSchurTwoFlavour(KAPPA, blocks, solver_tol=1e-11, action_tol=1e-11, **kw)
+        t.refresh(U, torch.Generator().manual_seed(4))
+        S0 = t._refresh_action.clone()
+        i0 = t.stats["cg_iterations"]
+        S_same = t.action(U)
+        i1 = t.stats["cg_iterations"]
+        S_moved = t.action(U2)
+        i2 = t.stats["cg_iterations"]
+        return S0, S_same, S_moved, i1 - i0, i2 - i1
+
+    def test_guess_and_rucg(self):
+        for name in ("wrap", "4d"):
+            blocks = blocks_of(name)
+            U = links(blocks.geometry, 3, 71, scale=0.35)
+            U2 = move_active(blocks, U, 72)
+            cold = self._run(blocks, U, U2)
+            warm = self._run(blocks, U, U2, refresh_guess=True)
+            mixed = self._run(blocks, U, U2, precision="mixed")
+            rucg = self._run(blocks, U, U2, precision="mixed", solver="rucg")
+            rucg_warm = self._run(blocks, U, U2, precision="mixed", solver="rucg", refresh_guess=True)
+            line = (f"\n{name}: S(U') - eta^2 cold {np.round((cold[2] - cold[0]).numpy(), 6).tolist()}; |dS| guess "
+                    f"{rel(warm[2], cold[2]):.1e}, rucg {rel(rucg[2], mixed[2]):.1e}, rucg + guess {rel(rucg_warm[2], cold[2]):.1e} "
+                    f"(relative); CG iterations of the action at U / at U': cold {cold[3]} / {cold[4]}, guess "
+                    f"{warm[3]} / {warm[4]}, mixed {mixed[3]} / {mixed[4]}, rucg {rucg[3]} / {rucg[4]}, rucg + guess "
+                    f"{rucg_warm[3]} / {rucg_warm[4]}")
+            print(line)
+            for r in (cold, warm, mixed, rucg, rucg_warm):
+                self.assertTrue(torch.equal(r[0], cold[0]), line)  # the same draw
+                self.assertLess(rel(r[1], r[0]), 1e-8, line)  # S(U, phi) = eta^dag eta
+            self.assertLess(rel(warm[2], cold[2]), 1e-8, line)
+            self.assertLess(rel(rucg[2], mixed[2]), 1e-8, line)
+            self.assertLess(rel(rucg_warm[2], cold[2]), 1e-8, line)
+            self.assertLessEqual(warm[4], cold[4], line)
+            self.assertLess(warm[3], cold[3], line)
+
+
+class BlockOptionsTest(unittest.TestCase):
+    """The block options of `FermionOREX` against the full path: validation; MD kernels on the host build
+    (gauge force and link update) and the Schur guess exact to rounding / tolerance; a looser block force
+    tolerance changes W by little and is used."""
+
+    def test_validation(self):
+        g, dm, b, margin, beta, kappa = PROTO["2d"]
+        blocks = DefectBlockDecomposition(g, b, origin=defect_block_origin(dm, b), margin=margin)
+        base = dict(protocol_steps=3, n_chains=1)
+        with self.assertRaises(ValueError):
+            FermionOREX(g, beta, kappa, dm, (0.0, 1.0), blocks, orex_md_kernels="update", **base)
+        with self.assertRaises(ValueError):
+            FermionOREX(g, beta, kappa, dm, (0.0, 1.0), blocks, block_lattice="sub", orex_md_kernels="cg", **base)
+        with self.assertRaises(ValueError):
+            FermionOREX(g, beta, kappa, dm, (0.0, 1.0), blocks, block_lattice="sub", orex_cg_kernel="iter12_c3", **base)
+        with self.assertRaises(ValueError):
+            FermionOREX(g, beta, kappa, dm, (0.0, 1.0), blocks, block_lattice="sub", orex_solver="rucg", **base)
+
+    def test_schur_guess(self):
+        for name, option in (("2d", 1), ("2d", 2), ("4d", 2)):
+            rf, rs, (of, os_) = check_protocol(self, name, option, sub_kw={"schur_guess": True})
+            self.assertLessEqual(os_.schur.stats["cg_iterations"], of.schur.stats["cg_iterations"])
+
+    def test_schur_lambda_sub(self):
+        for name, option in (("2d", 1), ("2d_halo", 2), ("4d", 1), ("4d", 2)):
+            rf, rs, (of, os_) = check_protocol(self, name, option, sub_kw={"schur_lambda_sub": True, "schur_guess": True})
+            self.assertEqual(os_.schur.stats["solves"], of.schur.stats["solves"])
+
+    def test_md_kernels_host(self):
+        ok, why = md_backend_status("cpu", torch.device("cpu"))
+        if not ok:
+            self.skipTest(f"cpu MD kernels unavailable: {why}")
+        for option in (1, 2):
+            check_protocol(self, "4d", option, sub_kw={"orex_md_kernels": "gauge_force,update"})
+
+    def test_block_force_tol(self):
+        rf, rs, (of, os_) = check_protocol(self, "4d", 1, tol=1e-3, sub_kw={"block_force_tol": 1e-6})
+        self.assertEqual(os_.block_term.force_tolerance, 1e-6)
+        self.assertLess(os_.block_term.stats["cg_iterations"], of.block_term.stats["cg_iterations"])
+
+
+# ---- 8. CUDA ----------------------------------------------------------------------------------------------------
 @unittest.skipUnless(torch.cuda.is_available(), "needs CUDA")
 class CudaTest(unittest.TestCase):
+    """8^4, block 6^4 at margin 2, fused cuda hop, mixed precision: the sub path, and the sub path with every
+    option that is exact to the tolerances (MD kernels, CG kernel iter12_c3, rucg for the block and Schur
+    solves, the Schur guess), against the full path."""
+
+    def setUp(self):
+        g = Geometry(4, 8, 8, 3)
+        PROTO["8^4"] = (g, time_link_defect(g, 0, [(0, 0, 0), (1, 0, 0)]), (6, 6, 6, 6), 2, 5.6, 0.153)
+
+    def tearDown(self):
+        PROTO.pop("8^4", None)
 
     def test_8x4_fused_mixed(self):
-        dev = torch.device("cuda")
-        g = Geometry(4, 8, 8, 3)
-        dm = time_link_defect(g, 0, [(0, 0, 0), (1, 0, 0)])
-        PROTO["8^4"] = (g, dm, (6, 6, 6, 6), 2, 5.6, 0.153)
-        try:
-            for option in (1, 2):
-                check_protocol(self, "8^4", option, B=8, tol=1e-6, device=dev, orex_kernel="cuda",
-                               orex_precision="mixed", block_tol=1e-10, schur_tol=1e-10)
-        finally:
-            del PROTO["8^4"]
+        for option in (1, 2):
+            check_protocol(self, "8^4", option, B=8, tol=1e-6, device=torch.device("cuda"), orex_kernel="cuda",
+                           orex_precision="mixed", block_tol=1e-10, schur_tol=1e-10)
+
+    def test_8x4_all_exact_options(self):
+        opts = {"orex_md_kernels": "all", "orex_cg_kernel": "iter12_c3", "orex_solver": "rucg", "schur_solver": "rucg",
+                "schur_guess": True, "schur_lambda_sub": True}
+        for option in (1, 2):
+            check_protocol(self, "8^4", option, B=8, tol=1e-6, device=torch.device("cuda"), orex_kernel="cuda",
+                           orex_precision="mixed", block_tol=1e-10, schur_tol=1e-10, sub_kw=opts)
 
 
 if __name__ == "__main__":

@@ -82,6 +82,7 @@ from neoqcd.fermions.block_lattice import BlockSubLattice, SubLatticeBlockHMC, S
 from neoqcd.fermions.ddhmc import DDHMC, MaskedActionTerm
 from neoqcd.fermions.defect_block import FastLambdaTwoFlavour, FrozenSchurEstimator, FusedLambdaTwoFlavour
 from neoqcd.fermions.fast_ddhmc import FastSchurTwoFlavour
+from neoqcd.fermions.fused_hmc import FusedWilsonGaugeAction, parse_md_kernels
 from neoqcd.fermions.hmc import Hamiltonian, WilsonGaugeAction
 from neoqcd.fermions.rex import FermionREX, bc_action_difference, derived_seed
 
@@ -146,6 +147,23 @@ class FermionOREX(FermionREX):
         orex_kernel: "off" (the fast torch operator) or a fused hop kernel (`fused.KERNELS`) for them.
         block_lattice: "full" (default) or "sub": where the block updates run (module doc,
             `block_lattice.py`); the attribute `sub` is the `BlockSubLattice` (None for "full").
+        block_force_tol: CG tolerance of the block force solves (None: block_tol; the action solves of
+            the block Metropolis keep block_tol). The force solves start from zero, so the block MD
+            stays reversible at any value (doc/fermions_solver_profile.md 5.3).
+        orex_solver: "cg" (default) or "rucg" (`krylov.reliable_cg`, needs orex_precision "mixed") for the
+            block solves (`fast.FastTwoFlavourWilson` solver).
+        orex_md_kernels: components of `fused_hmc.MD_COMPONENTS` ("all", a comma list or a tuple; default
+            none) for the block updates, block_lattice "sub" only, on the compiled target of the links'
+            device: "gauge_force" (`FusedWilsonGaugeAction`), "update" (`FusedHMC`), "fermion_force" and
+            "cg" (`FusedForceTwoFlavourWilson`, these two need orex_kernel != "off"). No fused kicks: the
+            forces are masked to the active links first (`block_lattice` module doc).
+        orex_cg_kernel: "step" (default) or a `fused_cg.CG_KERNELS` variant (e.g. "iter12_c3") for the block
+            solves; needs "cg" in orex_md_kernels.
+        schur_solver: "cg" (default) or "rucg" for the Schur solves (`fast_ddhmc.FastSchurTwoFlavour`).
+        schur_guess: start the full solve of every Schur action from the solutions of the refresh that
+            drew phi (`FastSchurTwoFlavour` refresh_guess; exact to the Schur tolerance).
+        schur_lambda_sub: the D_Lambda solve of every Schur refresh (its source lies on Lambda) on the
+            sub-lattice (block_lattice "sub" only; `FastSchurTwoFlavour.lambda_solve`).
         protocol_generator / protocol_seed, schur_generator / schur_seed: the two extra streams
             (module doc), generators on the device of the links (built from the seeds at first use).
 
@@ -160,7 +178,9 @@ class FermionOREX(FermionREX):
     def __init__(self, geometry, beta, kappa, defect_mask, ladder, blocks, protocol_steps=4, option=1,
                  block_tau=1.0, block_md_steps=3, block_gauge_substeps=4, block_integrator="omelyan",
                  updates_per_step=1, block_tol=1e-10, schur_tol=1e-10, block_max_iter=5000,
-                 orex_precision="double", orex_kernel="off", block_lattice="full", protocol_generator=None,
+                 orex_precision="double", orex_kernel="off", block_lattice="full", block_force_tol=None,
+                 orex_solver="cg", orex_md_kernels=(), orex_cg_kernel="step", schur_solver="cg", schur_guess=False,
+                 schur_lambda_sub=False, protocol_generator=None,
                  protocol_seed=None, schur_generator=None, schur_seed=None, **rex_kwargs):
         if rex_kwargs.get("fermions", "wilson") != "wilson" or kappa is None:
             raise ValueError("FermionOREX: N_f = 2 Wilson fermions only")
@@ -168,6 +188,15 @@ class FermionOREX(FermionREX):
             raise ValueError(f"option must be one of {OPTIONS}, got {option!r}")
         if block_lattice not in BLOCK_LATTICES:
             raise ValueError(f"block_lattice must be one of {BLOCK_LATTICES}, got {block_lattice!r}")
+        md_kernels = parse_md_kernels(orex_md_kernels)
+        if md_kernels and block_lattice != "sub":
+            raise ValueError(f"orex_md_kernels {md_kernels} need block_lattice 'sub'")
+        if {"fermion_force", "cg"} & set(md_kernels) and orex_kernel == "off":
+            raise ValueError("orex_md_kernels fermion_force and cg need a fused hop (orex_kernel != 'off')")
+        if orex_cg_kernel != "step" and "cg" not in md_kernels:
+            raise ValueError(f"orex_cg_kernel {orex_cg_kernel!r} needs 'cg' in orex_md_kernels")
+        if schur_lambda_sub and block_lattice != "sub":
+            raise ValueError("schur_lambda_sub needs block_lattice 'sub'")
         steps = [protocol_steps] if isinstance(protocol_steps, int) else list(protocol_steps)
         if not steps or any(int(k) < 0 for k in steps):
             raise ValueError(f"protocol_steps must be integers >= 0, got {protocol_steps!r}")
@@ -189,7 +218,15 @@ class FermionOREX(FermionREX):
         time_sign = float(rex_kwargs.get("time_sign", -1.0))
         common = dict(time_sign=time_sign, solver_tol=block_tol, action_tol=block_tol, max_iter=block_max_iter,
                       reuse_guess=False, force_guess="zero", precision=orex_precision)
+        if block_force_tol is not None:
+            common["force_tol"] = float(block_force_tol)
+        if orex_solver != "cg":
+            common["solver"] = orex_solver
         self.block_lattice = block_lattice
+        self.md_kernels = md_kernels
+        self.md_target = None
+        if md_kernels:
+            self.md_target = "cuda" if blocks.black.device.type == "cuda" else "cpu"
         self.sub = None
         self.block_profile = None  # a dict: synchronised seconds per section of the sub-lattice trajectory
         if block_lattice == "sub":
@@ -198,14 +235,21 @@ class FermionOREX(FermionREX):
             if orex_kernel == "off":
                 self.block_term = SubLatticeFastLambda(kappa, self.sub, **common)
             else:
-                self.block_term = SubLatticeFusedLambda(kappa, self.sub, kernel=orex_kernel, **common)
+                fused = {}
+                if "fermion_force" in md_kernels:
+                    fused["md_target"] = self.md_target
+                if "cg" in md_kernels:
+                    fused.update(cg_target=self.md_target, cg_kernel=orex_cg_kernel)
+                self.block_term = SubLatticeFusedLambda(kappa, self.sub, kernel=orex_kernel, **common, **fused)
         elif orex_kernel == "off":
             self.block_term = FastLambdaTwoFlavour(kappa, blocks, **common)
         else:
             self.block_term = FusedLambdaTwoFlavour(kappa, blocks, kernel=orex_kernel, **common)
         self.schur = FastSchurTwoFlavour(kappa, blocks, time_sign=time_sign, solver_tol=schur_tol,
                                          action_tol=schur_tol, max_iter=block_max_iter, kernel=orex_kernel,
-                                         precision=orex_precision)
+                                         precision=orex_precision, solver=schur_solver, refresh_guess=schur_guess)
+        if schur_lambda_sub:
+            self.schur.lambda_solve = self._schur_lambda_solve
         self.estimator = FrozenSchurEstimator(self.schur)
         self.protocol_generator = protocol_generator
         self.schur_generator = schur_generator
@@ -324,7 +368,8 @@ class FermionOREX(FermionREX):
         (option 1, K > 1: eta^dag eta of the phi draw; NaN otherwise), block_accepted ((B,) number of accepted block HMC trajectories), schur_accepted (option 2: the
         number of updates whose block proposal was accepted AND kept by the Schur step, so that
         schur_accepted / block_accepted is the Schur acceptance of real moves; -1 in option 1),
-        block_dH_rms, n_updates (per replica), c_start, c_target."""
+        block_dH_rms, block_dH ((B, updates): the dH of every block trajectory), n_updates (per replica),
+        c_start, c_target."""
         force = self.force_schur_accept if force_accept is None else bool(force_accept)
         B, dev = U0.shape[0], U0.device
         solves0 = (self.schur.stats["solves"], self.block_term.stats["solves"])
@@ -362,6 +407,8 @@ class FermionOREX(FermionREX):
                "schur_accepted": count(moved) if self.option == 2 else torch.full((B,), -1, dtype=torch.long),
                "block_dH_rms": (torch.stack(state["dH"], 1).pow(2).mean(1).sqrt().cpu() if state["dH"]
                                 else nan.clone()),
+               "block_dH": (torch.stack(state["dH"], 1).to(torch.float64).cpu() if state["dH"]
+                            else torch.zeros(B, 0, dtype=torch.float64)),
                "n_updates": len(block_acc),
                "c_start": points[0], "c_target": points[-1]}
         return state["U"], rec
@@ -391,10 +438,25 @@ class FermionOREX(FermionREX):
             ham = BlockOnlyHamiltonian(self.blocks, self.block_term, gauge, self.block_gauge_substeps)
             return DDHMC(self.geometry, ham, self.block_tau, self.block_md_steps, translation=None,
                          integrator=self.block_integrator)
-        gauge = WilsonGaugeAction(self.qcd.beta, self.sub.geometry, bc_plaquette_weights(self._sub_defect, c, D))
+        weights = bc_plaquette_weights(self._sub_defect, c, D)
+        if "gauge_force" in self.md_kernels:
+            gauge = FusedWilsonGaugeAction(self.qcd.beta, self.sub.geometry, weights, target=self.md_target)
+        else:
+            gauge = WilsonGaugeAction(self.qcd.beta, self.sub.geometry, weights)
         ham = BlockOnlyHamiltonian(self.sub.masks, self.block_term, gauge, self.block_gauge_substeps)
         return SubLatticeBlockHMC(self.sub, ham, self.block_tau, self.block_md_steps, integrator=self.block_integrator,
+                                  md_target=self.md_target if "update" in self.md_kernels else None,
                                   profile=self.block_profile)
+
+    def _schur_lambda_solve(self, U, b, tol):
+        """D_Lambda^-1 b for the Schur refresh (b a half-lattice pair on Lambda) on the sub-lattice, with the
+        Schur term's solver and bookkeeping and the block term's operator class (`schur_lambda_sub`)."""
+        sub = self.sub
+        U_s = sub.gather_links(U)
+        op = self.block_term._half_lattice(U_s * sub.masks.link_mask(sub.masks.inblock_links, U_s))
+        op._low = None
+        y = self.schur._solve(op, (sub.half_to_sub(b[0], 0), sub.half_to_sub(b[1], 1)), tol)
+        return sub.sub_to_half(y[0], 0), sub.sub_to_half(y[1], 1)
 
     def update(self, U, c, state):
         """`updates_per_step` block-only updates at the couplings c ((B,)); option 2 adds the Schur

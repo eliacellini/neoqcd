@@ -210,6 +210,14 @@ class BlockSubLattice:
         self._half_full = [self._flat_sites.index_select(0, h) for h in halves]  # full flat site per sub half site
         self._half_lambda = [black.reshape(-1).index_select(0, h) for h in halves]  # bool: Lambda sites per half
         self._half_masks = {}
+        # half <-> half: the position in the full lattice's half array of each Lambda site of a sub half
+        full_halves = site_tables(g, device)["sites"]
+        position = torch.empty(V, dtype=torch.long, device=device)
+        for h in full_halves:
+            position[h] = torch.arange(h.numel(), device=device)
+        self._half_src = [position.index_select(0, f) for f in self._half_full]  # (V_s/2,), any value off Lambda
+        self._lambda_sub = [m.nonzero().squeeze(-1) for m in self._half_lambda]  # sub half index of Lambda sites
+        self._lambda_full = [s.index_select(0, i) for s, i in zip(self._half_src, self._lambda_sub)]
 
     # ---- geometry choices (methods, so that the tests can build mutants) -----------------------
     def _shift(self, mu):
@@ -300,15 +308,31 @@ class BlockSubLattice:
         g = self.full_geometry
         B = field.shape[0]
         out = field.reshape(B, g.volume, g.spin, g.N).index_select(1, self._half_full[parity])
-        key = (parity, str(out.device), out.real.dtype)
+        return out * self._lambda_mask(parity, out)
+
+    def _lambda_mask(self, parity, like):
+        key = (parity, str(like.device), like.real.dtype)
         m = self._half_masks.get(key)
         if m is None:
-            m = self._half_lambda[parity].to(device=out.device, dtype=out.real.dtype).view(1, -1, 1, 1)
+            m = self._half_lambda[parity].to(device=like.device, dtype=like.real.dtype).view(1, -1, 1, 1)
             self._half_masks[key] = m
-        return out * m
+        return m
 
     def lambda_even_half(self, eta):
         return self.lambda_half(eta, 0)
+
+    def half_to_sub(self, x, parity):
+        """A full-lattice half field of `parity` (B, V/2, S, N) -> the sub-lattice half of `parity`, its
+        Lambda sites (zero elsewhere)."""
+        out = x.index_select(1, self._half_src[parity])
+        return out * self._lambda_mask(parity, out)
+
+    def sub_to_half(self, x_sub, parity):
+        """A sub-lattice half field of `parity` -> the full-lattice half of `parity`: its Lambda sites,
+        zero elsewhere (a new tensor)."""
+        out = x_sub.new_zeros((x_sub.shape[0], self.full_geometry.volume // 2) + tuple(x_sub.shape[2:]))
+        out.index_copy_(1, self._lambda_full[parity], x_sub.index_select(1, self._lambda_sub[parity]))
+        return out
 
     def scatter_active(self, U, U_sub, accepted=None):
         """U with its active links replaced by those of U_sub (a new tensor); where `accepted` ((B,)
