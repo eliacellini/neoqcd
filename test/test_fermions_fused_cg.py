@@ -8,7 +8,7 @@ normal operator as four such hops against the full-lattice even-odd reference (W
 time signs; one iteration of every variant against the reference arithmetic; the 12-real check
 (SU(3) accepted, the time boundary phase as det = -1, Gaussian links refused and run in full);
 lean_cg and mixed_precision_cg with every variant against the torch iteration (same counts to one,
-the same double true residual); a sample's arithmetic independent of its batch-mates (bitwise, NaN
+the same double true residual); krylov.reliable_cg (--solver rucg) through every variant; a sample's arithmetic independent of its batch-mates (bitwise, NaN
 isolated); declines to the fallback; autograd refused; HMC trajectories and main_hmc --cg-kernel
 against the default step; and source mutations (third-row sign, time determinant, projector and
 reconstruction signs, beta, the fused residual update) that these comparisons must catch
@@ -41,6 +41,7 @@ from neoqcd.fermions._gauge import SUN_haar  # noqa: E402
 from neoqcd.fermions.dirac import WilsonDirac  # noqa: E402
 from neoqcd.fermions.fast import HalfLatticeWilson, lean_cg, mixed_precision_cg, to_half  # noqa: E402
 from neoqcd.fermions.fused import FusedHalfLatticeWilson  # noqa: E402
+from neoqcd.fermions.krylov import reliable_cg  # noqa: E402
 from neoqcd.fermions.lattice import Geometry  # noqa: E402
 
 G4s = Geometry(4, 4, 2, 3)  # 2^3 x 4, SU(3)
@@ -319,6 +320,26 @@ class _CGTests(_Target):
                 self.assertTrue(bool(i1["converged"].all()))
                 self.assertLess(r1.residual.max().item(), 1e-11)
                 self.assertLess(rel(r1.x, r0.x), 1e-10)
+
+    def test_reliable_cg_through_the_step(self):
+        """krylov.reliable_cg (main_hmc --solver rucg: complex64 iterations, complex128 reliable
+        updates) with every variant as its step: every complex64 iteration in the library, every
+        sample converged with its complex128 true residual within the tolerance, x as the double CG
+        solution to 200 tol (the bound of test_fermions_krylov)."""
+        op, b = self._system()
+        low = op.to(C64)
+        ref = lean_cg(op.normal, b, tol=1e-13, max_iter=4000)
+        for name in VARIANTS:
+            with self.subTest(variant=name):
+                info = {}
+                step = G.make_cg_step(name, self.device)
+                res = reliable_cg(op.normal, low.normal, b, tol=1e-10, max_iter=4000, info=info, step=step)
+                self.assertGreater(step.own_calls, 0)
+                self.assertEqual(step.own_calls, info["loop_iterations"])
+                self.assertEqual(step.uses_12_real_links(low), "12" in name)
+                self.assertTrue(bool(info["converged"].all()))
+                self.assertLessEqual(res.residual.max().item(), 1e-10 * (1 + 1e-6))
+                self.assertLess(rel(res.x, ref.x), 200 * 1e-10)
 
     def test_sample_independent_of_batch_mates(self):
         """Seven iterations of a batch (sample 1: other links, other kappa, a NaN in b) leave samples 0

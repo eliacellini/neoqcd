@@ -28,9 +28,12 @@ Sections (--sections, default all; results in <out>/results.json, rewritten afte
               per iteration (torch.profiler) and host synchronisations per iteration (sync debug mode);
   trajectory  seconds per trajectory of the production path (FusedMDHamiltonian, --md-kernels all,
               --force-guess zero --force-tol 1e-7 --precision mixed, tau 1, 10 x 4 omelyan) from the
-              configuration, for each CG kernel of --traj-variants: one warm-up trajectory, then
-              --traj-repeats timed ones, the whole sequence of variants repeated --traj-rounds times
-              (interleaved): mean, spread, CG loops and dH per trajectory.
+              configuration, for each cell of --traj-variants (a CG kernel, optionally with its own
+              force tolerance and solver: KERNEL[:FORCE_TOL[:SOLVER]], SOLVER cg or rucg): one warm-up
+              trajectory, then --traj-repeats timed ones, the whole sequence of cells repeated
+              --traj-rounds times (interleaved; both options take one value per lattice): mean,
+              spread, CG loops, acceptance and dH per trajectory, and |dH| differences and differing
+              accept decisions against the cell (step, same force tolerance, cg), else the first.
 Configurations: --config8 and --config16 (main_hmc checkpoints; the first B replicas, repeated for
 B larger than the stored batch); without them Gaussian links (hop timing only: the cost of the
 kernels does not depend on the values; 12-real links and the trajectories need SU(3) links).
@@ -380,32 +383,52 @@ def section_iteration(args, results):
     return {"rows": rows, "bandwidth_GBps": bw}
 
 
-def production(args, geo, cg_kernel):
+def parse_cell(args, cell):
+    """A --traj-variants cell KERNEL[:FORCE_TOL[:SOLVER]] -> (kernel, force_tol, solver); the force
+    tolerance defaults to --traj-force-tol, the solver to "cg" (main_hmc --solver: cg or rucg)."""
+    parts = cell.split(":")
+    if len(parts) > 3 or parts[0] not in VARIANTS[1:] or (len(parts) == 3 and parts[2] not in ("cg", "rucg")):
+        raise SystemExit(f"--traj-variants: bad cell {cell!r} (KERNEL[:FORCE_TOL[:SOLVER]], kernel in "
+                         f"{VARIANTS[1:]}, solver cg or rucg)")
+    tol = float(parts[1]) if len(parts) > 1 and parts[1] else args.traj_force_tol
+    return parts[0], tol, parts[2] if len(parts) == 3 else "cg"
+
+
+def production(args, geo, cell):
+    cg_kernel, force_tol, solver = parse_cell(args, cell)
     kw = {} if cg_kernel == "step" else {"cg_kernel": cg_kernel}
+    if solver != "cg":
+        kw["solver"] = solver
     ham = fused_hmc.FusedMDHamiltonian(
         args.beta, args.kappa, geo, n_gauge_substeps=4, md_kernels="all", md_target="cuda", md_strict=True,
         kernel="cuda", strict=True, link_layout="soa", solver_tol=1e-10, action_tol=1e-12, max_iter=5000,
         check_every=10, precision=args.traj_precision, inner_tol=1e-6, max_outer=30, on_unconverged="warn",
-        force_guess="zero", force_tol=args.traj_force_tol, **kw)
+        force_guess="zero", force_tol=force_tol, **kw)
     hmc = fused_hmc.FusedHMC(geo, ham, tau=1.0, n_steps=10, target=ham.md_hmc_target(), strict=True)
     return ham, hmc
 
 
+def per_lattice(values, i):
+    """One value of --traj-repeats / --traj-rounds for the i-th lattice (one value: every lattice)."""
+    return values[i] if len(values) > 1 else values[0]
+
+
 def section_trajectory(args, results):
     out = []
-    for L in args.traj_lattices:
+    for i, L in enumerate(args.traj_lattices):
         U0, geo, origin = links(args, L, args.traj_batch)
         if origin.get("gaussian"):
             log(f"  {L}^4: no configuration, skipped")
             continue
+        rounds, repeats = per_lattice(args.traj_rounds, i), per_lattice(args.traj_repeats, i)
         variants = {v: production(args, geo, v) for v in args.traj_variants}
         recs = {v: {"seconds": [], "loops": [], "dH": [], "acc": []} for v in variants}
-        for rnd in range(args.traj_rounds):
+        for rnd in range(rounds):
             for v, (ham, hmc) in variants.items():
                 gen = torch.Generator(device="cuda").manual_seed(args.seed)
                 U = U0.clone()
                 U, _, _, _ = hmc.trajectory(U, gen)  # warm-up (same start and seed every round)
-                for _ in range(args.traj_repeats):
+                for _ in range(repeats):
                     l0 = ham.fermion.stats["cg_loop_iterations"]
                     sync()
                     t0 = time.perf_counter()
@@ -414,25 +437,43 @@ def section_trajectory(args, results):
                     recs[v]["seconds"].append(time.perf_counter() - t0)
                     recs[v]["loops"].append(ham.fermion.stats["cg_loop_iterations"] - l0)
                     recs[v]["dH"].append(dH.tolist())
-                    recs[v]["acc"].append(acc.float().mean().item())
-                log(f"  {L}^4 B={args.traj_batch} round {rnd} {v:<8s} s/traj "
-                    + " ".join(f"{s:.3f}" for s in recs[v]["seconds"][-args.traj_repeats:])
+                    recs[v]["acc"].append([bool(a) for a in acc.tolist()])
+                log(f"  {L}^4 B={args.traj_batch} round {rnd} {v:<20s} s/traj "
+                    + " ".join(f"{s:.3f}" for s in recs[v]["seconds"][-repeats:])
                     + f"  loops {recs[v]['loops'][-1]}")
         base = None
+        rows = {}
         for v, rec in recs.items():
             s = rec["seconds"]
-            row = {"lattice": f"{L}^4", "batch": args.traj_batch, "variant": v, "origin": origin,
+            kernel, tol, solver = parse_cell(args, v)
+            dH = [d for traj in rec["dH"] for d in traj]
+            acc = [a for traj in rec["acc"] for a in traj]
+            steps = list(variants[v][0].fermion._cg_steps.values())
+            row = {"lattice": f"{L}^4", "batch": args.traj_batch, "variant": v, "cg_kernel": kernel,
+                   "force_tol": tol, "solver": solver, "origin": origin,
                    "seconds": s, "mean_s": statistics.mean(s), "std_s": statistics.pstdev(s), "min_s": min(s),
                    "max_s": max(s), "n": len(s), "loops_mean": statistics.mean(rec["loops"]), "dH": rec["dH"],
-                   "acceptance": rec["acc"]}
+                   "accepted": rec["acc"], "acceptance": sum(acc) / len(acc),
+                   "rms_dH": (sum(d * d for d in dH) / len(dH)) ** 0.5,
+                   "kernel_own_calls": sum(getattr(st, "own_calls", st.calls) for st in steps)}
             if base is None:
                 base = row
-            row["speedup_vs_first"] = base["mean_s"] / row["mean_s"]
-            row["max_dH_diff_vs_first"] = max(abs(a - b) for la, lb in zip(rec["dH"], base["dH"]) for a, b in zip(la, lb))
+            # the reference at equal tolerance: the default kernel and solver at this force tolerance
+            ref = next((r for r in rows.values() if r["cg_kernel"] == "step" and r["solver"] == "cg"
+                        and r["force_tol"] == tol), base)
+            pairs = [(a, b) for ta, tb in zip(rec["dH"], ref["dH"]) for a, b in zip(ta, tb)]
+            flips = [a != b for ta, tb in zip(rec["acc"], ref["accepted"]) for a, b in zip(ta, tb)]
+            row.update(speedup_vs_first=base["mean_s"] / row["mean_s"], reference=ref["variant"],
+                       max_dH_diff_vs_ref=max(abs(a - b) for a, b in pairs),
+                       median_dH_diff_vs_ref=statistics.median(abs(a - b) for a, b in pairs),
+                       decisions_differing_vs_ref=sum(flips), decisions=len(flips))
+            rows[v] = row
             out.append(row)
-            log(f"  {L}^4 {v:<8s} {row['mean_s']:.3f} +- {row['std_s']:.3f} s/traj (min {row['min_s']:.3f}, max "
+            log(f"  {L}^4 {v:<20s} {row['mean_s']:.3f} +- {row['std_s']:.3f} s/traj (min {row['min_s']:.3f}, max "
                 f"{row['max_s']:.3f}, n {row['n']})  x{row['speedup_vs_first']:.3f}  loops {row['loops_mean']:.0f}"
-                f"  max|dH - dH(first)| {row['max_dH_diff_vs_first']:.1e}")
+                f"  acc {row['acceptance']:.3f} rms dH {row['rms_dH']:.3f}  vs {ref['variant']}: |ddH| max "
+                f"{row['max_dH_diff_vs_ref']:.1e} median {row['median_dH_diff_vs_ref']:.1e}, decisions differing "
+                f"{row['decisions_differing_vs_ref']}/{row['decisions']}  kernel calls {row['kernel_own_calls']}")
         del variants
         torch.cuda.empty_cache()
     return {"rows": out}
@@ -456,9 +497,10 @@ def build_parser():
     p.add_argument("--seed", type=int, default=2026)
     p.add_argument("--traj-lattices", nargs="+", type=int, default=[8, 16])
     p.add_argument("--traj-batch", type=int, default=16)
-    p.add_argument("--traj-variants", nargs="+", default=["step"])
-    p.add_argument("--traj-repeats", type=int, default=3)
-    p.add_argument("--traj-rounds", type=int, default=2)
+    p.add_argument("--traj-variants", nargs="+", default=["step"],
+                   help="cells KERNEL[:FORCE_TOL[:SOLVER]], e.g. step iter12_c3:1e-5:rucg")
+    p.add_argument("--traj-repeats", nargs="+", type=int, default=[3], help="one value, or one per --traj-lattices")
+    p.add_argument("--traj-rounds", nargs="+", type=int, default=[2], help="one value, or one per --traj-lattices")
     p.add_argument("--traj-precision", default="mixed", choices=["double", "mixed"])
     p.add_argument("--traj-force-tol", type=float, default=1e-7)
     return p
