@@ -1,0 +1,86 @@
+# TODO, fermions branch
+
+The single list of open points of the fermion work. A point that is closed is removed from this
+file (its history stays in `fermions_plan.md`, its numbers in `doc/fermions.md`). Limits of the
+code that are not planned work stay in `doc/fermions.md` section 6. Pure gauge has its own
+`TODO.md`.
+
+Last update: 6 December 2026.
+
+## 1. O-REX and NEO-REX with fermions (the current line of work)
+
+Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then NEO-REX.
+
+- [ ] **Optimise an O-REX attempt** (in progress, branch `wip/oblk`). The block-only updates apply
+  the whole-lattice operator with masks: at 16^4 with a 10^4 block they are 4.0 of the 4.2 s of an
+  attempt. To do: the block operator on a sub-lattice with Dirichlet boundaries; the solver
+  options of `doc/fermions_solver_profile.md` 9.10 on the block and Schur solves; gauge force on
+  the block only; whatever else the profile shows above 5%. All opt-in. (doc 5j)
+- [ ] **Scaling in n_step and L_d.** Swap acceptance and work (mean, variance) against K at
+  L_d = 2, 3, 4, at 8^4 and 16^4, options 1 and 2, with real statistics (the pilots have K = 1, 4,
+  8 at 8^4 and K = 4 at 16^4, errors of 3-4% on the acceptance). The block side is L_d + 2 margin:
+  at 16^4, L_d = 4 fits at margin 3 (10^4) and is 32% of the volume at margin 4 (12^4). Decide
+  the margin per L_d from the Schur noise before launching the grid.
+- [ ] **NEO-REX.** Flows on the core of the block in place of the updates, trained with PG only.
+  Not implemented. The work gets Delta S_g - ln J, the change of ln |det D_Lambda|^2 and the
+  Schur treatment of the option in use. (`orex_neorex_fermions_plan.md`)
+- [ ] **The margin as a cost.** It only reduces the variance of the Schur term (a factor 6-13 per
+  layer) and is set by the quark mass, not by the volume. Open: how it grows towards lighter
+  quarks (expected about 1/m_pi, untested); ways to need less of it (a better estimator of the
+  Schur ratio). (notes for Roberto, "Open points")
+- [ ] **Option 3** (Schur force, about 16 solves per update): not implemented, not planned unless
+  options 1 and 2 fail.
+- [ ] **Comparison in C x tau_int(Q^2).** Not possible at our volumes (no topology to see); the
+  proof of principle compares acceptance, work and solves at equal n_step. To revisit if larger
+  lattices come.
+- [ ] **Two items of the Schur measurement that are not understood** (doc 5h): Var W_Schur falls
+  with n_step at 16^4 with the 6^4 block at margin 3 (0.069 to 0.034, 3.5 sigma) and not at 8^4;
+  the first-update acceptance of option 2 differs between n_step values by up to 3 quoted errors.
+- [ ] **Notes for Roberto** (`doc/fermions_orex_block_update_notes.pdf`): to be re-read by the
+  user and sent by the user. Section "Open points", item 1 ("No driver results") predates the
+  driver and is to be updated with the pilot numbers.
+
+## 2. Ensembles and observables
+
+- [ ] **16^4 ensemble** (`ferm_runs/orex16_e`, 16 chains, 301 trajectories from a replicated 8^4):
+  thermalised in the plaquette, but tr S(y;y) moves by 2.6 sigma between trajectories 175 and
+  301, and there is no history of the topological charge. Extend it before quoting numbers.
+- [ ] **Pion mass at 16^4:** no plateau (a m_pi <= 0.72); needs a longer time extent or smeared
+  sources if a number is wanted. (doc 5i)
+- [ ] **Scale setting:** t0 not measured; the beta interval 5.45 to 5.6 of the plan depends on it.
+
+## 3. Solver and speed
+
+- [ ] **Defaults.** `--cg-kernel iter12_c3 --force-tol 1e-5 --solver rucg` give 1.56x (8^4) and
+  1.60x (16^4) with identical accept decisions. Decide whether they become the defaults.
+- [ ] **Fused staggered operator; clover on the fast path; RHMC with the fused kernels.** None
+  exists; staggered and clover run on the reference path only.
+- [ ] **Hasenbusch** on 4^4/8^4 (choice of kappa', layout), not wired into the drivers.
+- [ ] **Fast path in the SNF driver** on GPU: not run.
+
+## 4. Validation reserves
+
+- [ ] **RHMC at am = 0.05:** -2.35 sigma against the exact HMC at 4^4 (0.46454(16) against
+  0.46497(8)); review and exact dense tests find no fault. About 8 four-GPU debug jobs would
+  settle it at 4 sigma. Not planned. (doc 5g, section 6)
+- [ ] **Distributed REX on GPU:** `FermionREXTarget` is tested on Gloo/CPU only.
+
+## 5. Decisions for the user
+
+- [ ] **`Defect.protocol_patch_mask(0)` in pure gauge** holds 68 of the 104 c-dependent links,
+  against its docstring; likely an off-by-one in the time slice (the box takes t_d and t_d+1, the
+  c-dependent spatial links sit on t_d-1 and t_d). Efficiency of pure-gauge O-REX at h = 0 only,
+  not exactness. Not verified by a run, not edited (pure-gauge code).
+- [ ] **Teardown hang of the distributed drivers** (torch 2.0, Gloo backend freed with the GIL
+  held): fixed in the fermion drivers; the pure-gauge distributed drivers have the same closing
+  sequence on CPU/Gloo. Whether to port the fix is the user's call.
+- [ ] **Merge of `fermions` into `main`:** when, and in which pieces.
+- [ ] **N_f = 2+1**, clover in production (which c_sw), the 12^3 x 24 kappa = 0.156 check, the 2D
+  Schwinger test bed, Grid reference runs: open questions of the plan, none started.
+
+## 6. Housekeeping
+
+- [ ] **Code clean-up** lists of 14 and 20 November (`fermions_plan.md`).
+- [ ] **O(V) swap table** (`swap_action_difference`): restrict to the defect halo.
+- [ ] Local `wip/*` branches and scratch worktrees of the session of 5-6 December: all integrated,
+  to be removed with the user's yes.
