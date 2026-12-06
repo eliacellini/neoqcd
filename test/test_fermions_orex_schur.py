@@ -179,6 +179,7 @@ class MeasurementScriptTest(unittest.TestCase):
 
 class NoiseVectorScanTest(unittest.TestCase):
 
+    #  [' .]   two fields per estimate, then four, then eight
     def test_groups_and_values(self):
         self.assertEqual(MEAS.scan_groups(8), [1, 2, 4, 8])
         self.assertEqual(MEAS.scan_groups(12), [1, 2, 4])

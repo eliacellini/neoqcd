@@ -380,6 +380,7 @@ def noise_vector_scan(Ws, Wg):
     W_Schur over the group (whose exponential is a biased weight)."""
     n_c, J, K = Ws.shape
     out = {}
+    #  ['·.]   m noise fields per estimate, disjoint groups
     for m in scan_groups(K):
         groups = Ws[:, :, :(K // m) * m].reshape(n_c, J, K // m, m)
         Wm = -log_mean_exp(-groups, axis=3)

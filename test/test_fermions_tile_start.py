@@ -161,6 +161,7 @@ class MaxMinutesTest(unittest.TestCase):
             _, meta, _ = load_state(out / "checkpoint")
             self.assertEqual(meta["trajectory"], 1)
             self.assertTrue((out / "observables.npz").exists())
+            #  ><(((('>   back upstream: the resumed run picks up where the clock stopped it
             HMC.main(self.LATTICE + start + ["--n-traj", "2", "--resume", "--out", str(out)])
             run = json.loads((out / "run_meta.json").read_text())
             self.assertEqual(run["trajectories_done"], 2)

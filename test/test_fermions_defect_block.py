@@ -403,6 +403,7 @@ class LambdaOnlyHeatBathTest(unittest.TestCase):
         self.assertGreater(dS_lam.abs().max().item(), 1e-3)
         self.assertLess((dS_full - dS_lam).abs().max().item(), 1e-8)
         self.assertLessEqual(lam.stats["cg_iterations"], full.stats["cg_iterations"])
+        #  \o/   same forces, fewer iterations
 
     def test_fused_loop_kernel(self):
         fast, fused = self.make(FastLambdaTwoFlavour), self.make(FusedLambdaTwoFlavour, kernel="loop")

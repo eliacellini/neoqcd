@@ -371,6 +371,10 @@ class LambdaOnlyHeatBath:
         op = self.operator(U)
         eta = torch.randn(self.geometry.wilson_shape(U.shape[0]), generator=generator, dtype=U.dtype, device=U.device)
         eta = to_half(eta, self.geometry)
+        #   ,_,
+        #  (O,O)   eta lives on Lambda; the rest of the lattice stays dark
+        #  (   )
+        #  -"-"-
         eta = eta * self._lambda_mask(eta)
         self._phi_h = op.apply_dagger(eta)
         self._X_h = None
