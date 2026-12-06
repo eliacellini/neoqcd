@@ -426,7 +426,7 @@ class _CGTests(_Target):
     def test_trajectory_matches_the_default_step(self):
         """FusedMDHamiltonian with every cg_kernel against the default ("step"), double and mixed
         precision, from the same links and seed: dH within 1e-8, the same accept decisions, links
-        within 1e-10; the variant ran its iterations itself."""
+        within 1e-10; the variant ran iterations itself, with 12-real links where asked."""
         geo, B = G4s, 2
         for precision in ("double", "mixed"):
             out = {}
@@ -449,7 +449,10 @@ class _CGTests(_Target):
                     self.assertIsInstance(step, G.FusedCGIteration)
                     self.assertGreater(step.own_calls, 0)
                     self.assertEqual(step.full_link_operators, 0)
-                    self.assertEqual(term.cg_kernel_used, self.target)
+                    self.assertEqual(step._op_state[3].layout, 2 if "12" in name else 1)  # the last operator's links
+                    # the path of the last solve, as the default step reports it (its last solve may
+                    # need no iteration, then both say "torch")
+                    self.assertEqual(term.cg_kernel_used, out["step"][3].cg_kernel_used)
         with self.assertRaises(ValueError):
             M.FusedMDHamiltonian(5.6, 0.13, geo, md_kernels="fermion_force", md_target=self.target,
                                  kernel=self.target, cg_kernel="fused")  # needs the cg component
