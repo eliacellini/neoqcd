@@ -219,6 +219,7 @@ from neoqcd.fermions.fast import (  # noqa: E402
 from neoqcd.fermions.fast_terms import FastHasenbuschHamiltonian, FastStaggeredHamiltonian  # noqa: E402
 from neoqcd.fermions import fused as fused_mod  # noqa: E402
 from neoqcd.fermions import fused_hmc as fused_hmc_mod  # noqa: E402
+from neoqcd.fermions.fused_cg import CG_KERNELS  # noqa: E402
 from neoqcd.fermions.fused_hasenbusch import FusedMDHasenbuschHamiltonian  # noqa: E402
 from neoqcd.fermions.ddhmc import DDHMC, BlockDecomposition, DDHMCHamiltonian  # noqa: E402
 from neoqcd.fermions.fast_ddhmc import FastDDHMCHamiltonian  # noqa: E402
@@ -328,6 +329,9 @@ def parse_args(argv=None) -> argparse.Namespace:
                         "(neoqcd.fermions.fused_hmc): none (default), all, or a comma list of "
                         f"{', '.join(fused_hmc_mod.MD_COMPONENTS)}. With --fermions staggered (no --kernel): "
                         f"{', '.join(fused_hmc_mod.GAUGE_MD_COMPONENTS)} (= all), on the device's target.")
+    p.add_argument("--cg-kernel", choices=CG_KERNELS, default=None,
+                   help="With --md-kernels including cg (plain Wilson): step (default) = FusedCGStep; iter, fused, "
+                        "iter12, fused12, ... = one library call per CG iteration (neoqcd.fermions.fused_cg).")
     p.add_argument("--check-every", type=int, default=None,
                    help="With --fast: host convergence check of the CG every k iterations (default 10).")
     p.add_argument("--inner-tol", type=float, default=None,
@@ -587,6 +591,9 @@ def validate_args(args):
         if args.dd_blocks is not None:
             raise SystemExit("--md-kernels does not support DD-HMC (--dd-blocks)")
     args.md_kernels = list(md)
+    args.cg_kernel = None if getattr(args, "cg_kernel", None) == "step" else getattr(args, "cg_kernel", None)
+    if args.cg_kernel is not None and ("cg" not in md or args.fermions != "wilson" or args.kappa_heavy is not None):
+        raise SystemExit("--cg-kernel needs --md-kernels with cg, plain Wilson fermions (no --kappa-heavy)")
     if args.on_unconverged is not None and not (args.fermions == "wilson" or (args.fermions == "staggered" and args.fast)):
         raise SystemExit("--on-unconverged is for --fermions wilson, or staggered with --fast")
     args.colour_product = "auto" if args.colour_product is None else args.colour_product
@@ -856,6 +863,7 @@ def physics_key(args):
         "hasenbusch_layout": args.hasenbusch_layout,
         "kernel": args.kernel, "link_layout": args.link_layout,
         "md_kernels": list(args.md_kernels),
+        "cg_kernel": getattr(args, "cg_kernel", None),
         "solver": solver_key(vars(args)),
         "solves": None if args.fermions == "none" else solve_key(vars(args)),
         "dd": dd_key(args),
@@ -1180,6 +1188,7 @@ def build_hamiltonian(args, geometry, device=None, md_target=None):
             kernel=args.kernel, link_layout=args.link_layout, strict=args.kernel in ("cuda", "cpu"),
             precision=args.precision, check_every=args.check_every, colour_product=args.colour_product,
             inner_tol=args.inner_tol, max_outer=args.max_outer, on_unconverged=args.on_unconverged,
+            **({"cg_kernel": args.cg_kernel} if getattr(args, "cg_kernel", None) else {}),
             **force_solve_kwargs(args), **kw)
         return ham, ham.fermion
     if args.fermions == "wilson" and args.fast and args.kernel != "off":
@@ -1419,6 +1428,7 @@ def main(argv=None):
         start_origin = meta.get("extra", {}).get("start_origin")
         stored["kernel"] = meta.get("extra", {}).get("kernel", "off")  # older checkpoints: --kernel off
         stored["md_kernels"] = list(meta.get("extra", {}).get("md_kernels", []))  # older checkpoints: none
+        stored["cg_kernel"] = meta.get("extra", {}).get("cg_kernel")  # older checkpoints and default: None (step)
         stored["solver"], solver_source = stored_solver_key(meta.get("extra", {}), meta_path)
         stored["solves"], solves_source = stored_solves_key(meta, meta_path)
         differences = resume_key_differences(stored, physics_key(args))
@@ -1555,6 +1565,8 @@ def main(argv=None):
                  "solves": None if args.fermions == "none" else solve_key(vars(args))}
         if args.md_kernels:  # runs without --md-kernels keep the checkpoint they always had
             extra["md_kernels"] = list(args.md_kernels)
+        if getattr(args, "cg_kernel", None):  # runs without --cg-kernel keep the checkpoint they always had
+            extra["cg_kernel"] = args.cg_kernel
         if args.csw:  # c_sw = 0 runs keep the checkpoint they always had
             extra["csw"] = float(args.csw)
         if args.kernel != "off" or args.md_kernels:  # what "auto" (or the device) resolved to: compared on --resume

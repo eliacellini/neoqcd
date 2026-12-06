@@ -1515,13 +1515,22 @@ class FusedForceTwoFlavourWilson(FusedTwoFlavourWilson):
     solve), W = H_oe X, Y = X - kappa^2 H_eo W (the axpy fused into the compiled hop), Z = (H^dag)_oe Y,
     with `HalfLatticeWilson.hopping_derivative` and the factor 2 kappa^2 replaced by one kernel pass
     (`fermion_force`). `force_kick(U, P, c)` is P - c F(U) with the kick in the same pass.
-    Extra args `md_target` ("cuda", "cpu" or None: the parent's torch force) and `md_strict`; the
-    rest as the parent (kernel, link_layout, strict, solver settings). The path of the last force
+    Extra args `md_target` ("cuda", "cpu" or None: the parent's torch force) and `md_strict`;
+    `cg_target` (the "cg" component: FusedCGStep) and `cg_kernel` ("step", the default: FusedCGStep;
+    any other value of `fused_cg.CG_KERNELS`: the whole iteration in one call, `fused_cg`, with
+    FusedCGStep as its fallback; needs `cg_target`); the rest as the parent (kernel, link_layout,
+    strict, solver settings). The path of the last force
     is `force_kernel_used` ("cuda", "cpu" or "torch"); `last_kick_fused` says whether the last
     `force_kick` ran the kick in the kernel.
     """
 
-    def __init__(self, kappa, geometry, md_target=None, md_strict=False, cg_target=None, **kwargs):
+    def __init__(self, kappa, geometry, md_target=None, md_strict=False, cg_target=None, cg_kernel="step", **kwargs):
+        from neoqcd.fermions.fused_cg import CG_KERNELS
+        if cg_kernel not in CG_KERNELS:
+            raise ValueError(f"cg_kernel must be one of {CG_KERNELS}, got {cg_kernel!r}")
+        if cg_kernel != "step" and cg_target is None:
+            raise ValueError(f"cg_kernel {cg_kernel!r} needs the cg component (cg_target)")
+        self.cg_kernel = cg_kernel
         self._force_choice = _KernelChoice(md_target, md_strict, "fermion force")
         self._cg_choice = _KernelChoice(cg_target, md_strict, "CG linear algebra")
         self._cg_steps = {}
@@ -1548,7 +1557,10 @@ class FusedForceTwoFlavourWilson(FusedTwoFlavourWilson):
             if backend is not None:
                 key = str(op.device)
                 if key not in self._cg_steps:
-                    self._cg_steps[key] = FusedCGStep(backend, op.device)
+                    step = FusedCGStep(backend, op.device)
+                    if self.cg_kernel != "step":  # one call per iteration (fused_cg), FusedCGStep as its fallback
+                        step = self._cg_iteration(op.device, step)
+                    self._cg_steps[key] = step
                 step = self._cg_steps[key]
         calls = step.calls if step is not None else 0
         self._cg_step = step
@@ -1558,6 +1570,18 @@ class FusedForceTwoFlavourWilson(FusedTwoFlavourWilson):
             self._cg_step = None
             ran = step is not None and step.calls > calls
             self._cg_choice.last_used = self._cg_choice.target if ran else "torch"
+
+    def _cg_iteration(self, device, fallback):
+        """The `fused_cg.FusedCGIteration` of `cg_kernel` on `device` with `fallback` (FusedCGStep);
+        the fallback alone, with one RuntimeWarning, if the CG library is unavailable (strict: raise)."""
+        from neoqcd.fermions import fused_cg
+        try:
+            return fused_cg.make_cg_step(self.cg_kernel, device, fallback=fallback)
+        except _fused.BackendUnavailable as exc:
+            if self._cg_choice.strict:
+                raise
+            _fused._warn_once(f"neoqcd fused CG kernel {self.cg_kernel!r} unavailable ({exc}); using FusedCGStep")
+            return fallback
 
     @property
     def force_kernel_used(self):
