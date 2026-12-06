@@ -103,7 +103,6 @@ CG_KERNEL_SOURCE = r"""
 #endif
 
 #define CG_THREADS 128
-#define CG_WARPS (CG_THREADS / 32)
 #define CG_MAX_TERMS 8
 #define CG_MAX_HALF 2
 
@@ -343,17 +342,8 @@ CG_HD double cg_la_element(const CgIterArgs& a, int64_t b, int64_t e) {
     return 0;
 }
 
-// ---- launches: CUDA kernels with fixed-order reductions, or host loops over the same indices -------
-// The hop and linear-algebra kernels leave one partial sum per warp (CG_WARPS per block; no shared
-// memory in the hop kernels, whose neighbour gathers rely on the L1 cache); cg_reduce_kernel adds a
-// sample's partials in a fixed order.
+// ---- launches: CUDA kernels with a fixed-order block reduction, or host loops over the same indices --
 #ifdef __CUDACC__
-// fixed-order shuffle sum over the warp; lane 0 stores it (every lane of the warp must call it)
-static __device__ __forceinline__ void cg_warp_partial(double part, double* dst) {
-    for (int off = 16; off > 0; off >>= 1) part += __shfl_down_sync(0xffffffffu, part, off);
-    if ((threadIdx.x & 31) == 0) *dst = part;
-}
-
 // fixed-order tree sum of one value per thread of the block into *dst (every thread must call it)
 static __device__ __forceinline__ void cg_block_sum(double part, double* dst) {
     __shared__ double sh[CG_THREADS];
@@ -372,7 +362,7 @@ __global__ void cg_hop_kernel(const CG_GRID_CONSTANT CgHopArgs a, int64_t per_sa
     const int64_t tid = (int64_t)blockIdx.x * CG_THREADS + threadIdx.x;
     double part = 0;
     if (tid < per_sample) part = cg_hop_thread<T, D, N, LAYOUT, CPT, EPI>(a, b, tid);
-    if (EPI != 0) cg_warp_partial(part, a.partials + b * a.nblk + blockIdx.x * CG_WARPS + (threadIdx.x >> 5));
+    if (EPI != 0) cg_block_sum(part, a.partials + b * a.nblk + blockIdx.x);
 }
 
 template <typename T, int OP>
@@ -381,7 +371,7 @@ __global__ void cg_la_kernel(const CG_GRID_CONSTANT CgIterArgs a) {
     const int64_t e = (int64_t)blockIdx.x * CG_THREADS + threadIdx.x;
     double part = 0;
     if (e < a.n) part = cg_la_element<T, OP>(a, b, e);
-    if (OP <= 1) cg_warp_partial(part, a.partials + b * a.nblk + blockIdx.x * CG_WARPS + (threadIdx.x >> 5));
+    if (OP <= 1) cg_block_sum(part, a.partials + b * a.nblk + blockIdx.x);
 }
 
 __global__ void cg_reduce_kernel(const double* partials, double* sums, int64_t stride, int64_t count) {
@@ -419,13 +409,13 @@ template <typename T, int D, int N, int LAYOUT, int CPT, int EPI>
 static int cg_hop_launch(const CgHopArgs& a, void* stream) {
     (void)stream;
     const int64_t per_sample = a.half_volume * (N / CPT);
-    const int64_t nwarp = (per_sample + CG_THREADS - 1) / CG_THREADS * CG_WARPS;
+    const int64_t nblk = (per_sample + CG_THREADS - 1) / CG_THREADS;
     for (int64_t b = 0; b < a.batch; ++b)
-        for (int64_t w = 0; w < nwarp; ++w) {
+        for (int64_t blk = 0; blk < nblk; ++blk) {
             double s = 0;
-            for (int64_t t = w * 32; t < (w + 1) * 32 && t < per_sample; ++t)
+            for (int64_t t = blk * CG_THREADS; t < (blk + 1) * CG_THREADS && t < per_sample; ++t)
                 s += cg_hop_thread<T, D, N, LAYOUT, CPT, EPI>(a, b, t);
-            if (EPI != 0) a.partials[b * a.nblk + w] = s;
+            if (EPI != 0) a.partials[b * a.nblk + blk] = s;
         }
     return 0;
 }
@@ -433,12 +423,12 @@ static int cg_hop_launch(const CgHopArgs& a, void* stream) {
 template <typename T, int OP>
 static int cg_la_launch(const CgIterArgs& a, void* stream) {
     (void)stream;
-    const int64_t nwarp = (a.n + CG_THREADS - 1) / CG_THREADS * CG_WARPS;
+    const int64_t nblk = (a.n + CG_THREADS - 1) / CG_THREADS;
     for (int64_t b = 0; b < a.batch; ++b)
-        for (int64_t w = 0; w < nwarp; ++w) {
+        for (int64_t blk = 0; blk < nblk; ++blk) {
             double s = 0;
-            for (int64_t e = w * 32; e < (w + 1) * 32 && e < a.n; ++e) s += cg_la_element<T, OP>(a, b, e);
-            if (OP <= 1) a.partials[b * a.nblk + w] = s;
+            for (int64_t e = blk * CG_THREADS; e < (blk + 1) * CG_THREADS && e < a.n; ++e) s += cg_la_element<T, OP>(a, b, e);
+            if (OP <= 1) a.partials[b * a.nblk + blk] = s;
         }
     return 0;
 }
@@ -469,9 +459,8 @@ static int cg_iteration_t(const CgIterArgs& a, void* stream) {
     h.nblk = a.nblk;
     h.D = a.D; h.N = a.N; h.dtype = a.dtype; h.layout = a.layout; h.cpt = a.cpt; h.device = a.device;
     h.partials = a.partials;
-    // partial sums (one per warp) per sample of a hop and of a linear-algebra pass
-    const int64_t count = (a.half_volume * (N / CPT) + CG_THREADS - 1) / CG_THREADS * CG_WARPS;
-    const int64_t count_la = (a.n + CG_THREADS - 1) / CG_THREADS * CG_WARPS;
+    const int64_t count = (a.half_volume * (N / CPT) + CG_THREADS - 1) / CG_THREADS;  // hop blocks per sample
+    const int64_t count_la = (a.n + CG_THREADS - 1) / CG_THREADS;
     int err;
     // w = H_oe p
     h.out = a.w; h.psi = a.p; h.links = a.links1; h.sign = a.sign1; h.nbr = a.nbr1; h.spin = a.spin[0];
@@ -868,7 +857,7 @@ class FusedCGIteration:
         scale = _fused._raw(op._scale_neg_k2)
         if scale.shape[0] not in (1, B):
             raise ValueError(f"kappa of shape {tuple(scale.shape)} for batch {B}")
-        nblk = max(-(-(V2 * (N // cpt)) // _THREADS), -(-n // _THREADS)) * (_THREADS // 32)  # partials: one per warp
+        nblk = max(-(-(V2 * (N // cpt)) // _THREADS), -(-n // _THREADS))
         scratch = self._scratch_for(x, nblk)
         a = _IterArgs()
         a.w, a.y = scratch["w"].data_ptr(), scratch["y"].data_ptr()
