@@ -142,8 +142,10 @@ for name in sys.argv[2:]:
     for K, pairs in s.get("pairs", {}).items():
         c = s["cost"].get(K, {})
         print(f"    K {K}: {c.get('steps')} steps, {c.get('protocol_seconds_per_attempt', 0):.3f} s protocol/attempt, "
-              f"{c.get('schur_solves_per_attempt', 0):.2f} Schur solves/attempt, {c.get('block_solves_per_attempt', 0):.1f} "
-              f"block solves/attempt, {c.get('seconds_per_step', 0):.2f} s/step")
+              f"per attempt: {c.get('schur_replica_solves_per_attempt', 0):.2f} Schur and "
+              f"{c.get('block_replica_solves_per_attempt', 0):.1f} block solves (per replica), "
+              f"{c.get('schur_cg_iter_per_attempt', 0):.0f} / {c.get('block_cg_iter_per_attempt', 0):.0f} CG iterations "
+              f"(batched); {c.get('seconds_per_step', 0):.2f} s/step, HMC {c.get('hmc_seconds_per_step', 0):.2f} s/step")
         for k, e in pairs.items():
             g = e.get("acceptance_gamma") or {}
             print(f"      pair {k}: acc {e['acceptance']:.3f} +- {e['acceptance_error_chains']:.3f} (chains) "

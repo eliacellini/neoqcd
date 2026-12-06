@@ -80,7 +80,8 @@ __all__ = ["FermionOREX", "BlockOnlyHamiltonian", "protocol_points", "STREAM_PRO
 
 STREAM_PROTOCOL, STREAM_SCHUR = 3, 4  # stream tags of `rex.derived_seed` (rex.py uses 0, 1, 2)
 OPTIONS = (1, 2)
-_COST_KEYS = ("protocols", "updates", "block_seconds", "schur_seconds", "protocol_seconds")
+_COST_KEYS = ("protocols", "updates", "schur_replica_solves", "block_replica_solves", "block_seconds", "schur_seconds",
+              "protocol_seconds")
 
 
 def protocol_points(start, target, n_step):
@@ -137,8 +138,9 @@ class FermionOREX(FermionREX):
 
     Per step: `step(generator, n_step=None)` (n_step overrides the cycle, e.g. 1 for plain REX steps)
     returns the stats of `FermionREX.step` plus "n_step" and "orex" (one record per round:
-    numpy arrays per protocol replica, see `orex_round`). `cost` accumulates protocol counts and
-    seconds; the solve counters are `block_term.stats` and `schur.stats`. `force_schur_accept`
+    numpy arrays per protocol replica, see `orex_round`). `cost` accumulates protocol counts,
+    seconds and the solves per replica (schur_replica_solves, block_replica_solves: batched solves
+    times the batch); the batched counters are `block_term.stats` and `schur.stats`. `force_schur_accept`
     (tests) makes option 2 accept every block proposal.
     """
 
@@ -185,7 +187,7 @@ class FermionOREX(FermionREX):
         self._seeds = (derived_seed(2026, STREAM_PROTOCOL) if protocol_seed is None else int(protocol_seed),
                        derived_seed(2026, STREAM_SCHUR) if schur_seed is None else int(schur_seed))
         self.force_schur_accept = False
-        self.cost = {k: 0 if k in ("protocols", "updates") else 0.0 for k in _COST_KEYS}
+        self.cost = {k: 0.0 if k.endswith("seconds") else 0 for k in _COST_KEYS}
         self._step_n = None
         self._records = []
 
@@ -300,6 +302,7 @@ class FermionOREX(FermionREX):
         block_dH_rms, n_updates (per replica), c_start, c_target."""
         force = self.force_schur_accept if force_accept is None else bool(force_accept)
         B, dev = U0.shape[0], U0.device
+        solves0 = (self.schur.stats["solves"], self.block_term.stats["solves"])
         self._generators(dev)
         _sync(dev)
         t0 = time.perf_counter()
@@ -318,6 +321,9 @@ class FermionOREX(FermionREX):
         _sync(dev)
         self.cost["protocol_seconds"] += time.perf_counter() - t0
         self.cost["protocols"] += B
+        # the term counters count batched solves; per replica, each is B solves
+        self.cost["schur_replica_solves"] += B * (self.schur.stats["solves"] - solves0[0])
+        self.cost["block_replica_solves"] += B * (self.block_term.stats["solves"] - solves0[1])
         nan = torch.full((B,), float("nan"), dtype=torch.float64)
 
         def count(xs):

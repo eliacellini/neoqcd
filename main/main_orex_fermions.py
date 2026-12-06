@@ -23,7 +23,8 @@ Outputs (--out, default output/orex_fermions/<auto name>):
                        iterations of the trajectories (hmc_*), of the Schur term (schur_*: refresh =
                        two solves of D_bl, action = one full solve; all of full-lattice size) and of the
                        block pseudofermion (block_*: on Lambda only), protocol replicas and updates,
-                       seconds (wall, protocol, block updates, Schur solves);
+                       seconds (wall, protocol, block updates, Schur solves); the *_solves and *_cg_iter
+                       columns count batched solves, *_replica_solves multiply them by the batch;
     attempts.npz       one entry per protocol replica of every swap round: step, therm, n_step, parity,
                        pair k, chain, up (rung k -> k + 1), c_start, c_target, work, gauge, schur,
                        schur_S0 (eta^dag eta), block_accepted, schur_accepted (option 2), n_updates,
@@ -67,7 +68,7 @@ from neoqcd.fermions.rex import STREAM_GLOBAL, STREAM_RUN, STREAM_SWAP, derived_
 
 STEP_FIELDS = ("step", "therm", "n_step", "swap_accepted", "swap_proposed", "hmc_acceptance", "hmc_solves",
                "hmc_cg_iter", "schur_solves", "schur_cg_iter", "block_solves", "block_cg_iter", "protocol_replicas",
-               "updates", "wall_s", "protocol_s", "block_s", "schur_s")
+               "updates", "wall_s", "protocol_s", "block_s", "schur_s", "schur_replica_solves", "block_replica_solves")
 ATTEMPT_KEYS = ("step", "therm", "n_step", "parity", "pair", "chain", "up", "c_start", "c_target", "work", "gauge",
                 "schur", "schur_S0", "block_accepted", "schur_accepted", "n_updates", "block_dH_rms", "accepted")
 KERNEL_CHOICES = ("off", "auto", "cuda", "cpu", "loop")
@@ -197,9 +198,12 @@ def pair_statistics(a, n_rungs, n_chains):
                      "min1_exp_minus_W": pe_mean, "min1_exp_minus_W_error_chains": pe_err,
                      "W_pair_mean": float(W_pair.mean()), "W_pair_var": float(W_pair.var(ddof=1)) if n > 1 else None,
                      "W_mean_up": float(a["work"][up].mean()), "W_mean_down": float(a["work"][down].mean())}
+            # per replica, within one direction (the up and down works have opposite means), then
+            # averaged over the two directions
             for part in ("work", "gauge", "schur"):
-                x = a[part][m]
-                entry[f"replica_{part}_var"] = float(x.var(ddof=1)) if x.size > 1 else None
+                xu, xd = a[part][up], a[part][down]
+                entry[f"replica_{part}_var"] = (float(0.5 * (xu.var(ddof=1) + xd.var(ddof=1)))
+                                                if min(xu.size, xd.size) > 1 else None)
             entry["replica_schur_mean"] = float(a["schur"][m].mean())
             nu = a["n_updates"][m].sum()
             if nu > 0:
@@ -230,6 +234,8 @@ def cost_statistics(rows):
                        "schur_cg_iter_per_attempt": tot["schur_cg_iter"] / per,
                        "block_solves_per_attempt": tot["block_solves"] / per,
                        "block_cg_iter_per_attempt": tot["block_cg_iter"] / per,
+                       "schur_replica_solves_per_attempt": tot["schur_replica_solves"] / per,
+                       "block_replica_solves_per_attempt": tot["block_replica_solves"] / per,
                        "hmc_seconds_per_step": (tot["wall_s"] - tot["protocol_s"]) / len(rs),
                        "hmc_solves_per_step": tot["hmc_solves"] / len(rs)}
     return out
@@ -331,7 +337,8 @@ def main(argv=None):
         return (hmc_term.stats["solves"], hmc_term.stats["cg_iterations"], schur.stats["solves"],
                 schur.stats["cg_iterations"], block.stats["solves"], block.stats["cg_iterations"],
                 orex.cost["protocols"], orex.cost["updates"], orex.cost["protocol_seconds"],
-                orex.cost["block_seconds"], orex.cost["schur_seconds"])
+                orex.cost["block_seconds"], orex.cost["schur_seconds"], orex.cost["schur_replica_solves"],
+                orex.cost["block_replica_solves"])
 
     def write_outputs(final=False):
         a = _concat(attempts)
@@ -368,7 +375,8 @@ def main(argv=None):
                "swap_proposed": int(sum(st["link_proposed"])), "hmc_acceptance": st["hmc_acceptance"],
                "hmc_solves": d[0], "hmc_cg_iter": d[1], "schur_solves": d[2], "schur_cg_iter": d[3],
                "block_solves": d[4], "block_cg_iter": d[5], "protocol_replicas": d[6], "updates": d[7],
-               "wall_s": wall, "protocol_s": d[8], "block_s": d[9], "schur_s": d[10]}
+               "wall_s": wall, "protocol_s": d[8], "block_s": d[9], "schur_s": d[10], "schur_replica_solves": d[11],
+               "block_replica_solves": d[12]}
         writer.write_rows([row])
         rows.append(row)
         attempts.extend(record_arrays(rec, therm) for rec in st["orex"])
