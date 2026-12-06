@@ -62,7 +62,8 @@ from measure_orex_schur_fermions import c_dependent_links  # noqa: E402
 
 from neoqcd.fermions.defect_block import DefectBlockDecomposition, defect_block_origin, defect_link_mask  # noqa: E402
 from neoqcd.fermions.fused_hmc import parse_md_kernels  # noqa: E402
-from neoqcd.fermions.io import ObservableWriter, atomic_json_save  # noqa: E402
+from neoqcd.fermions._gauge import plaquette_fields  # noqa: E402
+from neoqcd.fermions.io import ObservableWriter, atomic_json_save, save_state  # noqa: E402
 from neoqcd.fermions.lattice import Geometry  # noqa: E402
 from neoqcd.fermions.orex import STREAM_PROTOCOL, STREAM_SCHUR, FermionOREX  # noqa: E402
 from neoqcd.fermions.rex import STREAM_GLOBAL, STREAM_RUN, STREAM_SWAP, derived_seed  # noqa: E402
@@ -93,6 +94,11 @@ def parse_args(argv=None):
                    help="With --start-config: reuse its configurations cyclically (entry b takes configuration b mod n).")
     p.add_argument("--log-every", type=int, default=0, help="Progress line every k steps (0: about 20 lines).")
     p.add_argument("--save-every", type=int, default=20, help="Write the outputs every k steps (0: at the end only).")
+    p.add_argument("--region-plaquettes", action="store_true",
+                   help="Per step and slot, the mean plaquette over the plaquettes based at sites of the block core "
+                        "(depth >= margin), of the rest of the block, and outside it -> region_plaquette.npz.")
+    p.add_argument("--save-config", action="store_true",
+                   help="Write the final links (slot order) and labels to final_config.pt / .json (io.save_state).")
     p.add_argument("--max-run-minutes", type=float, default=0.0,
                    help="Stop before the step that would end after this many minutes (the larger of 1.5 x the mean "
                         "step time and 1.2 x the longest step); 0 = off.")
@@ -412,9 +418,24 @@ def main(argv=None):
                 orex.cost["block_seconds"], orex.cost["schur_seconds"], orex.cost["schur_replica_solves"],
                 orex.cost["block_replica_solves"])
 
+    region, region_rows = None, []
+    if args.region_plaquettes:  # base sites of the plaquettes: core (depth >= margin), rest of the block, outside
+        bl = orex.blocks
+        core = bl.black & (bl.site_depth >= args.margin)
+        region = torch.stack([core, bl.black & ~core, bl.white]).to(orex.U.device)
+
+    def region_plaquette():  # (B, 3) mean Re tr U_p / N per region, all planes
+        fields = plaquette_fields(orex.U, geometry.D)
+        site = sum(fields) / (len(fields) * geometry.N)
+        dims = tuple(range(1, site.dim()))
+        return torch.stack([(site * m).sum(dims) / m.sum() for m in region], dim=1).cpu().numpy()
+
     def write_outputs(final=False):
         a = _concat(attempts)
         np.savez(paths["attempts.npz"], **a)
+        if region is not None:
+            np.savez(out / "region_plaquette.npz", plaquette=np.asarray(region_rows),
+                     regions=np.array(["core", "margin", "outside"]), sites=region.sum(dim=tuple(range(1, region.dim()))).cpu().numpy())
         save_history(paths["replica_history.npz"], orex, min(args.therm, orex.n_steps_done))
         try:
             summary = summarize(orex, rows, attempts, args.therm)
@@ -452,6 +473,8 @@ def main(argv=None):
         writer.write_rows([row])
         rows.append(row)
         attempts.extend(record_arrays(rec, therm) for rec in st["orex"])
+        if region is not None:
+            region_rows.append(region_plaquette())
         if step % (args.log_every or max(1, total // 20)) == 0:
             _log(args, f"step {step:5d} K {st['n_step']} swaps {st['link_accepted']}/{st['link_proposed']} "
                        f"hmc acc {st['hmc_acceptance']:.2f} solves hmc {d[0]} schur {d[2]} block {d[4]} "
@@ -460,6 +483,11 @@ def main(argv=None):
             write_outputs()
 
     summary = write_outputs(final=True)
+    if args.save_config:
+        save_state(out / "final_config", orex.U, geometry=geometry, beta=args.beta, fermions=args.fermions,
+                   trajectory=orex.n_steps_done, time_sign=args.time_sign, kappa=args.kappa,
+                   extra={"labels": orex.labels.tolist(), "ladder": [float(c) for c in args.ladder_values],
+                          "note": "final links of main_orex_fermions.py, slot order"})
     for K, pairs in summary.get("pairs", {}).items():
         cost = summary["cost"].get(K, {})
         for k, e in pairs.items():
