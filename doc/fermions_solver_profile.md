@@ -538,3 +538,79 @@ Each run writes `output/profile_solver_fermions/<job>/<run>/results.json`, plus
 `python main/profile_solver_fermions.py --config CKPT --batch 16 --sections tol combo --out DIR`.
 The script's docstring describes every section and option. `UNIT=0` skips the helper tests in
 the job.
+
+## 8. Cost of one CG iteration (6 December)
+
+This section measures one CG iteration of the production solves (hop kernel plus linear algebra)
+against the A100's measured bandwidth, and the kernels that make it cheaper. Script
+`main/bench_cg_kernels_fermions.py`, job `job/debug_cg_kernels_fermions.sh`, kernels
+`src/neoqcd/fermions/fused_cg.py`, tests `test/test_fermions_fused_cg.py`.
+
+### 8.1 Method
+
+- **Configurations.** 8^4: the thermalised w8f ensemble (16 replicas, trajectory 500, §2). 16^4:
+  a real 16^4 ensemble of the same point (β = 5.6, κ = 0.153, 16 chains, trajectory 301 of
+  `ferm_runs/orex16_e/output/thermalise16/66380032`), not the tiled one of §2. Batches other than
+  16 repeat or cut the replicas.
+- **Bandwidth.** torch copy, axpy, sum and in-place scale on 1 GiB fields; bytes moved / time.
+- **Times.** "Wall": synchronised trials (median), what the host loop sees. "GPU": the same calls
+  enqueued behind a `torch.cuda._sleep` long enough to cover the host enqueue, timed with CUDA
+  events: the device time alone. Wall > GPU means the iteration is bound by host work (launches,
+  Python), not by the device.
+- **Minimal traffic of a hop.** Per output site: 2D link matrices, one input spinor (each read once
+  if the neighbours hit in cache), the output (and the axpy input). "Fraction" = that traffic /
+  GPU time / best measured copy-axpy bandwidth.
+- **Iteration.** `lean_cg` with tolerance 0 for a fixed 100 iterations (convergence check every
+  10, the production setting), minus one application of M (the true residual at exit); and the
+  step alone (`step(...)` called repeatedly on a real CG state). Launches per iteration from the
+  torch profiler; host syncs from `torch.cuda.set_sync_debug_mode`.
+
+### 8.2 Where the time of one iteration goes [measured]
+
+Job 66388409 (commit 268c94b, node lrdn2611, A100-SXM-64GB, 124 SMs). Measured bandwidth: copy
+1.35 / 1.33 TB/s, axpy 1.39 / 1.42 TB/s, sum 1.46 / 1.44 TB/s (complex128 / complex64). The
+bandwidth reference below is the best copy-axpy figure, 1.42 TB/s.
+
+One hop (H_oe), fused kernel, `soa` links:
+
+| lattice, batch | dtype | hop GPU | M = 4 hops GPU | minimal traffic | fraction of 1.42 TB/s |
+|---|---|---|---|---|---|
+| 8^4 B1 | c128 / c64 | 10.7 / 8.9 µs | 44.6 µs (c128) | - | latency bound |
+| 8^4 B16 | c128 | 57.5 µs | 242 µs | 875 GB/s | 0.62 |
+| 8^4 B16 | c64 | 25.9 µs | 122 µs | 971 GB/s | 0.68 |
+| 16^4 B1 | c128 / c64 | 58.9 / 26.8 µs | | | 0.60 / 0.66 |
+| 16^4 B16 | c128 | 700 µs | 2975 µs | 1150 GB/s | 0.81 |
+| 16^4 B16 | c64 | 373 µs | 1521 µs | 1079 GB/s | 0.76 |
+| 16^4 B64 | c128 / c64 | 2788 / 1452 µs | | | 0.81 / 0.78 |
+
+One CG iteration with the production step (`FusedCGStep`: four hops, three linear-algebra kernels,
+two torch sums), per iteration:
+
+| lattice, batch | dtype | torch body, wall | step: wall in the loop | step alone: wall / GPU | of which M (GPU) | linear algebra (GPU) | launches | host syncs |
+|---|---|---|---|---|---|---|---|---|
+| 8^4 B1 | c128 | 342 µs | 223 µs | 207 / 71 µs | 45 µs | 26 µs | 9 | 0.11 |
+| 8^4 B16 | c128 | 452 µs | 324 µs | 310 / 307 µs | 242 µs | 65 µs | 9 | 0.11 |
+| 8^4 B16 | c64 | 449 µs | 286 µs | 266 / 177 µs | 122 µs | 56 µs | 10 | 0.11 |
+| 16^4 B16 | c128 | 4424 µs | 3867 µs | 3835 / 3831 µs | 2975 µs | 856 µs | 9 | 0.11 |
+| 16^4 B16 | c64 | 2281 µs | 2008 µs | 1992 / 1984 µs | 1521 µs | 464 µs | 10 | 0.11 |
+
+(c64 has one more launch: the cast of |r|^2.) What this says:
+
+- **The hop is near the bandwidth bound at 16^4 B16** (0.76-0.81 of copy bandwidth for the
+  minimal traffic) **but not at 8^4 B16** (0.62-0.68: too few threads per SM to hide latency).
+  The link matrices are 3/4 of the minimal traffic (8 × 18 reals per site against 2 × 24 for the
+  input and output spinors).
+- **The linear algebra is 22-23% of the iteration at 16^4 B16** (464 µs of 1984 in c64). It is
+  11 passes over a field (p·Ap: 2 reads; x, r update: 4 reads, 2 writes, ...) at ~1.2 TB/s: it
+  is at bandwidth already, so only fewer passes can help.
+- **At 8^4 B16 in complex64 the iteration is bound by the host**: 266 µs of wall per step
+  against 177 µs of GPU work (10 launches through Python wrappers). At 8^4 B1 the GPU work is a
+  third of the wall time.
+- One host sync per 10 iterations (the convergence check) is negligible.
+- Production trajectory, same job (mixed precision, zero guess, force tolerance 1e-7,
+  `--md-kernels all`, B16, 6 trajectories): **8^4 1.099 ± 0.010 s, 16^4 8.13 ± 0.07 s**.
+
+Room, then: fewer bytes per hop (12-real links: −1/3 of the link traffic, ~−23% of a hop at
+16^4), fewer linear-algebra passes (11 → 6 by folding the reductions and the r update into the
+hops), and one launch per iteration instead of 10 at small volume. Together at most ~1.4× per
+iteration at 16^4 B16 [estimate], more at 8^4 where the host bound goes.
