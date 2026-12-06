@@ -44,6 +44,8 @@
 #            ladders per run, LTHERM (40) plain REX steps first, DEO swaps (alternating), periodic
 #            translation, seeds LSEED + 1, 2, ... in the order of LRUNS; HMC force solves at LFORCE_TOL (1e-5,
 #            doc/fermions_solver_profile.md 9.8) and the exact options of doc 5j "All together" (LOREX).
+#            LREDUCE = "c list|Lambda(c) list|n_rep" first writes OUT/ladder_reduced.json, the n_rep rungs
+#            evenly spaced in Lambda (neoqcd.ladder.optimal_ladder), for the runs whose ladder field is "reduced".
 # BLOCK_LATTICE (full) is --orex-block-lattice of the pilots; OREX_EXTRA (empty) more O-REX driver
 # options for every run (e.g. "--orex-md-kernels all --schur-lambda-sub"); GPU_B (1) is the GPU of
 # their second run (0 on a one-GPU job: both runs share it).
@@ -154,10 +156,27 @@ case "$MODE" in
     read -r -a specs <<< "${LRUNS:?LRUNS: name:K:option:block:margin[:ladder] ...}"
     if [[ "$LAT" == 8 ]]; then base=("${P8[@]}" --start-config "$START8A")
     else base=("${P16[@]}" --start-config "$START16"); fi
+    if [[ -n "${LREDUCE:-}" ]]; then  # "c list|Lambda(c) list|n_rep": that ladder (neoqcd.ladder) -> ladder "reduced"
+      python - "$LREDUCE" "$OUT/ladder_reduced.json" <<'EOF' || exit 2
+import json, sys
+import numpy as np
+from neoqcd.ladder import optimal_ladder, predicted_acceptance
+c, lam, n = sys.argv[1].split("|")
+c, lam, n = np.array([float(x) for x in c.split(",")]), np.array([float(x) for x in lam.split(",")]), int(n)
+lad = optimal_ladder(c, lam, n)
+payload = {"ladder": [float(v) for v in lad], "n_rep": n, "metric": "protocol work lengths sqrt(Var W_pair / 2)",
+           "Lambda": float(lam[-1]), "predicted_acceptance_per_link": predicted_acceptance(lam[-1], n),
+           "couplings": c.tolist(), "Lambda_c": lam.tolist()}
+open(sys.argv[2], "w").write(json.dumps(payload, indent=2) + "\n")
+print(f"=== reduced ladder, {n} rungs, Lambda {lam[-1]:.4f}: {[round(float(v), 6) for v in lad]} -> {sys.argv[2]}")
+EOF
+    fi
     m=$(minutes_left 1); i=0; NAMES=()
     # one seed per run: LSEED + its place in LRUNS
+    for spec in "${specs[@]}"; do [[ "$spec" == *:reduced ]] && [[ ! -f "$OUT/ladder_reduced.json" ]] && { echo "no reduced ladder"; exit 2; }; done
     for spec in "${specs[@]}"; do
       IFS=: read -r name K opt blk mrg lad <<< "$spec"
+      [[ "$lad" == reduced ]] && lad="$OUT/ladder_reduced.json"
       run $(( i % LGPUS )) "$name" "$m" "${base[@]}" --defect-size "$LDEFECT" "${FAST[@]}" --force-tol "$LFORCE_TOL" \
         "${OREX[@]}" "${lorex[@]}" --ladder "${lad:-$LADDER_FULL}" --n-chains "$LCHAINS" --therm "$LTHERM" \
         --start-repeat --swap-parity alternating --orex-steps "$K" --option "$opt" --block-size "$blk" \
