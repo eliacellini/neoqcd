@@ -1,5 +1,7 @@
 # Fermioni dinamici in neoqcd: piano (branch `fermions`)
 
+**Punti aperti: l'elenco unico e aggiornato è `TODO_fermions.md`** (dal 6 dicembre 2026). Questo file resta la cronologia delle sessioni; gli "Aperto" in fondo alle sezioni sono quelli di allora.
+
 Stato: piano del 4 novembre 2026; prima implementazione completata nella notte del 6-7 novembre 2026 (vedi "Stato al 7 novembre" in fondo e `doc/fermions.md`).
 
 ## Decisioni prese

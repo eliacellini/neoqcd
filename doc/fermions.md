@@ -3481,6 +3481,9 @@ What the 16^4 pilot shows:
 
 ## 6. Known limitations and TODO
 
+The list of planned work and open decisions is `TODO_fermions.md` at the top of the repository;
+this section keeps the limits of the code.
+
 - **RHMC at am = 0.05 (§5g).** On 4^4 the RHMC plaquette is 4.1(1.8)e-4 below the exact HMC
   (−2.35σ; 128 chains, 1113 measured RHMC and 4290 exact trajectories; log det −2.4σ, ψ̄ψ +2.4σ),
   while am = 0.1 agrees within 0.6σ. The exact tests (`test_fermions_rhmc_exact4d`, job 66379910)
