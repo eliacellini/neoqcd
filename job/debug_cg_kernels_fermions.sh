@@ -22,8 +22,9 @@
 # VALIDATE=<cg kernel> (optional): then the HMC validation of that kernel at the w8f point, as the
 # long plaquette run of job/debug_plaquette_8x8_fermions.sh (VARIANT fast) plus --cg-kernel: two
 # main_hmc.py processes on the GPU, 16 chains each, from that script's two thermalised sources, seeds
-# 52621 and 52622, stopped at RUN_SECONDS (default 1100); then that script's analysis (ANALYSE_ONLY=1,
-# OLD=0, cut 100): plaquette, <exp(-dH)>, acceptance with Gamma errors, in <out>/validate_<kernel>/
+# SEED_A and SEED_B (default 52621, 52622), stopped at RUN_SECONDS (default 1100); then that script's
+# analysis (ANALYSE_ONLY=1, OLD=0, cut 100): plaquette, <exp(-dH)>, acceptance with Gamma errors, in
+# <out>/validate_<kernel>/
 # (or VOUT: a chain with a checkpoint there is extended with --resume, e.g. an earlier job's outputs).
 # Outputs in output/cg_kernels_fermions/<job id>/ (results.json); log in reports/.
 # Usage: sbatch --chdir=$PWD -J ferm-skern-base job/debug_cg_kernels_fermions.sh
@@ -72,7 +73,7 @@ if [[ -n "${VALIDATE:-}" ]]; then
   RUNS=/leonardo_work/INF26_sft/ecellini/ferm_runs
   srcs=("${SRC_A:-$RUNS/dd3/output/start_sources/wilson_8x8_b5.6_k0.153_fused}"
         "${SRC_B:-$RUNS/infra3/output/hmc_fermions/wilson_8x8_b5.6_k0.153_fusedmd}")
-  seeds=(52621 52622)
+  seeds=("${SEED_A:-52621}" "${SEED_B:-52622}")  # other seeds for an independent second validation
   vout="${VOUT:-$out/validate_${VALIDATE}}"  # VOUT: the outputs of an earlier job, extended (--resume)
   mkdir -p "$vout"
   echo "=== validation --cg-kernel ${VALIDATE} RUN_SECONDS=${RUN_SECONDS:-1100} out=$vout $(date -Is)"
