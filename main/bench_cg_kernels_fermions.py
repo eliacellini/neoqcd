@@ -63,7 +63,7 @@ from neoqcd.fermions.lattice import Geometry  # noqa: E402
 from neoqcd.fermions.solver import _norm2  # noqa: E402
 
 SECTIONS = ("bandwidth", "hop", "iteration", "trajectory")
-VARIANTS = ("torch", "step", "iter", "fused", "iter12", "fused12")
+VARIANTS = ("torch", "step", "iter", "fused", "iter12", "fused12", "fused_c3", "fused12_c3")
 DTYPES = {"complex128": torch.complex128, "complex64": torch.complex64}
 
 
@@ -306,7 +306,8 @@ def make_step(variant):
 
 def la_passes(variant):
     """Field passes (reads + writes of a whole field) of the linear algebra of one iteration."""
-    return {"torch": None, "step": 11, "iter": 11, "iter12": 11, "fused": 6, "fused12": 6}.get(variant)
+    return {"torch": None, "step": 11, "iter": 11, "iter12": 11, "fused": 6, "fused12": 6, "fused_c3": 6,
+            "fused12_c3": 6}.get(variant)
 
 
 def section_iteration(args, results):
@@ -326,7 +327,7 @@ def section_iteration(args, results):
                     row = {"lattice": f"{L}^4", "batch": B, "dtype": dname, "variant": variant}
                     try:
                         step = make_step(variant)
-                        if variant.endswith("12") and not getattr(step, "uses_12_real_links", lambda o: True)(op):
+                        if "12" in variant and not getattr(step, "uses_12_real_links", lambda o: True)(op):
                             row["note"] = "12-real links refused for these links (not SU(3)): full links used"
 
                         def solve(check):
