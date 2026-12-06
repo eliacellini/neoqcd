@@ -29,8 +29,11 @@ Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then N
   - L_d = 3 at 8^4.
   - More than one ladder at 16^4, L_d = 3 (one ladder fits in a debug job).
   - Tuning of the block HMC: acceptance 0.70-0.79 at 16^4, L_d = 3 with 3 Omelyan steps.
-  - The low c = 1 plaquette of the O-REX runs at 16^4, L_d = 2: −3σ to −4.6σ at cut 40, short
-    runs from one start.
+  - The c = 1 plaquette at 16^4. The low O-REX values were caused by the HMC reference: the
+    continued HMC gives 0.564838(47), and O-REX is +0.4σ from it. Still open: plain REX is high
+    at c = 1, +203(49)e-6 against O-REX (3.2-3.9σ). The gap comes from which walkers sit at c = 1;
+    within walkers the two differ by only 1.2σ. Settling it needs longer REX runs, several ladders
+    each (a decision on jobs).
 - [ ] **NEO-REX.** Flows on the core of the block in place of the updates, trained with PG only.
   Not implemented. The work gets Delta S_g - ln J, the change of ln |det D_Lambda|^2 and the
   Schur treatment of the option in use. (`orex_neorex_fermions_plan.md`)

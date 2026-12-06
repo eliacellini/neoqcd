@@ -4175,18 +4175,64 @@ What 16^4 shows:
   ×2.4 for both. The Schur noise and the block and Schur acceptances are flat in c.
 - Cost: the protocol is a smaller share of a step than at 8^4. At L_d = 2 it is 1.72-3.34 s of
   8.8-10.5 s (o1 K8: 30 %, against 48 % at 8^4). At L_d = 3 it is 1.9-3.8 s of 7.0-8.9 s.
-- The c = 1 plaquette at L_d = 2 is low in all three O-REX runs: −3.0σ to −4.6σ at cut 40, and
-  −1.8σ to −2.3σ at cut 70. Plain REX is not low (−0.3σ), and nothing is low at L_d = 3 or at 8^4
-  (eight runs, 0.566045(32)). The earlier 16^4 option-2 pilots were low too (above). Not resolved.
-  - The errors: 2 ladders × 4 time blocks of 30-50 steps, all four runs from the same 16
-    configurations. The 16^4 thermalisation run wanders by ±1e-4 between 25-trajectory windows
-    after trajectory 150.
-  - A plausible reason, not tested: a slow global mode, since δP = −2e-4 on the whole 16^4 lattice
-    is δS_g ≈ +440. If it came from the block, the at most 4608 plaquettes that hold one of its 768
-    active links would have to move by about 0.02 each. That costs far more than the works of
-    order 1 that the swaps accept, and the next HMC trajectory would undo most of it.
-  - To settle it: longer 16^4 runs with several ladders, or a block that does not cross the time
-    boundary.
+- The c = 1 plaquette of the three O-REX runs at L_d = 2 is low against the table's reference
+  (−3.0σ to −4.6σ at cut 40). This is not an O-REX bias: the reference is the cause. Checked by jobs
+  66489415 (`MODE=plaq16`) and 66493447 (`MODE=plaq16b`) on 6 December; outputs are in
+  `ferm_wt/scal_e/output/orex_fermions/plaq16_66489415/` and `plaq16b_66493447/`.
+  - Plain HMC continued the same 16 chains from trajectory 301 for 202 trajectories, with the
+    thermalisation settings. It gives 0.564838(47). That is 140(71)e-6 below the reference window
+    (trajectories 150-300), a 2.0σ difference.
+    - The reference's error of 32e-6 came from a Gamma window of 25 with τ_int = 3.5. With the 16
+      chains as replicas, the Gamma method gives τ_int = 8.3 and an error of 53e-6 on the same
+      window.
+    - Over trajectories 150-503 the slope is −49(36)e-6 per 100 trajectories. So the data cannot
+      tell a slow residual drift from a high fluctuation of the window.
+    - Trajectories 150-503 together give 0.564898(37).
+  - Against 0.564838(47), the three runs are at −0.3σ, −0.5σ and −1.1σ. All nine O-REX runs at
+    16^4 give 0.564860(28), which is +0.4σ. They include both L_d = 2 and L_d = 3, since the c = 1
+    theory is the same for both.
+  - O-REX with every option off and with every option on, from the same start and seed, makes the
+    same decisions over 25 steps. The plaquettes agree within 6e-8.
+  - Three exactness checks hold within errors in all the new runs: ⟨e^{−W_pair}⟩ = 1 and
+    ⟨W⟩ − Var W/2 = 0 on each edge, and the HMC ⟨e^{−ΔH}⟩ = 1.
+  - Regions, with each plaquette counted at its base site: the block core (depth ≥ margin, 256
+    sites), the rest of the block, and outside the block.
+    - In 66489415, the O-REX − REX difference of core − outside was −10.0(3.0)e-4 over all rungs.
+      The difference of margin − outside was −2.1(0.6)e-4.
+    - Three predictions were written before 66493447:
+      - A bias tied to the time boundary repeats the deficit at the defect's origin (t = 0, start
+        subsets swapped) but not at t = 8, x = 8.
+      - A bias elsewhere repeats it in both pairs.
+      - A fluctuation repeats it in neither.
+    - Core − outside came out at −6.0(2.8)e-4 for t = 0 and −4.4(2.9)e-4 for t = 8. On rungs 5-9,
+      where the first job had the deficit, the values are −1.5(3.7) and −10.9(4.5).
+    - Margin − outside came out at −0.4(0.6) and −1.4(0.6).
+    - Neither pair repeats the deficit at 3σ, and t = 8 is no smaller than t = 0. So the
+      time-boundary idea is out.
+    - Together the two pairs give −5.2(2.0)e-4 for the core, a 2.6σ deficit.
+    - At c = 1, core − outside must be 0. There the six runs give χ² = 12.2 for 6 values, so these
+      errors are about 1.4× too small. Corrected, the core deficit is 1.8σ.
+    - By the stated rule this is a fluctuation. A core shift of a few 1e-4 is not excluded.
+  - Open: plain REX (K = 1) is high at c = 1. Not resolved.
+    - Five REX runs give 0.565063(40). That is +3.8σ against the continued HMC and +3.0σ against
+      trajectories 150-503.
+    - REX − O-REX is +203(49)e-6 (4.2σ) over all 14 runs, and +216(55)e-6 (3.9σ) at L_d = 2.
+    - At L_d = 2 the two algorithms agree on rungs 0-7 (χ² = 5.3 for 8 values) and on the mean
+      over all rungs (+0.5σ). Rung 8 is at +1.9σ.
+    - A two-way fit of the plaquette in walker and rung gives the c = 1 excess within walkers:
+      +135(34)e-6 for REX (χ² = 12.5 for 4 values) and +82(30)e-6 for O-REX. These are 1.2σ
+      apart. So the gap comes from which walkers sit at c = 1, with 3.5-12 effective walkers per
+      run.
+    - Within each algorithm, the per-rung values give χ²/dof = 1.4-1.5, so the per-run errors are
+      about 1.2× too small. Corrected, the gap is 3.2-3.4σ.
+    - At 8^4, REX and O-REX agree at c = 1 (+0.1σ).
+  - How the errors are computed:
+    - The c = 1 plaquette of a run (one ladder of 10-14 walkers, or two at L_d = 2 in stage B) uses
+      the larger of two errors: the Gamma method on the per-step series, and 8 time blocks ×
+      ladders. Runs are pooled by inverse variance.
+    - All runs start from the same 16 configurations at trajectory 301.
+    - The HMC error uses the Gamma method with the 16 chains as replicas. It agrees with the spread
+      of the 16 chain means (43e-6).
 
 How to reproduce (on Leonardo, from a worktree at this commit; `job/debug_tests_fermions.sh` loads
 the environment):
@@ -4229,7 +4275,8 @@ attempts.npz, steps.csv, replica_history.npz, run_meta.json and its log.
 - τ_int(Q²), and so C·τ against plain REX. The pilots are 20-minute debug jobs.
 - Tuning of the block HMC at 16^4. With 3 Omelyan steps it accepts 0.87-0.91 at L_d = 2 and
   0.70-0.79 at L_d = 3 ("Full ladder" above).
-- The low c = 1 plaquette of the O-REX runs at 16^4, L_d = 2 ("Full ladder" above).
+- The high c = 1 plaquette of plain REX at 16^4: +203(49)e-6 against O-REX, 3.2-3.9σ ("Full
+  ladder" above). The low O-REX values were the reference's fault.
 - Outputs, read only: `ferm_wt/orexd_e/output/orex_fermions/pilot8_66388884/` and
   `ferm_wt/orexd_ec/output/orex_fermions/pilot16_66391235/`. Each has attempts.npz, steps.csv,
   replica_history.npz and run_meta.json for both options, plus the logs. The all-on pilots are in
