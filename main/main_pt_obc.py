@@ -31,6 +31,7 @@ from neoqcd.mcmc import DefectMCMCAdapter, HBOR, quiesce_for_capture
 import neoqcd.fused as fused
 import neoqcd.fused_residual as fused_residual
 import neoqcd.fused_smearing as fused_smearing
+import neoqcd.flow_stats as flow_stats
 import neoqcd.topology as topology
 from neoqcd.ladder import parse_ladder, validate_ladder
 from neoqcd.replica_history import rung_indices, summarize_history
@@ -639,6 +640,7 @@ class DefectSNFProtocolLayer(torch.nn.Module):
         finally:
             self.layer.smearing.jac_shape = old_jac_shape
         x_out = self._embed_small_cfgs(x_small, x, buffer=self.flow_pars.patch_buffer)
+        flow_stats.add_changed("class", x, x_out, delta_bc)
         logdet = dlogj.to(dtype=work_dtype)
         return x_out, logdet
 
@@ -754,7 +756,9 @@ class ResidualDefectSNFProtocolLayer(DefectSNFProtocolLayer):
             beta=bc,
             delta_beta=delta_bc,
         )
-        return self._embed_small_cfgs(small_cfgs, x, buffer=self.flow_pars.patch_buffer), logdet.to(dtype=work_dtype)
+        x_out = self._embed_small_cfgs(small_cfgs, x, buffer=self.flow_pars.patch_buffer)
+        flow_stats.add_changed("residual", x, x_out, delta_bc)
+        return x_out, logdet.to(dtype=work_dtype)
 
     def _inverse_small(self, small_cfgs, bc, delta_bc, **kwargs):
         return self.layer.inverse(

@@ -4,6 +4,7 @@ import torch
 import torch.utils.checkpoint as checkpoint
 import neoqcd.sun_utils as sun
 import neoqcd.fused as fused
+import neoqcd.flow_stats as flow_stats
 from neoqcd.theory import (
     Wilson_action,
     build_nf_halo_plaquette_masks,
@@ -1016,6 +1017,10 @@ class DefectMCMCAdapter:
         )
         if self._nf_halo_plaquette_masks is None:
             raise RuntimeError("local_nf_action_change requires flow_pars.defect")
+        if flow_stats.ENABLED and not getattr(self, "_halo_noted", False):
+            self._halo_noted = True
+            flow_stats.note(f"halo plaquettes of the action change per configuration "
+                            f"{sum(int(m.sum()) for m in self._nf_halo_plaquette_masks.values())}")
         return theory_local_nf_action_change(
             x_old=x_old,
             x_new=x_new,

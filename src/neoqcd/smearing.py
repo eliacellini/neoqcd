@@ -6,6 +6,7 @@ import neoqcd.sun_utils as sun
 import neoqcd.fused as fused
 import neoqcd.fused_residual as fused_residual
 import neoqcd.fused_smearing as fused_smearing
+import neoqcd.flow_stats as flow_stats
 from neoqcd.smearing_jacobian import SmearingStep as ExactSmearingStep
 from neoqcd.smearing_jacobian import DeferredChecks, StepQuantities, exp_coefficients, inverse_smearing_step, smearing_step
 from neoqcd.nn import HTCNN
@@ -1347,6 +1348,7 @@ class ResidualNormalizingFlows(torch.nn.Module):
                                                            tol, max_iter, eta)
                     dlogJ = dlogJ + ld
                     if inverse:
+                        flow_stats.add_iterations("residual", its, delta)
                         residuals.append(residual.amax() if residual.numel() else residual.new_zeros(()))
                         iterations.append(its.max() if its.numel() else its.new_zeros(()))
         self.fused_used = backend.target

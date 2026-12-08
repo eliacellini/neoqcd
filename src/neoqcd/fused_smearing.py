@@ -127,6 +127,7 @@ import torch
 
 import neoqcd.fused as fused
 import neoqcd.smearing_jacobian as sj
+import neoqcd.flow_stats as flow_stats
 
 
 def _horner(coefficients, x):
@@ -1212,7 +1213,12 @@ def inverse_smearing_step(Up, C, fixed_iterations, backend=None, tol=None, max_i
     once; nothing here waits for the device. With tol (stout_links_inverse), links still above it after n
     iterations go on up to max_iter in all, so the recorded residual is below tol unless a link needs more
     (or is NaN); the count returned stays n, the fixed part."""
-    U, logdet, residual = stout_links_inverse(Up, C, fixed_iterations, backend, tol=tol, max_iter=max_iter)
+    if flow_stats.ENABLED:
+        U, logdet, residual, its = stout_links_inverse(Up, C, fixed_iterations, backend, tol=tol, max_iter=max_iter,
+                                                       with_iterations=True)
+        flow_stats.add_iterations("class", its)
+    else:
+        U, logdet, residual = stout_links_inverse(Up, C, fixed_iterations, backend, tol=tol, max_iter=max_iter)
     residual = residual.amax() if residual.numel() else torch.zeros((), dtype=torch.float64, device=Up.device)
     if sj._DEFERRED is not None:
         sj._DEFERRED.note_residual(residual)
