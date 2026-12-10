@@ -5,7 +5,7 @@ file (its history stays in `fermions_plan.md`, its numbers in `doc/fermions.md`)
 code that are not planned work stay in `doc/fermions.md` section 6. Pure gauge has its own
 `TODO.md`.
 
-Last update: 6 December 2026.
+Last update: 10 December 2026.
 
 ## 1. O-REX and NEO-REX with fermions (the current line of work)
 
@@ -17,28 +17,39 @@ Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then N
   solves (41 % of option 1, 70 % of option 2, mostly the whole-lattice D_rest and full solves). No
   cheaper exact form of the Schur solves has been tried. Done: the compact MD with its gauge box
   and W_gauge from the defect plaquettes (×1.19 at 16^4, option 1).
-- [ ] **Scaling in n_step and L_d.** Done on full ladders from c = 0 to 1 (doc 5j "Full ladder",
-  `MODE=ladder`):
-  - 8^4, L_d = 2, 8 ladders: K = 1, 4, 8, options 1 and 2, margins 3 and 2, errors 0.003-0.005
-    on the mean acceptance. Margin 2 is worse (option-2 Schur acceptance 0.23).
-  - The reduced ladder: from the protocol works, O-REX K = 8 on 7 rungs accepts 0.433(2), against
-    0.386(3) for plain REX on 10 rungs.
+- [ ] **Scaling in n_step and L_d.** Done on full ladders from c = 0 to 1 (doc 5j "Full ladder"
+  and "Block-HMC tuning and K scan", `MODE=ladder`):
+  - 8^4, L_d = 2, 8 ladders: K = 1, 4, 8, options 1 and 2, margins 3 and 2; the reduced ladder
+    (O-REX K = 8 on 7 rungs accepts 0.433(2), against 0.386(3) for plain REX on 10 rungs).
   - 16^4, L_d = 2 (2 ladders) and L_d = 3 (1 ladder, 11^4 block at margin 4): K = 1, 4, 8.
+  - 16^4, L_d = 2, option 1: block-HMC tuning and K up to 128 at margins 4, 5, 6. Margin 5 removes
+    the saturation of margin 4 at K = 6-8 (A 0.830(18) at K = 64, 0.866(16) at K = 128); at equal cost tau 1,
+    3 steps with a larger K beats tau 3, 12 steps.
   Left:
-  - L_d = 4. The 12^4 block at margin 4 is 32 % of the 16^4 volume.
+  - Block-HMC tuning at 16^4, L_d = 3: acceptance 0.70-0.79 with tau 1, 3 Omelyan steps.
+  - L_d = 3 at 16^4 with the statistics of the L_d = 2 K scan (so far one ladder, margin 4,
+    K = 1, 4, 8).
+  - L_d = 4: no run. The 12^4 block at margin 4 is 32 % of the 16^4 volume.
   - L_d = 3 at 8^4.
-  - More than one ladder at 16^4, L_d = 3 (one ladder fits in a debug job).
-  - Tuning of the block HMC: acceptance 0.70-0.79 at 16^4, L_d = 3 with 3 Omelyan steps.
-  - The c = 1 plaquette at 16^4. The low O-REX values were caused by the HMC reference: the
-    continued HMC gives 0.564838(47), and O-REX is +0.4σ from it. Still open: plain REX is high
-    at c = 1, +203(49)e-6 against O-REX (3.2-3.9σ). The gap comes from which walkers sit at c = 1;
-    within walkers the two differ by only 1.2σ. Settling it needs longer REX runs, several ladders
-    each (a decision on jobs).
+  - Option 2 in the K scan (all of it is option 1).
+  - tau_int at c = 0 (the C x tau criterion): the K scan measured the acceptance per swap attempt
+    only. See the C x tau_int(Q^2) item below.
+- [ ] **Read job 66512278 (REX vs O-REX c = 1 plaquette at 16^4).** `MODE=plaq16c`: REX against
+  O-REX at c = 1 from disjoint subsets of the continued HMC, swapped between the two GPU pairs.
+  Submitted on 6 December, not read (Leonardo unreachable on 10 December). Background (doc 5j
+  "Full ladder"): the low O-REX values were caused by the HMC reference (the continued HMC gives
+  0.564838(47), and O-REX is +0.4σ from it); plain REX is high at c = 1, +203(49)e-6 against
+  O-REX (3.2-3.9σ), and the gap comes from which walkers sit at c = 1 (within walkers 1.2σ). The
+  gap stays open until the job is read; if it does not settle it, longer REX runs with several
+  ladders each (a decision on jobs).
 - [ ] **NEO-REX.** Flows on the core of the block in place of the updates, trained with PG only.
   Not implemented. The work gets Delta S_g - ln J, the change of ln |det D_Lambda|^2 and the
   Schur treatment of the option in use. (`orex_neorex_fermions_plan.md`)
 - [ ] **The margin as a cost.** It only reduces the variance of the Schur term (a factor 6-13 per
-  layer) and is set by the quark mass, not by the volume. Open: how it grows towards lighter
+  layer) and is set by the quark mass, not by the volume. Measured at 16^4, L_d = 2 (doc 5j
+  "Block-HMC tuning and K scan"): margin 4 -> 5 cuts Var W_Schur by 4 and removes the saturation
+  of the acceptance at K = 6-8; margin 6 brings Var W_Schur to 0.011 at 1.8x the cost per update,
+  about the same per unit cost as margin 5 with twice the K. Open: how it grows towards lighter
   quarks (expected about 1/m_pi, untested); ways to need less of it (a better estimator of the
   Schur ratio). (notes for Roberto, "Open points")
 - [ ] **Option 3** (Schur force, about 16 solves per update): not implemented, not planned unless
@@ -73,6 +84,8 @@ Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then N
 
 ## 4. Validation reserves
 
+- [ ] **Whole test suite on 72e3f65+ not run** (Leonardo down on 10 December); run it before
+  building on it.
 - [ ] **RHMC at am = 0.05:** -2.35 sigma against the exact HMC at 4^4 (0.46454(16) against
   0.46497(8)); review and exact dense tests find no fault. About 8 four-GPU debug jobs would
   settle it at 4 sigma. Not planned. (doc 5g, section 6)
@@ -95,5 +108,6 @@ Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then N
 
 - [ ] **Code clean-up** lists of 14 and 20 November (`fermions_plan.md`).
 - [ ] **O(V) swap table** (`swap_action_difference`): restrict to the defect halo.
-- [ ] Local `wip/*` branches and scratch worktrees of the session of 5-6 December: all integrated,
-  to be removed with the user's yes.
+- [ ] Local `wip/*` branches: merged wip branches deleted on 10 December; kept: wip/rex, wip/salg,
+  wip/snf, wip/small-mutations (unique commits) and wip/obs, wip/orex, wip/orex16, wip/orexd,
+  wip/plaq, wip/skern, wip/val (patch-equivalent to fermions, deletion pending).
