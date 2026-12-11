@@ -73,8 +73,8 @@
 #            HMC, trajectory 503; --start-repeat), N16THERM (20) plain REX steps, then the K cycle NKS
 #            (4,8,16), option 1, the 12^4 block at margin 5, block HMC tau 1 with 3 steps, HMC force solves at
 #            1e-5 and LOREX (as MODE=ladder, the K scan of doc 5j). NRUNS as neorex8 ("name=flow checkpoint",
-#            or "name=" for O-REX), all with the seed NSEED (16400), one per GPU of GPUS (round robin; default
-#            all). A checkpoint that is not there yet is waited for up to NWAIT (900) s: the cnf_initial.pt
+#            or "name=" for O-REX; "name@seed=..." gives that run its own seed, default NSEED (16400)), one per
+#            GPU of GPUS (round robin; default all). A checkpoint that is not there yet is waited for up to NWAIT (900) s: the cnf_initial.pt
 #            of a PG run of the same job (job/debug_pg_fermions.sh MODE=train16) appears after its start.
 # BLOCK_LATTICE (full) is --orex-block-lattice of the pilots; OREX_EXTRA (empty) more O-REX driver
 # options for every run (e.g. "--orex-md-kernels all --schur-lambda-sub"); GPU_B (1) is the GPU of
@@ -342,13 +342,14 @@ EOF
     i=0; NAMES=()
     for spec in "${nruns[@]}"; do
       name="${spec%%=*}"; ckpt="${spec#*=}"; gpu="${gpus[$(( i % ${#gpus[@]} ))]}"; i=$(( i + 1 ))
+      seed="$NSEED"; [[ "$name" == *@* ]] && { seed="${name#*@}"; name="${name%%@*}"; }
       if [[ -n "$ckpt" ]]; then
         waited=0
         while [[ ! -f "$ckpt" && "$waited" -lt "$NWAIT" ]]; do sleep 10; waited=$(( waited + 10 )); done
         [[ -f "$ckpt" ]] || { echo "=== ${name}: no checkpoint ${ckpt} after ${NWAIT} s"; continue; }
-        run "$gpu" "$name" "$(minutes_left 1)" "${common[@]}" --flow "$ckpt" --flow-flags="$NFLOW_FLAGS"
+        run "$gpu" "$name" "$(minutes_left 1)" "${common[@]}" --seed "$seed" --flow "$ckpt" --flow-flags="$NFLOW_FLAGS"
       else
-        run "$gpu" "$name" "$(minutes_left 1)" "${common[@]}"
+        run "$gpu" "$name" "$(minutes_left 1)" "${common[@]}" --seed "$seed"
       fi
       NAMES+=("$name")
     done
