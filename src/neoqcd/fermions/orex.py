@@ -75,6 +75,14 @@ links only and `gauge_box` its gauge force on a small box around them (equal to 
 rounding), and `block_draws="block"` draws eta and the momenta on the block only (another random
 stream); all three in `block_lattice`'s module doc. `wgauge_defect` takes the jumps of W_gauge from
 the plaquettes whose weight depends on c only (`rex.DefectPlaquettes`, equal to rounding).
+
+Schur solves (`schur_difference`, opt-in). Both options evaluate S_Schur(U', phi) with phi = R(U) eta
+drawn at links U that differ from U' on active links only. Then (`fast_ddhmc` module doc)
+    R(U')^-1 R(U) eta = eta + P D(U')^-1 (D(U') - D(U)) y,    y = D_Lambda(U)^-1 D_d eta,
+the same number as the default path's, so the works, the Schur decisions and the random streams are
+those of the default path to the Schur tolerance. It needs no D_rest solve and no phi: per protocol
+(option 1) or per update (option 2) one D_Lambda solve (on the sub-lattice with schur_lambda_sub) and
+one full solve with a source on the sites of the moved links, instead of D_Lambda, D_rest and full.
 """
 
 import time
@@ -165,6 +173,11 @@ class FermionOREX(FermionREX):
             drew phi (`FastSchurTwoFlavour` refresh_guess; exact to the Schur tolerance).
         schur_lambda_sub: the D_Lambda solve of every Schur refresh (its source lies on Lambda) on the
             sub-lattice (block_lattice "sub" only; `FastSchurTwoFlavour.lambda_solve`).
+        schur_difference: the Schur actions in the difference form (`FastSchurTwoFlavour(difference=True)`,
+            doc/fermions.md 5j "Schur solves"): S(U', phi) = |eta + P D(U')^-1 (D(U') - D(U)) y|^2 with
+            the y of the refresh, the same eta and the same number to the Schur tolerance, without the
+            D_rest solve of every refresh; configurations whose block links did not move get
+            eta^dag eta without a solve. schur_guess has no effect with it. Default False.
         block_action_guess: the action solve of every block Metropolis step starts from the last force
             solution of its trajectory (`reuse_guess` of the block term; the force solves keep the zero
             guess, so the MD is unchanged); exact to block_tol. Default False: it starts from zero.
@@ -194,7 +207,7 @@ class FermionOREX(FermionREX):
                  updates_per_step=1, block_tol=1e-10, schur_tol=1e-10, block_max_iter=5000,
                  orex_precision="double", orex_kernel="off", block_lattice="full", block_force_tol=None,
                  orex_md_kernels=(), schur_guess=False, schur_lambda_sub=False, block_action_guess=False,
-                 compact_md=False, gauge_box=False, block_draws="full", wgauge_defect=False,
+                 compact_md=False, gauge_box=False, block_draws="full", wgauge_defect=False, schur_difference=False,
                  protocol_generator=None, protocol_seed=None, schur_generator=None, schur_seed=None, **rex_kwargs):
         if rex_kwargs.get("fermions", "wilson") != "wilson" or kappa is None:
             raise ValueError("FermionOREX: N_f = 2 Wilson fermions only")
@@ -269,7 +282,8 @@ class FermionOREX(FermionREX):
             self.block_term = FusedLambdaTwoFlavour(kappa, blocks, kernel=orex_kernel, **common)
         self.schur = FastSchurTwoFlavour(kappa, blocks, time_sign=time_sign, solver_tol=schur_tol,
                                          action_tol=schur_tol, max_iter=block_max_iter, kernel=orex_kernel,
-                                         precision=orex_precision, refresh_guess=schur_guess)
+                                         precision=orex_precision, refresh_guess=schur_guess,
+                                         difference=schur_difference)
         if schur_lambda_sub:
             self.schur.lambda_solve = self._schur_lambda_solve
         self.estimator = FrozenSchurEstimator(self.schur)
@@ -395,7 +409,7 @@ class FermionOREX(FermionREX):
         c_start, c_target."""
         force = self.force_schur_accept if force_accept is None else bool(force_accept)
         B, dev = U0.shape[0], U0.device
-        solves0 = (self.schur.stats["solves"], self.block_term.stats["solves"])
+        solves0 = (self.schur.stats["solves"], self.block_term.stats["solves"], self.schur.stats.get("sample_solves", 0))
         self._generators(dev)
         _sync(dev)
         t0 = time.perf_counter()
@@ -414,8 +428,12 @@ class FermionOREX(FermionREX):
         _sync(dev)
         self.cost["protocol_seconds"] += time.perf_counter() - t0
         self.cost["protocols"] += B
-        # the term counters count batched solves; per replica, each is B solves
-        self.cost["schur_replica_solves"] += B * (self.schur.stats["solves"] - solves0[0])
+        # the term counters count batched solves; per replica, each is B solves (the difference form solves
+        # the moved configurations only: its own count of solved configurations)
+        if getattr(self.schur, "difference", False):
+            self.cost["schur_replica_solves"] += self.schur.stats["sample_solves"] - solves0[2]
+        else:
+            self.cost["schur_replica_solves"] += B * (self.schur.stats["solves"] - solves0[0])
         self.cost["block_replica_solves"] += B * (self.block_term.stats["solves"] - solves0[1])
         nan = torch.full((B,), float("nan"), dtype=torch.float64)
 

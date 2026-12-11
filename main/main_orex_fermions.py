@@ -158,6 +158,10 @@ def parse_args(argv=None):
                         "(exact to --schur-tol; fast_ddhmc module doc).")
     g.add_argument("--schur-lambda-sub", action="store_true",
                    help="The D_Lambda solve of each Schur refresh on the sub-lattice (needs --orex-block-lattice sub).")
+    g.add_argument("--schur-difference", action="store_true",
+                   help="The Schur actions in the difference form: |eta + P D(U')^-1 (D(U') - D(U)) y|^2, the same "
+                        "number to --schur-tol without the D_rest solve of each refresh; unmoved configurations "
+                        "get eta^dag eta without a solve (orex.py module doc; --schur-guess then has no effect).")
     g.add_argument("--orex-compact-md", action="store_true",
                    help="The block MD on the active links only (link updates, kicks, momenta, kinetic energy and "
                         "unitarisation on a compact array; the forces on the sub-lattice links, their active links "
@@ -440,7 +444,7 @@ def build_orex(args, device):
                schur_guess=args.schur_guess, schur_lambda_sub=args.schur_lambda_sub,
                block_action_guess=args.block_action_guess, compact_md=args.orex_compact_md,
                gauge_box=args.orex_gauge_box, block_draws=args.orex_block_draws,
-               wgauge_defect=args.wgauge_defect_plaquettes,
+               wgauge_defect=args.wgauge_defect_plaquettes, schur_difference=args.schur_difference,
                protocol_seed=derived_seed(args.seed, 0, STREAM_PROTOCOL),
                schur_seed=derived_seed(args.seed, 0, STREAM_SCHUR),
                n_chains=args.n_chains, tau=args.tau, n_steps=args.n_steps, integrator=args.integrator_levels,

@@ -65,6 +65,25 @@ so that the target stays tol |b|. The solution is the cold start's to the solver
 of the refresh, whose source D_dOmega v lies on Omega (O-REX sets it to a solve on the sub-lattice of
 the block, `orex.FermionOREX(schur_lambda_sub=True)`); the same CGNE passes and bookkeeping.
 
+Opt-in (O-REX, `orex.FermionOREX(schur_difference=True)`): `difference=True`, the difference form of
+the action, for links U' that differ from the links U of the refresh only on links with both
+endpoints in Omega (doc/fermions.md 5j, "Schur solves"). The same eta and the same number
+S(U') = |R(U')^-1 phi_R|^2 (to the solver tolerance) without the D_rest solve of the refresh and
+without phi_R. With y = D_Omega(U)^-1 D_dOmega v and z = D_bl^-1 D_dOmegaS y as above, x0 = y - z solves
+D(U) x0 = D_dOmega phi_R; dD = D(U') - D(U) maps Omega to Omega (the cut hops and D_rest do not change)
+and z lives on Omega*, so D(U') x0 = D_dOmega phi_R + dD y and
+    chi(U') = P(phi_R - D(U')^-1 D_dOmega phi_R) = P(phi_R - x0) + P D(U')^-1 dD y = v + P e,
+    e = D(U')^-1 s,   s = dD y = -kappa (H(U') - H(U)) y
+(P y = 0 and P(phi_R + z) = v). `refresh` draws eta (the same draw) and solves for y only (one solve on
+Omega, through `lambda_solve` when set); phi_R is never formed, so `phi` is None, `force` raises and
+`refresh_guess` plays no part. `action(U')` compares U' with the refresh links: a link outside
+Omega that moved raises (the identity needs it fixed); a configuration whose links inside Omega did
+not move has s = 0 and gets S = eta^dag eta exactly (no solve); the others are solved as one batch of
+the moved configurations: s from the hops of the full operator at U and U', one full solve of
+D(U') e = s at the tolerance relative to |s|. Per action: one full solve, against the D_rest and the
+full solve of the other path.
+`stats["sample_solves"]` counts every solve times its batch size (the configurations solved).
+
 `FastDDHMCHamiltonian` is `DDHMCHamiltonian` with these terms; it points the Schur term's refresh
 at the block term's cached block operator (`FastSchurTwoFlavour.block_source`).
 """
@@ -149,7 +168,8 @@ class FastSchurTwoFlavour(SchurTwoFlavour):
     Extra args (as `FastTwoFlavourWilson`): precision ("double": `lean_cg`; "mixed": complex64
     inner CG with complex128 residuals), check_every, inner_tol, max_outer (mixed: max_iter is
     the total inner budget per solve), colour_product; kernel ("off": `HalfLatticeWilson`, else a
-    kernel of `fused.KERNELS` for `FusedHalfLatticeWilson`), link_layout, strict.
+    kernel of `fused.KERNELS` for `FusedHalfLatticeWilson`), link_layout, strict; refresh_guess and
+    difference (opt-in, module doc).
 
     Internally phi_R is the half-lattice pair `_phi_h` = (even, odd); `phi` reads and writes it as a
     full-lattice tensor. `_solve(op, b, tol)` takes a half-lattice operator and a pair b = (b_e, b_o)
@@ -161,11 +181,14 @@ class FastSchurTwoFlavour(SchurTwoFlavour):
     def __init__(self, kappa, blocks, time_sign=-1.0, solver_tol=1e-10, action_tol=None, max_iter=5000,
                  on_unconverged="raise", precision="double", check_every=10, inner_tol=1e-6, max_outer=30,
                  colour_product="auto", kernel="off", link_layout=DEFAULT_LINK_LAYOUT, strict=False,
-                 refresh_guess=False):
+                 refresh_guess=False, difference=False):
         if precision not in ("double", "mixed"):
             raise ValueError(f"precision must be 'double' or 'mixed', got {precision!r}")
         self.refresh_guess = bool(refresh_guess)
         self._x_guess = None
+        self.difference = bool(difference)
+        self._diff = None  # difference form: (v, y, H(U) y) of the refresh, half-lattice pairs
+        self._link_sets = {}
         self.lambda_solve = None  # optional (U, b pair on Omega, tol) -> D_Omega^-1 b for the refresh (module doc)
         if colour_product not in COLOUR_PRODUCTS:
             raise ValueError(f"colour_product must be one of {COLOUR_PRODUCTS}, got {colour_product!r}")
@@ -190,7 +213,7 @@ class FastSchurTwoFlavour(SchurTwoFlavour):
 
     def reset_stats(self):
         super().reset_stats()
-        self.stats.update(cg_loop_iterations=0, outer_iterations=0, double_applications=0)
+        self.stats.update(cg_loop_iterations=0, outer_iterations=0, double_applications=0, sample_solves=0)
 
     # ---- full-lattice view of phi_R --------------------------------------------------------------
     @property
@@ -318,6 +341,7 @@ class FastSchurTwoFlavour(SchurTwoFlavour):
         if x0 is not None:
             x_e = x_e + x0[0]
         self.stats["refinements"] += refinements
+        self.stats["sample_solves"] += int(b_e.shape[0])
         self._count(SolverResult(None, iterations, residual), tol, self._solve_kind or "solve")
         return x_e, op.reconstruct_odd(x_e, b_o)
 
@@ -357,6 +381,77 @@ class FastSchurTwoFlavour(SchurTwoFlavour):
     def _clear_refresh(self):
         super()._clear_refresh()
         self._x_guess = None
+        self._diff = None
+
+    # ---- the difference form (module doc) ----------------------------------------------------------
+    @staticmethod
+    def _hops(op, psi):
+        """H psi as a half-lattice pair: (H_eo psi_o, H_oe psi_e)."""
+        return op.hop(psi[1], 0), op.hop(psi[0], 1)
+
+    def _refresh_difference(self, U, v):
+        """(v, y, H(U) y) with y = D_Omega(U)^-1 D_dOmega v at action_tol (`lambda_solve` when set): the
+        refresh of the difference form, no D_rest solve and no phi_R."""
+        full = self.full_operator(U)
+        b = self.D_dOmega(full, v)
+        if self.lambda_solve is not None:
+            y = self.lambda_solve(U, b, self.action_tol)
+        else:
+            y = self._solve(self.block_operator(U), b, self.action_tol)
+        return v, y, self._hops(full, y)
+
+    def _inside_links(self, device):
+        """(D,) + lattice bool on `device`: the links with both endpoints in Omega (cached)."""
+        key = str(device)
+        m = self._link_sets.get(key)
+        if m is None:
+            m = (self.blocks.inblock_links & self.blocks.black.unsqueeze(0)).to(device)
+            self._link_sets[key] = m
+        return m
+
+    def _moved(self, U0, U):
+        """((B,) bool: some link inside Omega differs between U0 and U, bool: some link outside does)."""
+        diff = (U != U0).flatten(-2).any(-1)  # (B, D) + lattice
+        inside = self._inside_links(U.device)
+        moved = (diff & inside).reshape(diff.shape[0], -1).any(1)
+        return moved, bool((diff & ~inside).any())
+
+    def _action_difference(self, U):
+        """S(U) = |v + P D(U)^-1 dD y|^2 (module doc): eta^dag eta, bitwise, where no link inside Omega
+        moved; one full solve for the batch of the moved configurations."""
+        if self._diff is None:
+            raise RuntimeError("eta is not set: call refresh(U, generator) first")
+        U0 = self._refresh_links
+        if U0._version != self._refresh_version:
+            raise RuntimeError("the links of the refresh were changed in place")
+        moved, outside = self._moved(U0, U)
+        if outside:
+            raise ValueError("difference form: links outside Omega moved since the refresh (fast_ddhmc module doc)")
+        S = self._refresh_action.clone()
+        idx = moved.nonzero().squeeze(-1)
+        if idx.numel() == 0:
+            return S
+        v, y, h0 = self._diff
+        k = self.kappa
+        if idx.numel() < moved.numel() and not (torch.is_tensor(k) and k.numel() > 1):
+            # the moved configurations only; the others keep eta^dag eta
+            v, y, h0 = ((p[0].index_select(0, idx), p[1].index_select(0, idx)) for p in (v, y, h0))
+            op = self._half_lattice(U.index_select(0, idx))
+        else:
+            idx = None
+            op = self.full_operator(U)
+        h1 = self._hops(op, y)
+        mk = -op._k
+        #   \       /
+        #    >~~~~~<     only the moved links exchange: s = dD y
+        #   /       \
+        s = self._masked("black", ((h1[0] - h0[0]).mul_(mk), (h1[1] - h0[1]).mul_(mk)))
+        e = self._as("action", self._solve, op, s, self.action_tol)
+        pe = self._masked("exterior_boundary", e)
+        S_m = sum(((a + b).conj() * (a + b)).real.reshape(a.shape[0], -1).sum(1) for a, b in zip(v, pe))
+        if idx is not None:
+            return S.index_copy_(0, idx, S_m)
+        return torch.where(moved, S_m, S)
 
     def chi_half(self, U, tol):
         """(x, chi) with x = D^-1 D_dOmega phi_R and chi = R^-1 phi_R = P(phi_R - x) (one full solve;
@@ -376,7 +471,11 @@ class FastSchurTwoFlavour(SchurTwoFlavour):
         unconverged (`SchurTwoFlavour` class doc)."""
         self._clear_refresh()
         eta = self._draw_eta(U, generator)
-        self._phi_h = self._as("refresh", self.R, U, self._split(eta))
+        if self.difference:  # eta and y only (module doc, difference form)
+            v = self._masked("exterior_boundary", self._split(eta))
+            self._diff = self._as("refresh", self._refresh_difference, U, v)
+        else:
+            self._phi_h = self._as("refresh", self.R, U, self._split(eta))
         self._set_refresh(U, eta)
 
     def chi(self, U, tol):
@@ -386,11 +485,15 @@ class FastSchurTwoFlavour(SchurTwoFlavour):
 
     def action(self, U):
         self.stats["action_calls"] += 1
+        if self.difference:
+            return self._action_difference(U)
         _, _, chi = self._as("action", self.chi_half, U, self.action_tol)
         return sum((c.conj() * c).real.reshape(c.shape[0], -1).sum(1) for c in chi)
 
     def force(self, U):
         """F_R = -2 kappa grad Re[zeta^dag H x] on the active links, zeta = gamma_5 D^-1 gamma_5 chi."""
+        if self.difference:
+            raise RuntimeError("the difference form never forms phi_R: no force (fast_ddhmc module doc)")
         self.stats["force_calls"] += 1
         op, x, chi = self._as("force", self.chi_half, U, self.solver_tol)
         g5 = (op.gamma5(chi[0]), op.gamma5(chi[1]))
