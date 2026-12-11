@@ -4564,7 +4564,7 @@ with the same script; at L_d = 2 margin 5 is the block 12^4):
 **NEO-REX with fermions** (`neorex.py`; `main_orex_fermions.py --flow`; `MODE=neorex8` of
 `job/debug_orex_fermions.sh`; tests in `test_fermions_neorex`). This is option 1 with a
 deterministic layer after every jump. So far only smearing-class layers have been run. The code
-accepts the residual class, but it is untested.
+accepts the residual class too (tested in the subsection "NEO-REX with fermions: residual class" below; no residual field trained on dynamical chains yet).
 
 *Verdict.* The algorithm is exact. The tests check it against O-REX, against the dense
 determinants and against the exact sampler, and the main_pt_obc layer is reproduced bitwise. It is
