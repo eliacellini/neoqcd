@@ -76,6 +76,11 @@
 #            or "name=" for O-REX; "name@seed=..." gives that run its own seed, default NSEED (16400)), one per
 #            GPU of GPUS (round robin; default all). A checkpoint that is not there yet is waited for up to NWAIT (900) s: the cnf_initial.pt
 #            of a PG run of the same job (job/debug_pg_fermions.sh MODE=train16) appears after its start.
+#   benchneo16  main/bench_orex_fermions.py on one GPU with the neorex16 settings (2 ladders from START16C,
+#            seed NSEED, no thermalisation) and the layer FLOW16: option 1, K in BENCH_KS16 (4,8), BENCH_REPS
+#            repetitions and one profiled (the layer keys), variants BENCH_VARIANTS16 (default: --flow-tol
+#            1e-12 (the reference), 1e-10, 1e-8, 1e-6, and 1e-12 with the layer on CUDA graphs, g12 =
+#            BENCH_GRAPHS16): the cost of the layer by part and the effect of the layer tolerance on W.
 # BLOCK_LATTICE (full) is --orex-block-lattice of the pilots; OREX_EXTRA (empty) more O-REX driver
 # options for every run (e.g. "--orex-md-kernels all --schur-lambda-sub"); GPU_B (1) is the GPU of
 # their second run (0 on a one-GPU job: both runs share it).
@@ -126,6 +131,15 @@ PHYS=(--D 4 --N 3 --beta 5.6 --fermions wilson --kappa 0.153 --time-sign -1 --de
       --tau 1.0 --n-gauge-substeps 4 --integrator omelyan --periodic-translation --steps 1000000 --log-every 10)
 P8=("${PHYS[@]}" --T 8 --L 8 --n-steps 8 --time-slice 4 --space-slice 3)
 P16=("${PHYS[@]}" --T 16 --L 16 --n-steps 10 --time-slice 0 --space-slice 0)
+# neorex16 and benchneo16: the 16^4 NEO-REX settings
+LADDER_FULL="${LADDER_FULL:-$R/rex/output/rex_fermions/pilot_ladder/ladder2.json}"
+START16C="${START16C:-$R/scal_e/output/orex_fermions/plaq16_66489415/hmc_cont/checkpoint}"
+LOREX="${LOREX:---orex-block-lattice sub --orex-md-kernels all --schur-lambda-sub --schur-guess --block-force-tol 1e-6 --schur-tol 1e-6 --block-action-guess --orex-compact-md --orex-gauge-box --wgauge-defect-plaquettes}"
+read -r -a lorex <<< "$LOREX"
+NFLOW_FLAGS="${NFLOW_FLAGS:---nf-layer-type smearing --use-hyper-smearing --hyper-smearing-mode class --hyper-hidden-dim 16 --hyper-depth 2}"
+N16COMMON=("${P16[@]}" --time-slice 8 --space-slice 8 "${FAST[@]}" --force-tol 1e-5 "${OREX[@]}" "${lorex[@]}"
+           --ladder "$LADDER_FULL" --start-repeat --swap-parity alternating --option 1 --block-size 12 --margin 5
+           --start-config "$START16C")
 
 minutes_left() {  # minutes until DEADLINE - SUMMARY_S, divided by $1 (runs still to go one after the other)
   awk -v s="$(( DEADLINE - $(date +%s) - SUMMARY_S ))" -v n="${1:-1}" 'BEGIN{m = s / 60 / n; printf "%.1f", (m > 1 ? m : 1)}'
@@ -325,19 +339,12 @@ EOF
     done
     finish "${NAMES[@]}" ;;
   neorex16)
-    LADDER_FULL="${LADDER_FULL:-$R/rex/output/rex_fermions/pilot_ladder/ladder2.json}"
-    START16C="${START16C:-$R/scal_e/output/orex_fermions/plaq16_66489415/hmc_cont/checkpoint}"
-    LOREX="${LOREX:---orex-block-lattice sub --orex-md-kernels all --schur-lambda-sub --schur-guess --block-force-tol 1e-6 --schur-tol 1e-6 --block-action-guess --orex-compact-md --orex-gauge-box --wgauge-defect-plaquettes}"
-    read -r -a lorex <<< "$LOREX"
     NRUNS="${NRUNS:?NRUNS: name=flow checkpoint (or name= for O-REX) ...}"
-    NFLOW_FLAGS="${NFLOW_FLAGS:---nf-layer-type smearing --use-hyper-smearing --hyper-smearing-mode class --hyper-hidden-dim 16 --hyper-depth 2}"
     NKS="${NKS:-4,8,16}" NSEED="${NSEED:-16400}" NWAIT="${NWAIT:-900}"
     read -r -a gpus <<< "${GPUS:-$(seq -s ' ' 0 $(( $(nvidia-smi -L 2>/dev/null | wc -l) - 1 )))}"
     [[ "${#gpus[@]}" -ge 1 ]] || gpus=(0)
-    common=("${P16[@]}" --time-slice 8 --space-slice 8 "${FAST[@]}" --force-tol 1e-5 "${OREX[@]}" "${lorex[@]}"
-            --ladder "$LADDER_FULL" --n-chains "${N16CHAINS:-2}" --therm "${N16THERM:-20}" --start-repeat
-            --swap-parity alternating --orex-steps "$NKS" --option 1 --block-size 12 --margin 5
-            --start-config "$START16C" --seed "$NSEED" --save-every 25)
+    common=("${N16COMMON[@]}" --n-chains "${N16CHAINS:-2}" --therm "${N16THERM:-20}" --orex-steps "$NKS"
+            --seed "$NSEED" --save-every 25)
     read -r -a nruns <<< "$NRUNS"
     i=0; NAMES=()
     for spec in "${nruns[@]}"; do
@@ -368,6 +375,19 @@ EOF
     timeout -s TERM "$(( DEADLINE - $(date +%s) ))" python main/bench_orex_fermions.py --device cuda "${common[@]}" \
       --bench-options "$BENCH_OPTIONS" --bench-ks "$BENCH_KS" --bench-reps "$BENCH_REPS" --bench-profile \
       --bench-minutes "$m" --bench-out "$OUT/${MODE}.json" --bench-variants "${variants[@]}"
+    echo "=== $(date -Is) ${MODE} exit $?: $OUT/${MODE}.json"
+    exit 0 ;;
+  benchneo16)
+    FLOW16="${FLOW16:?FLOW16: the flow (a CNF checkpoint of main_pg_fermions.py)}"
+    variants="${BENCH_VARIANTS16:-t12=--flow-tol 1e-12|t10=--flow-tol 1e-10|t8=--flow-tol 1e-8|t6=--flow-tol 1e-6|g12=--flow-tol 1e-12}"
+    IFS='|' read -r -a variants <<< "$variants"
+    m="${BENCH_MINUTES:-$(minutes_left 1)}"
+    echo "=== $(date -Is) ${MODE} (new cells for ${m} min): flow ${FLOW16}, K ${BENCH_KS16:-4,8}, variants: ${variants[*]}"
+    timeout -s TERM "$(( DEADLINE - $(date +%s) ))" python main/bench_orex_fermions.py --device cuda \
+      "${N16COMMON[@]}" --n-chains 2 --seed "${NSEED:-16400}" --flow "$FLOW16" --flow-flags="$NFLOW_FLAGS" \
+      --bench-options 1 --bench-ks "${BENCH_KS16:-4,8}" --bench-reps "$BENCH_REPS" --bench-profile \
+      --bench-flow-graphs "${BENCH_GRAPHS16:-g12}" --bench-minutes "$m" --bench-out "$OUT/${MODE}.json" \
+      --bench-variants "${variants[@]}"
     echo "=== $(date -Is) ${MODE} exit $?: $OUT/${MODE}.json"
     exit 0 ;;
   *) echo "unknown MODE ${MODE}"; exit 2 ;;
