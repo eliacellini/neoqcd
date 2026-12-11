@@ -47,6 +47,18 @@
 #             GPU 0). Sampling does not depend on the field, so the three trainings see the same chains
 #             too. Outputs in PILOT (default output/pg_fermions/pilot<RUNGS>): joint/, quenched_q/,
 #             quenched_b/, eval_<run>_<job>/, *.log.
+#   train16   16^4 training of two fields side by side (doc 5j "NEO-REX with fermions"): one single-process
+#             run per GPU on the 10 rungs of LADDER16 (the L_d = 2 ladder of doc 5j "Full ladder") x 2
+#             chains, the defect at t = s = 8 (the patch of a NEO-REX layer must not wrap), the HMC of the
+#             16^4 O-REX runs without their fused kernels (tau 1, N16 (10) Omelyan steps, 4 gauge substeps),
+#             mixed precision. GPU 0 the joint loss, GPU 1 the quenched loss at loss_beta = beta (5.6). Start:
+#             the 16 chains of START16C (the continued HMC, trajectory 503) and chains 0-3 once more (20
+#             configurations; the --start-repeat rule of main_orex_fermions.py). THERM16 (0) trajectories and
+#             WARMUP16 (0) REX steps first: a 16^4 trajectory costs minutes on this path. Checkpoint every
+#             epoch, killed TRAIN_S seconds after the start (default: the job's time left - 90 s; resumable).
+#             NEO16 (empty) = NRUNS of job/debug_orex_fermions.sh MODE=neorex16, run meanwhile on GPUs 2 and 3
+#             (e.g. NEO16="o16= i16=<OUT16>/joint/cnf_initial.pt", with OUT16 given at submission).
+#             Outputs in OUT16 (default output/pg_fermions/train16_<job>): joint/, quenched_b/, start20/, *.log.
 # Extra flags after the script name go to main_pg_fermions.py (e.g. --quenched-loss --loss-beta 5.79).
 # Outputs in output/pg_fermions/<name>/ (metrics.jsonl, config.json, run_info.json, cnf_initial.pt,
 # cnf_checkpoint.pt and its rank shards; evaluation: evaluation.json, pinn.csv, flowed_swaps*.csv,
@@ -231,6 +243,64 @@ case "$MODE" in
       wait "$mutation_pid" || true
       echo "--- mutations"; tail -n 60 "$P/mutations_${SLURM_JOB_ID}.log" || true
     fi
+    ;;
+  train16)
+    R16=/leonardo_work/INF26_sft/ecellini/ferm_runs
+    START16C="${START16C:-$R16/scal_e/output/orex_fermions/plaq16_66489415/hmc_cont/checkpoint}"
+    LADDER16="${LADDER16:-$R16/rex/output/rex_fermions/pilot_ladder/ladder2.json}"
+    OUT16="${OUT16:-output/pg_fermions/train16_${SLURM_JOB_ID}}"
+    mkdir -p "$OUT16"
+    python - "$START16C" "$OUT16/start20" <<'EOF'
+import sys
+from pathlib import Path
+from neoqcd.fermions.io import load_state, save_state
+from neoqcd.fermions.lattice import Geometry
+U, meta, _ = load_state(sys.argv[1])
+g, n = meta["geometry"], U.shape[0]
+idx = [b % n for b in range(20)]  # entry b <- configuration b mod n (main_orex_fermions.py --start-repeat)
+Path(sys.argv[2]).mkdir(parents=True, exist_ok=True)
+save_state(Path(sys.argv[2], "checkpoint"), U[idx].clone(), geometry=Geometry(g["D"], g["T"], g["L"], g["N"]),
+           beta=meta["beta"], fermions=meta["fermions"], trajectory=meta["trajectory"], time_sign=meta["time_sign"],
+           kappa=meta["kappa"], extra={"source": sys.argv[1], "chains": idx})
+print(f"=== start20: chains {idx} of {sys.argv[1]} (trajectory {meta['trajectory']})", flush=True)
+EOF
+    left=$(squeue -h -j "$SLURM_JOB_ID" -o %L 2>/dev/null || true)
+    if [[ "$left" =~ ^([0-9]+):([0-9]+)$ ]]; then left=$(( 10#${BASH_REMATCH[1]} * 60 + 10#${BASH_REMATCH[2]} ))
+    elif [[ "$left" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
+      left=$(( 10#${BASH_REMATCH[1]} * 3600 + 10#${BASH_REMATCH[2]} * 60 + 10#${BASH_REMATCH[3]} ))
+    else left=1800; fi
+    TRAIN_S="${TRAIN_S:-$(( left - 90 ))}"
+    PHYS16=(--D 4 --T 16 --L 16 --N 3 --beta 5.6 --fermions wilson --kappa 0.153 --time-sign -1
+            --defect-shape cube --defect-size 2 --time-slice 8 --space-slice 8
+            --parameter-ladder "$LADDER16" --replicas 10 --batch-size 2 --swap-parity alternating
+            --tau 1.0 --n-steps "${N16:-10}" --n-gauge-substeps 4 --integrator omelyan --fast --precision mixed
+            --seed "$SEED" --start-config "$OUT16/start20/checkpoint" --therm "${THERM16:-0}" --warmup "${WARMUP16:-0}")
+    train_one() {  # GPU NAME flags...: one single-process training on one GPU, killed after TRAIN_S
+      local gpu="$1" name="$2"; shift 2
+      echo "=== $(date -Is) GPU ${gpu} ${name} (${TRAIN_S} s): $*"
+      CUDA_VISIBLE_DEVICES="$gpu" timeout --signal=TERM "$TRAIN_S" \
+        python main/main_pg_fermions.py --device cuda "${PHYS16[@]}" "${FIELD[@]}" --save-every 1 --epochs 100000 \
+        --resume --quiet --output-dir "$OUT16/$name" "$@" > "$OUT16/${name}.log" 2>&1 \
+        || echo "=== GPU ${gpu} ${name}: exit $? (124: stopped at ${TRAIN_S} s)"
+    }
+    #   [s0]->[s1]->[s1]->[s2]   both chains of a rung walk the ladder
+    train_one 0 joint & p0=$!
+    train_one 1 quenched_b --quenched-loss --loss-beta 5.6 & p1=$!
+    if [[ -n "${NEO16:-}" ]]; then
+      (GPUS="2 3" MODE=neorex16 NRUNS="$NEO16" bash job/debug_orex_fermions.sh > "$OUT16/neorex16.log" 2>&1) & p2=$!
+    else
+      p2=$p1
+    fi
+    wait "$p0" "$p1" "$p2" || true
+    for run in joint quenched_b; do
+      if [[ -f "$OUT16/$run/metrics.jsonl" ]]; then
+        echo "--- ${run}: $(wc -l < "$OUT16/$run/metrics.jsonl") epochs; last line:"
+        tail -n 1 "$OUT16/$run/metrics.jsonl" | cut -c1-1500
+      else
+        echo "--- ${run}: no metrics; log tail:"; tail -n 20 "$OUT16/${run}.log" || true
+      fi
+    done
+    [[ -z "${NEO16:-}" ]] || tail -n 40 "$OUT16/neorex16.log"
     ;;
   smoke)
     S=output/pg_fermions/smoke_${SLURM_JOB_ID}
