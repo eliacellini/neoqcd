@@ -25,7 +25,11 @@ run's lattice, beta, defect and ladder ends plus --flow-flags (its network optio
 "--hyper-smearing-mode class"; later flags win). The constructor refuses a layer that moves links
 outside the active links of the block, or a defect whose patch would wrap. The --therm steps stay plain
 REX; K = 1 too unless --flow-k1. Extra outputs: attempts.npz flow_gauge, lnJ, flow_pf; steps.csv
-flow_* columns; run_meta.json "flow". Without --flow the driver is O-REX, unchanged.
+flow_* columns; run_meta.json "flow" and "flow_inverse" (the fixed point of the inverse). Without --flow
+the driver is O-REX, unchanged. Residual class (doc 5j "NEO-REX with fermions: residual class"):
+--flow-flags "--nf-layer-type residual --residual-mode class --residual-n-pt 1 --residual-eta-mode hyper"
+(patch buffer 3: 3 <= t <= T - 3, 3 <= s <= L - L_d - 3); --flow-inverse-tol / --flow-inverse-max-iter
+set its fixed-point inverse (default 1e-12, 100), which stops the run if it does not converge.
 
 Start: --start-config (a main_hmc.py / REX checkpoint at bc = 1, the run's beta and kappa), with
 --start-repeat to reuse its configurations cyclically; default cold.
@@ -183,6 +187,12 @@ def parse_args(argv=None):
                    help="Seed of the layers' pseudofermion stream (default: derived from --seed, tag 5).")
     f.add_argument("--flow-k1", action="store_true",
                    help="Run one layer at K = 1 too (default: K = 1 is the plain REX swap).")
+    f.add_argument("--flow-inverse-tol", type=float, default=None,
+                   help="Fixed-point tolerance of the layer's inverse (replicas going down): the largest entry of "
+                        "|X(U) U - U'| of a masked update (default: the layer's, 1e-12). A residual-class inverse that "
+                        "does not reach it within --flow-inverse-max-iter iterations stops the run.")
+    f.add_argument("--flow-inverse-max-iter", type=int, default=None,
+                   help="Iterations of that fixed point at most (default: the layer's, 100).")
     args = p.parse_args(argv)
     validate_common(args)
     validate_kernels(args)
@@ -226,6 +236,12 @@ def parse_args(argv=None):
             raise SystemExit("--flow: the defect patch layers are 4D SU(3) with a cube defect")
         if not args.flow_tol > 0:
             raise SystemExit("--flow-tol must be > 0")
+        if args.flow_inverse_tol is not None and not args.flow_inverse_tol > 0:
+            raise SystemExit("--flow-inverse-tol must be > 0")
+        if args.flow_inverse_max_iter is not None and args.flow_inverse_max_iter < 1:
+            raise SystemExit("--flow-inverse-max-iter must be >= 1")
+    elif args.flow_inverse_tol is not None or args.flow_inverse_max_iter is not None:
+        raise SystemExit("--flow-inverse-tol and --flow-inverse-max-iter need --flow")
     return args
 
 
@@ -410,7 +426,8 @@ def build_orex(args, device):
         # streams: the same seeds then give O-REX and NEO-REX the same trajectories until they differ
         dev = torch.device(device)
         with torch.random.fork_rng(devices=[dev.index or 0] if dev.type == "cuda" else []):
-            flow = DefectPatchFlow(flow_runner_flags(args), device=device, checkpoint=args.flow)
+            flow = DefectPatchFlow(flow_runner_flags(args), device=device, checkpoint=args.flow,
+                                   inverse_tol=args.flow_inverse_tol, inverse_max_iter=args.flow_inverse_max_iter)
         flow_seed = derived_seed(args.seed, 0, STREAM_FLOW) if args.flow_seed is None else args.flow_seed
         flow_kwargs = dict(flow=flow, flow_tol=args.flow_tol, flow_at_k1=args.flow_k1, flow_seed=flow_seed)
     orex = cls(geometry, args.beta, akw.pop("kappa"), defect_mask, args.ladder_values, blocks, **flow_kwargs,
@@ -530,6 +547,8 @@ def main(argv=None):
                 "run": info,
                 "steps_done": orex.n_steps_done, "finished": bool(final and orex.n_steps_done >= total),
                 "elapsed_seconds": time.time() - t_start, "summary": summary}
+        if neo and hasattr(orex.flow, "inverse_stats"):
+            meta["flow_inverse"] = orex.flow.inverse_stats()
         atomic_json_save(clean_json(meta), paths["run_meta.json"])
         return summary
 
@@ -598,6 +617,8 @@ def main(argv=None):
                        f"{cost['block_solves_per_attempt']:.2f} block solves/attempt, {cost['seconds_per_step']:.2f} s/step"
                        + (f", flow {cost['flow_seconds_per_attempt']:.3f} s and {cost['flow_solves_per_attempt']:.2f} "
                           "solves/attempt" if "flow_s" in rows[0] else ""))
+    if neo and hasattr(orex.flow, "inverse_stats"):
+        _log(args, f"flow inverse: {orex.flow.inverse_stats()}")
     _log(args, f"done: {summary.get('steps_measured')} measured steps -> {out}")
     return {"out": str(out), "summary": summary}
 
