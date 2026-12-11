@@ -4576,6 +4576,12 @@ alone has a variance of about 7 per replica (as §5h found). With it, O-REX and 
   of 2.1-4.1 per replica and 2.4-2.6 per pair;
 - the pseudofermion term that the layer adds is small (variance ≤ 0.009).
 
+At 16^4 ("16^4 test" below: the 12^4 block at margin 5, the defect at t = s = 8), the block is
+viable and NEO-REX with the untrained field reproduces O-REX. The fields trained at 16^4 had one
+debug job, 6 epochs. They cut the variance of the work without its fermion parts by about 12 %, too
+little to move the acceptance (about +0.02, below the errors of ±0.03-0.05). The layers add 14-31 %
+to the cost of an attempt. The training is the limit: an epoch costs 4 minutes.
+
 *Protocol and work.* Step n of a protocol with points c_0, ..., c_K:
 1. the jump c_n → c_{n+1} at fixed links (work ΔS_g, as in O-REX);
 2. the layer U_n → U′_n = f_n(U_n);
@@ -4635,8 +4641,8 @@ architecture, lattice, defect, β, network and trained interval. The checkpoint 
   layer that has a moved link outside the active links of the block.
 - `check` requires the lattice and the defect links to be the run's.
 - The patch is cut without wrap: b ≤ t ≤ T − b and b ≤ s ≤ L − L_d − b, with b = 2 (2 + n_pt for
-  the residual class). The 16^4 runs put the defect at t = s = 0, so a NEO-REX run there must move
-  the defect.
+  the residual class). The O-REX runs at 16^4 put the defect at t = s = 0, so a NEO-REX run there
+  must move the defect (`MODE=neorex16` puts it at t = s = 8).
 - At 8^4 with the defect at t = 4, corner 3, the 6^4 block holds the layer at margin 2. At margin 3,
   194 of the 226 links lie outside the active links.
 
@@ -4776,18 +4782,198 @@ Notes on the table:
   9.53 s per step against 8.47 s for O-REX.
 - Data: `ferm_wt/neo_e/output/orex_fermions/neorex8_66838523/`.
 
+*16^4 test* (11 December, jobs 66842708 and 66844411, code ad2181c-d921f1d of wip/neo2, worktree
+`ferm_wt/neo2_e`). The goal: the first test of the gain where the block is viable, with fields
+trained at 16^4.
+
+Training (`job/debug_pg_fermions.sh MODE=train16`, GPUs 0-1 of job 66842708):
+- 16^4, β 5.6, κ 0.153, L_d = 2 with the defect at t = s = 8, the 10-rung ladder of "Full ladder",
+  2 chains per rung. Field and optimiser as in 5d: defect-hyper-smearing class, hidden 16, depth 2,
+  Adam with lr 1e-3.
+- HMC: τ 1, 10 Omelyan steps, 4 gauge substeps, mixed precision. This is the fast path without the
+  fused kernels, which the PG trainer refuses.
+- Start: the 16 chains of the continued HMC (trajectory 503), with chains 0-3 used twice to make 20
+  configurations (the `--start-repeat` rule of the O-REX driver). There is no thermalisation,
+  because a trajectory costs minutes on this path.
+- Two fields side by side, one A100 each: the joint loss (joint16) and the quenched loss at
+  loss_beta = 5.6 (quenched16).
+- Estimate made before the job, from the 5d logs:
+  - At 8^4 with 16 configurations on one A100, an epoch takes 10.4 s, of which 8.4 s is the
+    trajectory.
+  - The trajectory cost grows with the batch as 2.5 → 8.4 s from 4 to 16 configurations. So it is
+    throughput-bound, and its cost scales with the volume.
+  - Scaling by 16 (volume) × 20/16 (configurations) × 1.22 (10 steps instead of 8) gives ~205 s per
+    trajectory, ~225 s per epoch, and about 7 epochs per debug job.
+  - At 8^4 the PINN variance, averaged over the rungs, was 13.5, 11.6, 9.5 and 6.7 (×1e-3) over
+    epochs 1-5, 6-10, 11-20 and 21-30. It scattered by ±40 % between epochs. So 7 epochs are not
+    enough to see the loss move.
+- Measured, joint loss: 251 s per epoch. The trajectory takes 228 s (4480 CG applications). The loss
+  takes 22 s, of which 20 s is the fermion term.
+- Measured, quenched loss: 239 s per epoch, of which 11 s is the loss.
+- Each field got 6 epochs in 28 minutes. HMC acceptance was 0.65-0.80.
+- Loss curve. The PINN variance averaged over the rungs was 4.4, 2.3, 0.8, 0.4, 0.3 and 1.9
+  (×1e-3) at epochs 1-6. Both runs give the same values to the digits shown: they see the same
+  chains, and their fields differ only by six small Adam steps.
+  - With 2 chains per rung, each rung's value is a 2-sample variance, so no trend can be read.
+  - These values cannot be compared with the 8^4 ones: V Var(ξ) of a patch-local residual scales
+    as 1/V.
+  - The fermion part of the variance is 3e-9 to 3e-7.
+  - The gradient norm falls from 4.81e-3 to 4.14e-3 (joint) and 4.15e-3 (quenched).
+- Outputs: `ferm_wt/neo2_e/output/pg_fermions/train16/` (pg_summary.txt).
+
+Pilot (`job/debug_orex_fermions.sh MODE=neorex16`; GPUs 2-3 of 66842708 and all four of
+66844411; 27 minutes per run):
+- Physics: pilot16 with the defect at t = s = 8; the 10-rung ladder × 2 ladders from the continued
+  HMC (`--start-repeat`); 20 plain REX steps; then the K cycle 4, 8, 16.
+- Protocol: option 1, the 12^4 block at margin 5, block HMC τ 1 with 3 steps. HMC force solves at
+  1e-5 and the LOREX options of `MODE=ladder`, as in the K scan.
+- Runs with seed 16400: O-REX (o16), and NEO-REX with the initial field (i16), with joint16 (j16)
+  and with quenched16 (q16), the last two at epoch 6.
+- Runs with seed 16401: O-REX (o16b) and NEO-REX with the initial field (i16b).
+- Analysis: `analysis/orex_fermions/acceptance_work.py` (W_rest added) and `c1_plaquette.py`, cut
+  40. There are 22-34 attempts per edge and K.
+- W_rest = gauge + flow_gauge − lnJ is the work without its fermion parts (W_gauge for O-REX).
+  Variances are per replica, as in the K scan.
+
+| run | A, K = 4 / 8 / 16 | Var W_rest, K = 4 / 8 / 16 | Var W_Schur | Var flow_pf, K = 4 / 8 / 16 | s / attempt | s / step |
+|---|---|---|---|---|---|---|
+| o16 | 0.524(32) / 0.667(28) / 0.740(27) | 0.634(35) / 0.445(19) / 0.228(16) | 0.022-0.030 | – | 1.07 / 1.34 / 1.87 | 9.7 / 12.1 / 16.8 |
+| o16b | 0.549(21) / 0.681(42) / 0.704(39) | 0.650(42) / 0.380(31) / 0.229(20) | 0.027-0.031 | – | 1.07 / 1.34 / 1.87 | 9.7 / 12.0 / 16.9 |
+| i16 | 0.551(28) / 0.687(32) / 0.750(74) | 0.641(36) / 0.371(26) / 0.224(12) | 0.022-0.029 | 4e-7 / 2e-7 / 8e-8 | 1.22 / 1.63 / 2.46 | 11.0 / 14.7 / 22.1 |
+| i16b | 0.556(14) / 0.648(25) / 0.709(15) | 0.555(35) / 0.443(30) / 0.227(16) | 0.024-0.029 | 4e-7 / 2e-7 / 1e-7 | 1.22 / 1.63 / 2.45 | 10.9 / 14.7 / 22.1 |
+| j16 | 0.583(34) / 0.634(26) / 0.769(51) | 0.550(41) / 0.346(29) / 0.204(8) | 0.025-0.030 | 1.3e-4 / 5.9e-5 / 2.9e-5 | 1.22 / 1.64 / 2.46 | 11.0 / 14.7 / 22.2 |
+| q16 | 0.579(40) / 0.727(32) / 0.738(67) | 0.566(43) / 0.358(24) / 0.198(13) | 0.022-0.030 | 1.3e-4 / 7.2e-5 / 3.0e-5 | 1.22 / 1.63 / 2.45 | 11.0 / 14.7 / 22.2 |
+
+How to read the table:
+- A is the swap acceptance averaged over the 9 edges. Its error is the larger of the time-block
+  jackknife (4 blocks per ladder) and the spread of the 2 ladders. Var W_Schur is the range over K.
+- Block-HMC acceptance is 0.83-0.94 per edge in every run. The global HMC acceptance is 0.76-0.83
+  (7.13 s of each step).
+- Acceptance per edge, with the same errors:
+
+K = 4:
+
+| edge | c_k → c_k+1 | o16 | o16b | i16 | i16b | j16 | q16 |
+|---|---|---|---|---|---|---|---|
+| 0 | 0.000 → 0.155 | 0.625(67) | 0.59(12) | 0.54(12) | 0.542(61) | 0.58(10) | 0.667(83) |
+| 1 | 0.155 → 0.290 | 0.531(31) | 0.56(12) | 0.583(83) | 0.62(12) | 0.625(76) | 0.58(14) |
+| 2 | 0.290 → 0.412 | 0.562(91) | 0.53(28) | 0.708(76) | 0.583(83) | 0.62(12) | 0.67(11) |
+| 3 | 0.412 → 0.521 | 0.469(94) | 0.53(16) | 0.583(55) | 0.50(11) | 0.58(10) | 0.625(76) |
+| 4 | 0.521 → 0.620 | 0.53(16) | 0.625(94) | 0.542(61) | 0.58(12) | 0.58(10) | 0.625(98) |
+| 5 | 0.620 → 0.712 | 0.50(11) | 0.50(19) | 0.54(12) | 0.50(17) | 0.46(13) | 0.500(89) |
+| 6 | 0.712 → 0.803 | 0.656(94) | 0.438(63) | 0.54(11) | 0.583(83) | 0.62(21) | 0.583(83) |
+| 7 | 0.803 → 0.899 | 0.344(66) | 0.66(16) | 0.42(17) | 0.625(76) | 0.458(61) | 0.38(12) |
+| 8 | 0.899 → 1.000 | 0.50(19) | 0.50(12) | 0.500(63) | 0.46(14) | 0.71(12) | 0.58(10) |
+| mean | | 0.524(32) | 0.549(21) | 0.551(28) | 0.556(14) | 0.583(34) | 0.579(40) |
+
+K = 8:
+
+| edge | c_k → c_k+1 | o16 | o16b | i16 | i16b | j16 | q16 |
+|---|---|---|---|---|---|---|---|
+| 0 | 0.000 → 0.155 | 0.750(94) | 0.750(94) | 0.75(10) | 0.75(12) | 0.625(98) | 0.708(76) |
+| 1 | 0.155 → 0.290 | 0.812(78) | 0.688(91) | 0.818(63) | 0.54(15) | 0.750(83) | 0.833(83) |
+| 2 | 0.290 → 0.412 | 0.500(82) | 0.781(74) | 0.62(12) | 0.708(42) | 0.58(17) | 0.71(12) |
+| 3 | 0.412 → 0.521 | 0.719(57) | 0.625(94) | 0.73(10) | 0.750(83) | 0.667(89) | 0.750(83) |
+| 4 | 0.521 → 0.620 | 0.66(16) | 0.625(82) | 0.792(88) | 0.50(11) | 0.750(83) | 0.708(98) |
+| 5 | 0.620 → 0.712 | 0.72(16) | 0.656(66) | 0.636(21) | 0.62(13) | 0.62(21) | 0.667(89) |
+| 6 | 0.712 → 0.803 | 0.656(94) | 0.656(81) | 0.667(63) | 0.583(83) | 0.458(88) | 0.58(10) |
+| 7 | 0.803 → 0.899 | 0.656(94) | 0.688(91) | 0.55(10) | 0.79(11) | 0.583(83) | 0.792(88) |
+| 8 | 0.899 → 1.000 | 0.531(74) | 0.656(81) | 0.625(98) | 0.583(83) | 0.667(63) | 0.79(12) |
+| mean | | 0.667(28) | 0.681(42) | 0.687(32) | 0.648(25) | 0.634(26) | 0.727(32) |
+
+K = 16:
+
+| edge | c_k → c_k+1 | o16 | o16b | i16 | i16b | j16 | q16 |
+|---|---|---|---|---|---|---|---|
+| 0 | 0.000 → 0.155 | 0.84(16) | 0.74(15) | 0.67(25) | 0.73(11) | 0.81(19) | 0.77(15) |
+| 1 | 0.155 → 0.290 | 0.875(62) | 0.62(12) | 0.833(63) | 0.833(63) | 0.792(61) | 0.792(61) |
+| 2 | 0.290 → 0.412 | 0.719(74) | 0.65(12) | 0.917(55) | 0.731(85) | 0.846(54) | 0.769(77) |
+| 3 | 0.412 → 0.521 | 0.62(12) | 0.750(82) | 0.67(13) | 0.71(12) | 0.750(83) | 0.708(76) |
+| 4 | 0.521 → 0.620 | 0.69(12) | 0.794(53) | 0.58(17) | 0.65(10) | 0.808(52) | 0.769(99) |
+| 5 | 0.620 → 0.712 | 0.688(62) | 0.688(78) | 0.750(55) | 0.62(12) | 0.667(89) | 0.83(17) |
+| 6 | 0.712 → 0.803 | 0.750(67) | 0.618(53) | 0.83(17) | 0.62(11) | 0.69(15) | 0.692(96) |
+| 7 | 0.803 → 0.899 | 0.750(82) | 0.719(88) | 0.750(83) | 0.750(83) | 0.71(12) | 0.54(21) |
+| 8 | 0.899 → 1.000 | 0.719(88) | 0.76(12) | 0.750(83) | 0.73(12) | 0.846(77) | 0.769(77) |
+| mean | | 0.740(27) | 0.704(39) | 0.750(74) | 0.709(15) | 0.769(51) | 0.738(67) |
+
+Reading:
+- O-REX at t = s = 8 agrees with the K scan at t = s = 0.
+  - A, pooled over o16 and o16b: 0.541(17), 0.671(23) and 0.728(22), against 0.567(13), 0.647(13)
+    and 0.720(12). That is −1.2σ, +0.9σ and +0.3σ.
+  - Var W_gauge is 0.64, 0.43 and 0.23 against 0.62, 0.40 and 0.224. Var W_Schur is 0.022-0.031
+    against 0.023-0.033.
+  - The cost per attempt is the same.
+- The initial field gives O-REX.
+  - A, pooled: 0.555(12), 0.663(20) and 0.710(14), that is +0.7σ, −0.3σ and −0.7σ from O-REX.
+  - Var lnJ is ~1e-5.
+  - Within the run, Var W_rest is 0.99 of the variance of the jumps alone.
+- The 6-epoch fields act, and joint and quenched do the same, as at 8^4.
+  - Within a run, Var W_rest is 0.86-0.88 of the variance of the jumps alone (0.99 for the initial
+    field).
+  - Against the pool of the four O-REX and initial runs, Var W_rest is 0.90(6), 0.85(6) and 0.89(5)
+    at K = 4, 8 and 16.
+  - Var flow_pf grows to 1.3e-4 at K = 4, which is negligible.
+- The acceptance does not show the gain.
+  - Trained, pooled: 0.581(26), 0.670(45) and 0.757(41). The O-REX and initial runs together give
+    0.550(10), 0.666(15) and 0.715(12). The differences are +0.031(28), +0.004(47) and
+    +0.042(43).
+  - At these variances (Var W_pair 0.4-1.4), a 12 % smaller Var W_rest moves A by about 0.02, which
+    is below the errors.
+- Exactness.
+  - ⟨e^{−W_pair}⟩ over all edges and K, with 8 time blocks per ladder: o16 1.022(41), o16b
+    1.038(36), i16 1.021(37), i16b 1.002(53), j16 0.961(43) and q16 1.001(40). Per K every value is
+    within 1.6σ of 1, and ⟨W_pair⟩ − Var W_pair / 2 is within 1.7σ of 0.
+  - Per edge (22-34 attempts), χ²/n of (⟨e^{−W_pair}⟩ − 1)/error over the 27 edge-K cells is
+    0.9-2.7. The O-REX runs give 1.8 and 2.5 too: at this statistics the per-edge errors of these
+    exponential averages are too small.
+- The c = 1 plaquette, minus 0.564898(37), in 1e-6:
+  - o16 +16(112), o16b −55(101), i16 +159(129), i16b +152(102), j16 +25(126) and q16 +174(90);
+  - pooled: O-REX −24(80), initial +154(84) and trained +127(77).
+  - All of these are within the known run-to-run spread of ~2e-4.
+- The plaquette per rung:
+  - The two O-REX runs differ from each other with χ² = 57.9 for 10 rungs. Single-run errors miss
+    the slow fluctuations, as in "Full ladder".
+  - O-REX − initial gives χ² = 35 for 10 with the plain errors. Per rung it is within 2.2σ once the
+    O-REX pool's errors are inflated by 2.4.
+  - O-REX − trained gives χ² = 11.8 for 10, and initial − trained 12.7 for 10.
+- Cost. The layers add 0.125, 0.25 and 0.50 s per attempt at K = 4, 8 and 16. That is +14, +22 and
+  +31 % per attempt (1.22, 1.63 and 2.45 s against 1.07, 1.34 and 1.87 s).
+  - A layer, 18 replicas in a batch, takes 0.28 s. That is one Λ solve on the 12^4 block at
+    `--flow-tol` 1e-12 (~158 CG iterations, against ~67 for a block-HMC solve at 1e-6), plus the
+    map and its gauge change on the whole lattice.
+  - At 8^4, with the 6^4 block, the layers cost 14-15 % of the protocol alone.
+  - A looser `--flow-tol` and the map on the sub-lattice are the obvious cuts. At the present gain,
+    NEO-REX loses in C·τ.
+- Outputs: `ferm_wt/neo2_e/output/orex_fermions/neorex16_66842708/` (o16, i16) and
+  `neorex16_66844411/` (o16b, i16b, j16, q16, with jarzynski_pooled.txt, acceptance_per_edge.md
+  and c1_plaquette_all_runs.txt for all six runs).
+
+What a longer training needs:
+- Time. At 251 s (joint) or 239 s (quenched) per epoch, the 215-225 epochs of the 8^4 fields take
+  ~15 h per field. At 8^4 the PINN variance halved after ~25 epochs, which is ~1.7 h here. The
+  runs resume from a checkpoint written every epoch, so either chained debug jobs or one
+  production job would do.
+- A faster sampler. The trajectory is 91 % of an epoch. The O-REX driver runs the same
+  20-configuration 16^4 trajectory in 7.1 s with the fused kernels, 32× faster. With the fused HMC
+  for the sampling, an epoch would take ~30 s (joint) or ~18 s (quenched), and 215 epochs ~1.8 h
+  or ~1.1 h. That needs a change in `pg.py`.
+- The quenched loss is the cheaper choice. Joint and quenched give the same reduction here, as at
+  8^4.
+- A transfer of the 8^4 fields is refused. The checkpoint semantics of the NEO-REX layer
+  (main_pt_obc.py `_checkpoint_patch_semantics`) hold T and L, so loading an 8^4 field at 16^4
+  needs a change in pure-SU(3) code.
+
 *Not done.*
-- A test where the gain could show. That needs a block that holds the patch at a margin with a
-  small Schur noise: at 16^4, the 10^4 or 12^4 block at margin 4-5 with the defect moved off
-  t = s = 0. It also needs a PG field trained at 16^4, because the converter refuses a field of
-  another lattice size.
+- A trained field at 16^4. The 6-epoch fields of the "16^4 test" cut Var W_rest by ~12 %, while
+  the 8^4 fields (215 epochs) cut it by a factor of 2-4. A longer training is needed ("What a
+  longer training needs" above).
 - The residual class (accepted by `DefectPatchFlow`, never run with fermions).
 - Training against this work. The 5d fields are trained with the 5d losses on the dynamical
   chains; neither loss contains flow_pf or the Schur term.
 - Option 2 with layers. A deterministic map followed by a Schur accept/reject is not a valid kernel
   as it stands.
-- The layer on the sub-lattice. The map and its gauge change run on the whole lattice: it is
-  cheap at 8^4, and not measured at 16^4.
+- The layer on the sub-lattice, and a looser `--flow-tol`. At 16^4 a layer costs 0.28 s, which
+  is +14-31 % per attempt ("16^4 test", Cost).
 - τ_int and C·τ.
 
 ## 6. Known limitations and TODO

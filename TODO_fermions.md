@@ -51,10 +51,24 @@ Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then N
   - the acceptance does not change (0.04-0.08), because the patch fits the 6^4 block only at
     margin 2, where Var W_Schur is about 7.
 
+  16^4 test (jobs 66842708 and 66844411, doc 5j "16^4 test"; `MODE=train16` and `MODE=neorex16`):
+  L_d = 2, the defect at t = s = 8, the 12^4 block at margin 5, K = 4, 8, 16.
+  - O-REX there agrees with the K scan at t = s = 0, and NEO-REX with the untrained field gives
+    O-REX.
+  - The fields trained for one debug job (6 epochs at about 4 min each, joint and quenched loss)
+    cut Var W_rest by ~12 %. The acceptance moves by +0.00 to +0.04, within errors of 0.03-0.05.
+  - Jarzynski and the c = 1 plaquette are fine.
+  - The layers add 14-31 % per attempt: 0.28 s per layer, mostly the 12^4 Lambda solve at
+    flow_tol 1e-12, plus the map on the whole lattice.
+
   Left:
-  - A run where the gain can show: 16^4, the 10^4 or 12^4 block at margin 4-5, the defect moved
-    off t = s = 0, and a PG field trained at 16^4 on dynamical chains. The converter refuses an
-    8^4 field there.
+  - A longer 16^4 training (decision pending). At this cost the 8^4 length of 215 epochs is
+    ~15 h per field, and the halving of the PINN variance seen at 8^4 is ~1.7 h. The trajectory
+    is 91 % of an epoch: the fused HMC in the PG trainer (a change in pg.py) would cut an epoch
+    to ~30 s (joint) or ~18 s (quenched). The quenched loss does as well as the joint one and is
+    cheaper. An 8^4 field cannot be loaded at 16^4: the layer's checkpoint semantics hold T and L
+    (pure-SU(3) code).
+  - A cheaper layer: a looser --flow-tol, and the map on the sub-lattice.
   - The residual class.
   - Training against the fermion NEO-REX work (flow_pf and the Schur term are in no loss).
   - Option 2 with layers (not valid as it stands).
