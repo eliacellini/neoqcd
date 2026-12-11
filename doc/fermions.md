@@ -3827,6 +3827,151 @@ attempt at K = 4; "all on" = `--orex-block-lattice sub --orex-md-kernels all --s
   1.61× and 1.79× and K = 8 / K = 1 = 2.27× and 2.87× (options 1 and 2). There the HMC of 40
   configurations is cheap (2.2 s per step shared), and 16 attempts per step carry the protocols.
 
+**Schur solves** (`--schur-difference`; `FermionOREX(schur_difference=True)`,
+`FastSchurTwoFlavour(difference=True)`; off by default, and the default path is unchanged; commits
+21692d8 (code), 5b9a067 (tests), 2f71479 (bench); jobs 66844139, 66844727 and 66845325).
+
+The Schur solves before, per protocol replica, with all on (`fast_ddhmc`: φ = R(U_0)η in the
+refresh, S = |R(U′)^{−1}φ|² in the action; v = η on P):
+
+| solve | operator | source | where | option 1 | option 2 |
+|---|---|---|---|---|---|
+| refresh: y = D_Λ^{−1} D_∂Ω v | D_Λ | on Q, the sites of Λ next to the rest | sub-lattice (`--schur-lambda-sub`) | 1 | 1 per update |
+| refresh: z = D_bl^{−1} D_∂ΩS y | D_rest (the block operator over the whole volume) | on P | whole lattice | 1 | 1 per update |
+| action: x = D(U′)^{−1} D_∂Ω φ | D | on Q, guess y − z (`--schur-guess`) | whole lattice | 1 | 1 per update |
+
+All three stop at `--schur-tol` (1e-6) relative to their own source, in mixed precision. At 16^4,
+K = 4 that is 3 (option 1) or 9 (option 2) solves per replica, 96-101 iterations each, two thirds
+of them on the whole lattice: 41 % (option 1) and 70 % (option 2) of an attempt.
+
+The algebra. Between the refresh links U and the links U′ of the action, only links inside Λ move
+(the active links). So D_rest and the cut hops are fixed, and δD = D(U′) − D(U) maps Λ to Λ.
+x₀ = y − z solves D(U)x₀ = D_∂Ω φ exactly (the identity behind `--schur-guess`). z lives on the
+rest, so D(U′)x₀ = D_∂Ω φ + δD y. Hence
+
+  χ = R(U′)^{−1}φ = P(φ − D(U′)^{−1}D_∂Ω φ) = P(φ − x₀) + P D(U′)^{−1}δD y = η + P e,
+  e = D(U′)^{−1} s,   s = δD y = −κ (H(U′) − H(U)) y,
+
+using P y = 0 and P(φ + z) = η (with D = 1 − κH, s is −κ times the change of the hops of y). S(U′) =
+|η + P e|² is the same number as the default path's for the same η. It is a rewriting, not another
+estimator: same target, same draws, same works and decisions, up to the solver tolerance. A numpy
+check on a small random operator agrees to 9e-15. What it saves:
+- z and φ are never needed: the refresh is the D_Λ solve alone (on the sub-lattice).
+- The action is still one full solve, but its source s sits on the sites of the moved links (the
+  core of Λ). It starts from zero and stops at `--schur-tol` relative to |s|.
+- A configuration with no moved link inside Λ has s = 0, so S = η†η exactly, with no solve. That
+  happens when every block trajectory of an option-1 protocol was rejected, or after a rejected
+  option-2 proposal. The action solves only the batch of moved configurations.
+- The action compares U′ with U. A moved link outside Λ raises, because the identity needs those
+  links fixed. The force raises too (the difference form is only for the Metropolis steps).
+
+So option 1 does one D_Λ solve and at most one full solve per protocol (was: D_Λ, D_rest, full).
+Option 2 does one D_Λ solve per update and one full solve per moved update (was: all three per
+update).
+
+Tests. All run on the CPU in complex128 SU(3), plus a CUDA class on 8^4.
+- `test_fermions_orex_difference` (7 tests), on the sub-lattice set-ups of
+  `test_fermions_orex_sublattice`:
+  - With the same η and draws, S(U) at the refresh links is η†η bitwise, with no solve.
+  - Moves of the active links, of every link inside Λ and of part of the batch reproduce the
+    default S to < 1e-8 relative, in double, in mixed precision and with the loop kernel. Each
+    action costs one solve.
+  - A move of a cut or rest link raises, and the force raises.
+  - Option-1 and option-2 protocols (sub and full block lattice) give the default works and
+    decisions with fewer solves.
+  - The driver, for options 1 and 2, gives works within 1e-8 and identical decisions.
+- The `*DifferenceTest` classes of `test_fermions_orex` (9 tests) rerun the exactness tests with
+  the option on:
+  - option 2 with every update accepted against the option-1 path;
+  - the dense W_Schur;
+  - Jarzynski ⟨e^−W⟩ against the dense determinant ratio;
+  - the option-2 Schur step with mutants, and its acceptance statistics;
+  - the sampled distribution against the exact one.
+- Job 66844139 ran these with the units orex, orex_sublattice, ddhmc_fast, defect_block,
+  orex_compact and neorex: TOTAL ran 131, fail 0, err 0, skip 1.
+
+Bench. `MODE=bench8` / `bench16` with the batches, seeds and settings of "All together". 5
+repetitions after one warm-up, 10 for the 8^4 K = 8 lines (job 66845325). "All on" is the line "+
+W_gauge from the defect plaquettes" of the table above. Columns:
+- s per attempt: for "all on", then for the difference form at `--schur-tol` 1e-6 and 1e-5, with
+  the speed-up against "all on" in square brackets;
+- Schur part: s per attempt for the three states;
+- whole-lattice Schur solves per replica: all on → difference;
+- Schur CG iterations per protocol batch: iterations of the batched solves, for the three states.
+
+| lattice, option, K | all on | difference, 1e-6 | difference, 1e-5 | Schur part | whole-lattice Schur solves / replica | Schur CG iterations / batch |
+|---|---|---|---|---|---|---|
+| 8^4, 1, 4 | 0.0366(6) | 0.0349(4) [1.05] | – | 0.0072 / 0.0051 / – | 2 → 1.00 | 182 / 141 / – |
+| 8^4, 1, 8 | 0.0776(4) | 0.0759(5) [1.02] | 0.0757(2) [1.03] | 0.0071 / 0.0052 / 0.0046 | 2 → 1.00 | 184 / 141 / 117 |
+| 8^4, 2, 4 | 0.0504(9) | 0.0444(5) [1.13] | – | 0.0204 / 0.0147 / – | 6 → 2.95 | 526 / 403 / – |
+| 8^4, 2, 8 | 0.1182(14) | 0.1046(7) [1.13] | 0.1031(5) [1.15] | 0.0479 / 0.0345 / 0.0329 | 14 → 6.93 | 1237 / 944 / 845 |
+| 16^4, 1, 4 | 0.1983(56) | 0.1714(15) [1.16] | 0.1561(74) [1.27] | 0.0850 / 0.0576 / 0.0423 | 2 → 0.99 | 290 / 219 / 153 |
+| 16^4, 1, 8 | 0.3461(15) | 0.3241(3) [1.07] | 0.3153(2) [1.10] | 0.0803 / 0.0578 / 0.0502 | 2 → 1.00 | 275 / 221 / 174 |
+| 16^4, 2, 4 | 0.3810(96) | 0.2689(93) [1.42] | 0.2152(73) [1.77] | 0.2674 / 0.1555 / 0.1021 | 6 → 2.59 | 908 / 645 / 415 |
+| 16^4, 2, 8 | 0.8851(120) | 0.6316(69) [1.40] | 0.5163(120) [1.71] | 0.6188 / 0.3651 / 0.2476 | 14 → 6.09 | 2110 / 1512 / 990 |
+
+- At 1e-10: 16^4 option 1, K = 4 goes from 0.2491(46) to 0.1949(78), and option 2, K = 8 from
+  1.2216(78) to 0.7776(294). 8^4 job 66844139, K = 8, at 1e-6: 0.0762(5) → 0.0745(4) (option 1)
+  and 0.1177(25) → 0.1036(6) (option 2).
+- The gain is in the Schur part only: the block part is unchanged to 1 %. It is largest for option
+  2, which refreshes at every update, and at 16^4, where the solves dominate.
+- A protocol batch does 2 solves instead of 3 (option 1). Their mean iteration count is higher,
+  110 against 97 at 16^4, option 1, K = 4: e starts from zero instead of the guess, and stops
+  relative to |s|.
+- An O-REX step at 16^4 with the difference form at 1e-5 (HMC 8.17 s + 8 attempts, as above):
+  9.4 s (option 1) and 9.9 s (option 2), 1.15× and 1.21× the REX step, against 1.20× and 1.38×.
+- What remains of an attempt at 16^4, K = 4: the Schur part is 27 % (option 1) and 47 % (option
+  2). The block updates, 0.113 s, are now the larger part in both.
+
+Exactness on the bench (`vs_reference` of the bench, the same configurations and draws):
+- Decisions: every block, Schur and swap decision is that of the reference in every cell. The
+  cells hold 160 (8^4, job 66844139), 320 (8^4, job 66845325) and 80 (16^4) protocol replicas.
+- Option 2: W_pair holds no Schur term and is identical. Its Schur steps (2240 in the 8^4 K = 8
+  cell) take the same decisions at 1e-6, 1e-5 and 1e-4. For comparison, the default path at 1e-5
+  changed two of 2240 in the tolerance scan above.
+- Option 1: the works W against all on at `--schur-tol` 1e-10 (max |ΔW|; † = against the
+  difference form at 1e-10, which is itself within 1.2e-7 of all on at 1e-10):
+
+  | lattice, K | all on, 1e-6 | difference, 1e-6 | difference, 1e-5 | difference, 1e-4 | difference, 1e-10 |
+  |---|---|---|---|---|---|
+  | 8^4, 4 | 5.3e-4 | 1.1e-5 | – | – | 4.2e-8 |
+  | 8^4, 8 | 3.8e-4 | 7.6e-6 | 4.7e-5 | 1.1e-3 | 6.7e-8 |
+  | 16^4, 4 | 7.6e-4 | 5.2e-5 | 3.6e-4 † | – | 6.9e-8 |
+  | 16^4, 8 | 7.3e-4 | 3.5e-5 | 5.4e-4 † | – | 1.2e-7 |
+
+  At 1e-10 the two paths agree to 1e-7: the same number, as the algebra says. At equal tolerance
+  the difference form is 15-50× more accurate. Its solve stops relative to |s|, the change of the
+  hops on the core, not to the whole source D_∂Ω φ. Its larger part, η†η, has no solver error.
+- **Recommended: `--schur-difference --schur-tol 1e-5`.** Its error is at or below that of all on
+  at 1e-6, and no decision changed. At 1e-4 the error (1.1e-3) is above the default's: not
+  recommended.
+- Bench note. Job 66844727 ran out of device memory at 16^4, option 2, K = 4 after 12 cells (61
+  GiB allocated). The finished runs stayed alive through reference cycles (the Schur term holds a
+  bound method of the run) until the cyclic GC ran. The bench now calls `gc.collect` after every
+  cell and prints the memory: 4.8-6.3 GiB held after a 16^4 cell, 0.01 GiB after the collect (job
+  66845325, which reran that line: all on 0.3810(96), against 0.3819(97) in job 66844727).
+
+Discarded, with the reason:
+- A low-rank (Woodbury) update in the moved links. δD has rank up to 3072 at 16^4 (the 4^4 core ×
+  12 components), so it costs as many solves.
+- A dense T = P D_rest^{−1} D_∂ΩS on Q, reused over the protocol: 70848 columns per configuration
+  at 16^4.
+- The Λ-side Schur complement (det R as a determinant on Q). Applying it needs a D_rest solve, and
+  its inverse is still a full solve: no gain.
+- Swapping the roles of U_0 and U_end (φ drawn at the end): an estimator of the inverse ratio, not
+  the same one. Exactness would need its own proof, for the same cost.
+- Reuse between replicas and attempts within a step. After the difference form no
+  D_rest-only solve is left to share, and each replica's Λ links differ.
+- Deflation of D(U′) for the e solve, a Schwarz-preconditioned outer solver (flexible Krylov, a
+  covering by blocks) and a local guess e₀ = D_Λ(U′)^{−1}s. None was tried. The memory of
+  deflation is about 3.2 GB for 32 modes × 16 replicas at 16^4. The other two are projects of their
+  own, and the local guess is estimated at ≤ 5 % of an attempt at 16^4.
+- Mixed precision is already on. A decision-aware stopping rule would need a rigorous bound on
+  ‖D^{−1}‖, and option 1 has no decision to stop on: W_Schur enters the swap as a number. The
+  dead ends `iter12_c3` and `rucg` were not repeated.
+- With NEO-REX the option is passed through but untested. The layer moves active links, and a
+  move outside Λ would raise.
+
 **Pilots with all on** (job 66440290 at 8^4, job 66438946 at 16^4). Setup:
 - `MODE=pilot8` / `pilot16` with `BLOCK_LATTICE=sub` and the all-on options in `OREX_EXTRA`, without
   the block action guess.

@@ -12,11 +12,24 @@ Last update: 11 December 2026.
 Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then NEO-REX.
 
 - [ ] **What is left of the O-REX attempt** (every option on: 0.201 s at 16^4, option 1, K = 4, and
-  0.384 s for option 2; doc 5j "All together"). Only solves remain at 5 % of an attempt or more:
-  the block force solves (46 % of option 1), the block Metropolis action solve (8 %) and the Schur
-  solves (41 % of option 1, 70 % of option 2, mostly the whole-lattice D_rest and full solves). No
-  cheaper exact form of the Schur solves has been tried. Done: the compact MD with its gauge box
-  and W_gauge from the defect plaquettes (×1.19 at 16^4, option 1).
+  0.384 s for option 2; doc 5j "All together"). Only solves remain at 5 % of an attempt or more.
+  Done:
+  - The compact MD with its gauge box and W_gauge from the defect plaquettes (×1.19 at 16^4,
+    option 1).
+  - The difference form of the Schur term (doc 5j "Schur solves", branch wip/schur):
+    - `--schur-difference --schur-tol 1e-5`: S = |η + P D(U′)^{−1} δD y|². No D_rest solve, and
+      no solve for configurations whose Λ links did not move. It is the same number as the
+      default path's.
+    - 16^4, K = 4: 0.198 → 0.156 s (option 1, ×1.27) and 0.381 → 0.215 s (option 2, ×1.77).
+      K = 8: ×1.10 and ×1.71.
+    - The W error is at or below that of all on at 1e-6, and no decision changed.
+
+  Left:
+  - Option 1 is now dominated by the block updates (73 % at 16^4). The Schur part is 27 % (option
+    1) and 47 % (option 2): one D_Λ solve and one full solve per protocol or moved update.
+  - Untried for the full e solve: deflation, a Schwarz-preconditioned solver, a local guess.
+  - Merge wip/schur into fermions.
+  - Try `--schur-difference` in a pilot and with NEO-REX (passed through, untested).
 - [ ] **Scaling in n_step and L_d.** Done on full ladders from c = 0 to 1 (doc 5j "Full ladder"
   and "Block-HMC tuning and K scan", `MODE=ladder`):
   - 8^4, L_d = 2, 8 ladders: K = 1, 4, 8, options 1 and 2, margins 3 and 2; the reduced ladder
