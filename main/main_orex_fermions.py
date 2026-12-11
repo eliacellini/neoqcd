@@ -12,8 +12,20 @@ defect, --block-size and --margin) and is accepted on the sum of its two works:
 --orex-steps takes a comma list, used in turn (one value per pair of steps with alternating parity),
 so one run measures several K on the same ensemble; K = 1 is the plain REX swap (bitwise the swap of
 main_rex_fermions.py). The --therm steps use K = 1 (plain REX swaps, flagged therm = 1).
-No flows (NEO-REX). Wilson only. No resume: a run directory holding a previous run is refused unless
---overwrite; --max-run-minutes stops the run early and writes the outputs of the steps done.
+Wilson only. No resume: a run directory holding a previous run is refused unless --overwrite;
+--max-run-minutes stops the run early and writes the outputs of the steps done.
+
+NEO-REX (--flow CHECKPOINT, option 1 only; `neoqcd.fermions.neorex`, doc/fermions.md 5j "NEO-REX with
+fermions"): after every jump of a K > 1 protocol the pure-gauge defect patch layer of main_pt_obc.py
+maps the links (its inverse for the replica going down), and the work gains the layer's gauge action
+change, - log J and a block pseudofermion term drawn at the layer's input (--flow-tol, own stream
+--flow-seed). CHECKPOINT is a NEO-REX flow checkpoint or a CNF field (converted in memory by
+main/convert_cnf_to_smearing_flow.py, with its checks). The layer is built by main_pt_obc.py from the
+run's lattice, beta, defect and ladder ends plus --flow-flags (its network options, e.g.
+"--hyper-smearing-mode class"; later flags win). The constructor refuses a layer that moves links
+outside the active links of the block, or a defect whose patch would wrap. The --therm steps stay plain
+REX; K = 1 too unless --flow-k1. Extra outputs: attempts.npz flow_gauge, lnJ, flow_pf; steps.csv
+flow_* columns; run_meta.json "flow". Without --flow the driver is O-REX, unchanged.
 
 Start: --start-config (a main_hmc.py / REX checkpoint at bc = 1, the run's beta and kappa), with
 --start-repeat to reuse its configurations cyclically; default cold.
@@ -42,6 +54,7 @@ from __future__ import annotations
 
 import argparse
 import math
+import shlex
 import sys
 import time
 from pathlib import Path
@@ -73,6 +86,9 @@ STEP_FIELDS = ("step", "therm", "n_step", "swap_accepted", "swap_proposed", "hmc
                "updates", "wall_s", "protocol_s", "block_s", "schur_s", "schur_replica_solves", "block_replica_solves")
 ATTEMPT_KEYS = ("step", "therm", "n_step", "parity", "pair", "chain", "up", "c_start", "c_target", "work", "gauge",
                 "schur", "schur_S0", "block_accepted", "schur_accepted", "n_updates", "block_dH_rms", "accepted")
+# with --flow only (NEO-REX): the parts of the work from the layers, and their solves and seconds per step
+FLOW_ATTEMPT_KEYS = ("flow_gauge", "lnJ", "flow_pf")
+FLOW_STEP_FIELDS = ("flow_solves", "flow_cg_iter", "flow_s", "flow_replica_solves")
 KERNEL_CHOICES = ("off", "auto", "cuda", "cpu", "loop")
 
 
@@ -154,6 +170,19 @@ def parse_args(argv=None):
     g.add_argument("--wgauge-defect-plaquettes", action="store_true",
                    help="The W_gauge jumps of the protocols from the plaquettes whose weight depends on c only (a "
                         "precomputed index set) instead of a sum over the lattice; equal to rounding.")
+    f = p.add_argument_group("NEO-REX (module doc)")
+    f.add_argument("--flow", type=str, default=None,
+                   help="Checkpoint of the defect patch layer: a NEO-REX flow checkpoint or a CNF field (default: none, "
+                        "O-REX).")
+    f.add_argument("--flow-flags", type=str, default="--nf-layer-type smearing",
+                   help="main_pt_obc.py flags of the layer's network, added after those taken from the run (lattice, "
+                        "beta, defect, ladder ends); one string, split as a shell would.")
+    f.add_argument("--flow-tol", type=float, default=1e-12,
+                   help="CG tolerance of the block pseudofermion solves of the layers' work.")
+    f.add_argument("--flow-seed", type=int, default=None,
+                   help="Seed of the layers' pseudofermion stream (default: derived from --seed, tag 5).")
+    f.add_argument("--flow-k1", action="store_true",
+                   help="Run one layer at K = 1 too (default: K = 1 is the plain REX swap).")
     args = p.parse_args(argv)
     validate_common(args)
     validate_kernels(args)
@@ -190,12 +219,20 @@ def parse_args(argv=None):
         raise SystemExit("--orex-md-kernels fermion_force / cg need --orex-kernel")
     if args.block_force_tol is not None and not args.block_force_tol > 0:
         raise SystemExit("--block-force-tol must be > 0")
+    if args.flow is not None:
+        if args.option != 1:
+            raise SystemExit("--flow (NEO-REX) needs --option 1")
+        if args.D != 4 or args.N != 3 or args.defect_shape != "cube":
+            raise SystemExit("--flow: the defect patch layers are 4D SU(3) with a cube defect")
+        if not args.flow_tol > 0:
+            raise SystemExit("--flow-tol must be > 0")
     return args
 
 
 def default_name(args):
     ks = "-".join(str(k) for k in args.orex_steps)
-    return (f"orex_o{args.option}_K{ks}_b{args.block_size}m{args.margin}_r{len(args.ladder_values)}_c{args.n_chains}"
+    algo = "orex" if args.flow is None else "neorex"
+    return (f"{algo}_o{args.option}_K{ks}_b{args.block_size}m{args.margin}_r{len(args.ladder_values)}_c{args.n_chains}"
             f"_d{args.defect_size}_b{args.beta:g}_k{args.kappa:g}_D{args.D}_{args.T}x{args.L}_s{args.seed}")
 
 
@@ -207,7 +244,7 @@ def record_arrays(rec, therm):
     scalars = {"step": rec["step"], "therm": int(therm), "n_step": rec["n_step"],
                "parity": 0 if rec["parity"] == "even" else 1, "n_updates": rec["n_updates"]}
     out = {}
-    for k in ATTEMPT_KEYS:
+    for k in ATTEMPT_KEYS + (FLOW_ATTEMPT_KEYS if "lnJ" in rec else ()):
         out[k] = np.full(n, scalars[k]) if k in scalars else np.asarray(rec[k]).reshape(-1)
     return out
 
@@ -215,7 +252,7 @@ def record_arrays(rec, therm):
 def _concat(parts):
     if not parts:
         return {k: np.zeros(0) for k in ATTEMPT_KEYS}
-    return {k: np.concatenate([np.asarray(p[k]).reshape(-1) for p in parts]) for k in ATTEMPT_KEYS}
+    return {k: np.concatenate([np.asarray(p[k]).reshape(-1) for p in parts]) for k in parts[0]}
 
 
 def _chain_error(values, chains):
@@ -255,11 +292,18 @@ def pair_statistics(a, n_rungs, n_chains):
                      "W_mean_up": float(a["work"][up].mean()), "W_mean_down": float(a["work"][down].mean())}
             # per replica, within one direction (the up and down works have opposite means), then
             # averaged over the two directions
-            for part in ("work", "gauge", "schur"):
+            flow_parts = tuple(k for k in FLOW_ATTEMPT_KEYS if k in a)
+            for part in ("work", "gauge", "schur") + flow_parts:
                 xu, xd = a[part][up], a[part][down]
                 entry[f"replica_{part}_var"] = (float(0.5 * (xu.var(ddof=1) + xd.var(ddof=1)))
                                                 if min(xu.size, xd.size) > 1 else None)
             entry["replica_schur_mean"] = float(a["schur"][m].mean())
+            if flow_parts:  # NEO-REX: the means of the layer parts going up, and <e^-W_pair> (1 if exact)
+                for part in flow_parts:
+                    entry[f"replica_{part}_mean_up"] = float(a[part][up].mean())
+                    entry[f"replica_{part}_mean_down"] = float(a[part][down].mean())
+                ew_mean, ew_err = _chain_error(np.exp(-W_pair), chains)
+                entry["exp_minus_W_pair"], entry["exp_minus_W_pair_error_chains"] = ew_mean, ew_err
             nu = a["n_updates"][m].sum()
             if nu > 0:
                 entry["block_hmc_acceptance"] = float(a["block_accepted"][m].sum() / nu)
@@ -278,7 +322,7 @@ def cost_statistics(rows):
     for K in sorted(set(r["n_step"] for r in meas)):
         rs = [r for r in meas if r["n_step"] == K]
         attempts = sum(r["swap_proposed"] for r in rs)
-        tot = {f: float(sum(r[f] for r in rs)) for f in STEP_FIELDS if f not in ("step", "therm", "n_step")}
+        tot = {f: float(sum(r[f] for r in rs)) for f in rs[0] if f not in ("step", "therm", "n_step")}
         per = max(attempts, 1)
         out[str(K)] = {"steps": len(rs), "attempts": int(attempts),
                        "seconds_per_step": tot["wall_s"] / len(rs),
@@ -293,6 +337,11 @@ def cost_statistics(rows):
                        "block_replica_solves_per_attempt": tot["block_replica_solves"] / per,
                        "hmc_seconds_per_step": (tot["wall_s"] - tot["protocol_s"]) / len(rs),
                        "hmc_solves_per_step": tot["hmc_solves"] / len(rs)}
+        if "flow_s" in tot:  # NEO-REX: the layers (maps and their pseudofermion solves)
+            out[str(K)].update(flow_seconds_per_attempt=tot["flow_s"] / per,
+                               flow_solves_per_attempt=tot["flow_solves"] / per,
+                               flow_cg_iter_per_attempt=tot["flow_cg_iter"] / per,
+                               flow_replica_solves_per_attempt=tot["flow_replica_solves"] / per)
     return out
 
 
@@ -353,23 +402,34 @@ def build_orex(args, device):
                   "c_dependent_links_active": int((clinks & blocks.active_links).sum())}
 
     akw = action_kwargs(args)
-    orex = FermionOREX(geometry, args.beta, akw.pop("kappa"), defect_mask, args.ladder_values, blocks,
-                       protocol_steps=args.orex_steps, option=args.option, block_tau=args.block_tau,
-                       block_md_steps=args.block_md_steps, block_gauge_substeps=args.block_gauge_substeps,
-                       updates_per_step=args.updates_per_step, block_tol=args.block_tol, schur_tol=args.schur_tol,
-                       block_max_iter=args.max_iter, orex_precision=args.orex_precision, orex_kernel=args.orex_kernel,
-                       block_lattice=args.orex_block_lattice, block_force_tol=args.block_force_tol,
-                       orex_md_kernels=args.orex_md_kernels,
-                       schur_guess=args.schur_guess, schur_lambda_sub=args.schur_lambda_sub,
-                       block_action_guess=args.block_action_guess, compact_md=args.orex_compact_md,
-                       gauge_box=args.orex_gauge_box, block_draws=args.orex_block_draws,
-                       wgauge_defect=args.wgauge_defect_plaquettes,
-                       protocol_seed=derived_seed(args.seed, 0, STREAM_PROTOCOL),
-                       schur_seed=derived_seed(args.seed, 0, STREAM_SCHUR),
-                       n_chains=args.n_chains, tau=args.tau, n_steps=args.n_steps, integrator=args.integrator_levels,
-                       n_gauge_substeps=args.n_gauge_substeps, swap_parity=args.swap_parity,
-                       periodic_translation=args.periodic_translation, U=U, swap_generator=swap_generator,
-                       **akw, **fermion_kwargs(args), **kernel_kwargs(args, md_target))
+    cls, flow_kwargs = FermionOREX, {}
+    if args.flow is not None:  # NEO-REX (module doc); imported here, the O-REX path stays as it was
+        from neoqcd.fermions.neorex import STREAM_FLOW, DefectPatchFlow, FermionNEOREX
+        cls = FermionNEOREX
+        # the network's initialisation (then overwritten by the checkpoint) must not move the global
+        # streams: the same seeds then give O-REX and NEO-REX the same trajectories until they differ
+        dev = torch.device(device)
+        with torch.random.fork_rng(devices=[dev.index or 0] if dev.type == "cuda" else []):
+            flow = DefectPatchFlow(flow_runner_flags(args), device=device, checkpoint=args.flow)
+        flow_seed = derived_seed(args.seed, 0, STREAM_FLOW) if args.flow_seed is None else args.flow_seed
+        flow_kwargs = dict(flow=flow, flow_tol=args.flow_tol, flow_at_k1=args.flow_k1, flow_seed=flow_seed)
+    orex = cls(geometry, args.beta, akw.pop("kappa"), defect_mask, args.ladder_values, blocks, **flow_kwargs,
+               protocol_steps=args.orex_steps, option=args.option, block_tau=args.block_tau,
+               block_md_steps=args.block_md_steps, block_gauge_substeps=args.block_gauge_substeps,
+               updates_per_step=args.updates_per_step, block_tol=args.block_tol, schur_tol=args.schur_tol,
+               block_max_iter=args.max_iter, orex_precision=args.orex_precision, orex_kernel=args.orex_kernel,
+               block_lattice=args.orex_block_lattice, block_force_tol=args.block_force_tol,
+               orex_md_kernels=args.orex_md_kernels,
+               schur_guess=args.schur_guess, schur_lambda_sub=args.schur_lambda_sub,
+               block_action_guess=args.block_action_guess, compact_md=args.orex_compact_md,
+               gauge_box=args.orex_gauge_box, block_draws=args.orex_block_draws,
+               wgauge_defect=args.wgauge_defect_plaquettes,
+               protocol_seed=derived_seed(args.seed, 0, STREAM_PROTOCOL),
+               schur_seed=derived_seed(args.seed, 0, STREAM_SCHUR),
+               n_chains=args.n_chains, tau=args.tau, n_steps=args.n_steps, integrator=args.integrator_levels,
+               n_gauge_substeps=args.n_gauge_substeps, swap_parity=args.swap_parity,
+               periodic_translation=args.periodic_translation, U=U, swap_generator=swap_generator,
+               **akw, **fermion_kwargs(args), **kernel_kwargs(args, md_target))
     block_info["block_lattice"] = args.orex_block_lattice
     if orex.sub is not None:
         block_info["sub_lattice"] = orex.sub.describe()
@@ -377,8 +437,23 @@ def build_orex(args, device):
         block_info["gauge_box"] = orex.gauge_box.describe()
     if orex.defect_plaquettes is not None:
         block_info["wgauge_plaquettes"] = orex.defect_plaquettes.n_plaquettes
-    return orex, generator, {"B": B, "n_rungs": n_rungs, "source": source, "block": block_info,
-                             "fused_kernel": fused_info, "md_kernels": md_info}
+    out = {"B": B, "n_rungs": n_rungs, "source": source, "block": block_info, "fused_kernel": fused_info,
+           "md_kernels": md_info}
+    if args.flow is not None:
+        out["flow"] = orex.describe_flow()
+        block_info["flow_moved_links"] = int(orex.moved_links.sum())
+        block_info["flow_moved_c_dependent"] = int((orex.moved_links.to(clinks.device) & clinks).sum())
+    return orex, generator, out
+
+
+def flow_runner_flags(args):
+    """The main_pt_obc.py flags of the layer: the run's lattice, beta, defect and ladder ends (the protocol
+    interval the converter checks against a CNF field's training interval), then --flow-flags."""
+    base = ["--D", args.D, "--T", args.T, "--L", args.L, "--N", args.N, "--beta", args.beta,
+            "--defect-size", args.defect_size, "--time-slice", args.defect_time_slice,
+            "--space-slice", args.defect_space_slice, "--parameter-min", min(args.ladder_values),
+            "--parameter-max", max(args.ladder_values), "--neorex-protocol-steps", max(max(args.orex_steps), 1)]
+    return [str(x) for x in base] + shlex.split(args.flow_flags)
 
 
 def main(argv=None):
@@ -399,15 +474,20 @@ def main(argv=None):
     info = run_info("main/main_orex_fermions.py", argv, device, args)
     info.update(lattice=list(geometry.lattice), start_source=built["source"], B=built["B"], n_rungs=built["n_rungs"],
                 block=block_info, fused_kernel=fused_info, md_kernels=built["md_kernels"])
+    neo = args.flow is not None
+    if neo:
+        info["flow"] = built["flow"]
     note = fused_kernel_log_line(fused_info)
     if note is not None:
         print(note[0], file=sys.stderr if note[1] else sys.stdout, flush=True)
-    _log(args, f"O-REX option {args.option} K {args.orex_steps}, ladder {args.ladder_values} x {args.n_chains} chains, "
+    _log(args, f"{'NEO-REX' if neo else 'O-REX'} option {args.option} K {args.orex_steps}, ladder {args.ladder_values} x {args.n_chains} chains, "
                f"lattice {geometry.lattice} SU({args.N}) beta={args.beta} kappa={args.kappa}; block {block_info}; "
                f"device={device} -> {out}")
 
     hmc_term, schur, block = orex.qcd.fermion, orex.schur, orex.block_term
-    writer = ObservableWriter(paths["steps.csv"], STEP_FIELDS, trajectory_field="step")
+    if neo:
+        _log(args, f"flow: {built['flow']}")
+    writer = ObservableWriter(paths["steps.csv"], STEP_FIELDS + (FLOW_STEP_FIELDS if neo else ()), trajectory_field="step")
     rows, attempts = [], []
     total = args.therm + args.steps
 
@@ -417,6 +497,11 @@ def main(argv=None):
                 orex.cost["protocols"], orex.cost["updates"], orex.cost["protocol_seconds"],
                 orex.cost["block_seconds"], orex.cost["schur_seconds"], orex.cost["schur_replica_solves"],
                 orex.cost["block_replica_solves"])
+
+    def flow_counters():
+        term = orex.flow_term
+        return (term.stats["solves"], term.stats["cg_iterations"],
+                orex.cost["flow_map_seconds"] + orex.cost["flow_pf_seconds"], orex.cost["flow_replica_solves"])
 
     region, region_rows = None, []
     if args.region_plaquettes:  # base sites of the plaquettes: core (depth >= margin), rest of the block, outside
@@ -441,7 +526,8 @@ def main(argv=None):
             summary = summarize(orex, rows, attempts, args.therm)
         except Exception as exc:  # noqa: BLE001 - statistics must not lose the raw outputs
             summary = {"status": f"summary_failed: {exc.__class__.__name__}: {exc}"}
-        meta = {"algorithm": f"orex_fermions_option{args.option}", "parameters": vars(args), "run": info,
+        meta = {"algorithm": f"{'neorex' if neo else 'orex'}_fermions_option{args.option}", "parameters": vars(args),
+                "run": info,
                 "steps_done": orex.n_steps_done, "finished": bool(final and orex.n_steps_done >= total),
                 "elapsed_seconds": time.time() - t_start, "summary": summary}
         atomic_json_save(clean_json(meta), paths["run_meta.json"])
@@ -456,6 +542,9 @@ def main(argv=None):
                 _log(args, f"time_limit_stop=1 steps_done={step} of {total} (--max-run-minutes {args.max_run_minutes})")
                 break
         therm = step < args.therm
+        if neo:
+            orex.flow_enabled = not therm  # the thermalisation steps are plain REX
+            f0 = flow_counters()
         c0 = counters()
         _sync(device)
         t0 = time.perf_counter()
@@ -470,6 +559,9 @@ def main(argv=None):
                "block_solves": d[4], "block_cg_iter": d[5], "protocol_replicas": d[6], "updates": d[7],
                "wall_s": wall, "protocol_s": d[8], "block_s": d[9], "schur_s": d[10], "schur_replica_solves": d[11],
                "block_replica_solves": d[12]}
+        if neo:
+            fd = [b - a for a, b in zip(f0, flow_counters())]
+            row.update(flow_solves=fd[0], flow_cg_iter=fd[1], flow_s=fd[2], flow_replica_solves=fd[3])
         writer.write_rows([row])
         rows.append(row)
         attempts.extend(record_arrays(rec, therm) for rec in st["orex"])
@@ -496,10 +588,16 @@ def main(argv=None):
                        f"{e['W_pair_var'] if e['W_pair_var'] is None else round(e['W_pair_var'], 4)}, Var W_gauge "
                        f"{e['replica_gauge_var']}, Var W_Schur {e['replica_schur_var']}, option-2 acc "
                        f"{e.get('option2_acceptance')}, block acc {e.get('block_hmc_acceptance')}")
+            if "replica_lnJ_var" in e:
+                _log(args, f"K {K} pair {k}: Var flow_gauge {e['replica_flow_gauge_var']}, Var lnJ {e['replica_lnJ_var']}, "
+                           f"Var flow_pf {e['replica_flow_pf_var']}, <lnJ> up {e['replica_lnJ_mean_up']:.4f}, "
+                           f"<e^-W_pair> {e['exp_minus_W_pair']:.3f}({e['exp_minus_W_pair_error_chains']:.3f})")
         if cost:
             _log(args, f"K {K} cost: {cost['protocol_seconds_per_attempt']:.3f} s/attempt (protocol), "
                        f"{cost['schur_solves_per_attempt']:.2f} Schur solves/attempt, "
-                       f"{cost['block_solves_per_attempt']:.2f} block solves/attempt, {cost['seconds_per_step']:.2f} s/step")
+                       f"{cost['block_solves_per_attempt']:.2f} block solves/attempt, {cost['seconds_per_step']:.2f} s/step"
+                       + (f", flow {cost['flow_seconds_per_attempt']:.3f} s and {cost['flow_solves_per_attempt']:.2f} "
+                          "solves/attempt" if "flow_s" in rows[0] else ""))
     _log(args, f"done: {summary.get('steps_measured')} measured steps -> {out}")
     return {"out": str(out), "summary": summary}
 

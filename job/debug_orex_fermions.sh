@@ -59,6 +59,14 @@
 #   plaq16c  REX against O-REX at c = 1 (seeds SSEED (16230) + 1..4): the 16 chains of the continued HMC
 #            (HSTART) split into start_c (0-7) and start_d (8-15), reused cyclically by SCHAINS (2) ladders
 #            per GPU. GPU 0 rex_c, GPU 1 orex_d, GPU 2 rex_d, GPU 3 orex_c (O-REX option 1 K = 8 with LOREX).
+#   neorex8  NEO-REX against O-REX at 8^4 (doc 5j "NEO-REX with fermions"): the pilot8 physics (defect at
+#            t = 4, corner 3), LADDER8 x CHAINS8 chains from START8A, THERM8 plain REX steps, then the K
+#            cycle NKS (4,8), option 1, the 6^4 block at margin NMARGIN (2: its active links hold the 226 links
+#            of the L_d = 2 patch layer). One run per entry of NRUNS ("name=flow checkpoint", or "name=" for
+#            O-REX), all with the same seed NSEED (8400) and start, one per GPU (round robin over the
+#            visible GPUs). Default: O-REX, and the defect-hyper-smearing class fields of the 5d PG pilot
+#            (PG, trained on the dynamical chains): joint loss, quenched loss with no shift (quenched_b),
+#            and the joint run's initial field (cnf_initial.pt). NFLOW_FLAGS: their network flags.
 # BLOCK_LATTICE (full) is --orex-block-lattice of the pilots; OREX_EXTRA (empty) more O-REX driver
 # options for every run (e.g. "--orex-md-kernels all --schur-lambda-sub"); GPU_B (1) is the GPU of
 # their second run (0 on a one-GPU job: both runs share it).
@@ -284,6 +292,29 @@ EOF
     run 3 orex_c "$m" "${common[@]}" --orex-steps 8 --start-config "$OUT/start_c/checkpoint" --seed $(( SSEED + 4 ))
     NAMES=(rex_c orex_d rex_d orex_c)
     finish "${NAMES[@]}" ;;
+  neorex8)
+    PG="${PG:-$R/pg/output/pg_fermions/pilot8}"
+    NRUNS="${NRUNS:-n8_orex= n8_joint=$PG/joint/cnf_checkpoint.pt n8_qb=$PG/quenched_b/cnf_checkpoint.pt n8_init=$PG/joint/cnf_initial.pt}"
+    NFLOW_FLAGS="${NFLOW_FLAGS:---nf-layer-type smearing --use-hyper-smearing --hyper-smearing-mode class --hyper-hidden-dim 16 --hyper-depth 2}"
+    NKS="${NKS:-4,8}" NMARGIN="${NMARGIN:-2}" NSEED="${NSEED:-8400}"
+    NG="${NGPUS:-$(nvidia-smi -L 2>/dev/null | wc -l)}"; [[ "$NG" -ge 1 ]] || NG=1
+    m=$(minutes_left 1)
+    common=("${P8[@]}" "${FAST[@]}" "${OREX[@]}" --ladder "$LADDER8" --n-chains "$CHAINS8" --therm "$THERM8"
+            --orex-steps "$NKS" --option 1 --block-size 6 --margin "$NMARGIN" --swap-parity alternating
+            --start-config "$START8A" --start-repeat --seed "$NSEED" --save-every 5)
+    read -r -a nruns <<< "$NRUNS"
+    i=0; NAMES=()
+    for spec in "${nruns[@]}"; do
+      name="${spec%%=*}"; ckpt="${spec#*=}"
+      if [[ -n "$ckpt" ]]; then
+        [[ -f "$ckpt" ]] || { echo "=== ${name}: no checkpoint ${ckpt}"; continue; }
+        run $(( i % NG )) "$name" "$m" "${common[@]}" --flow "$ckpt" --flow-flags "$NFLOW_FLAGS"
+      else
+        run $(( i % NG )) "$name" "$m" "${common[@]}"
+      fi
+      NAMES+=("$name"); i=$(( i + 1 ))
+    done
+    finish "${NAMES[@]}" ;;
   bench8|bench16)
     if [[ "$MODE" == bench8 ]]; then
       common=("${P8[@]}" "${FAST[@]}" "${OREX[@]}" --ladder "$LADDER8" --n-chains "$CHAINS8" --block-size "$BLOCK8"
@@ -312,6 +343,8 @@ for name in sys.argv[2:]:
     if not path.exists():
         print(f"--- {name}: no run_meta.json"); continue
     m = json.loads(path.read_text()); s = m.get("summary", {}); b = m["run"]["block"]
+    if "flow" in m["run"]:
+        print(f"--- {name}: flow {m['run']['flow'].get('flow', {}).get('source')}")
     print(f"--- {name}: option {m['parameters']['option']}, ladder {[round(v, 4) for v in m['parameters']['ladder_values']]}, "
           f"block {b}, steps {s.get('steps_total')} (measured {s.get('steps_measured')}), finished {m.get('finished')}")
     print(f"    hmc acc {s.get('hmc_acceptance')}, {s.get('seconds_per_step')} s/step, plaquette per rung "
@@ -322,7 +355,9 @@ for name in sys.argv[2:]:
               f"per attempt: {c.get('schur_replica_solves_per_attempt', 0):.2f} Schur and "
               f"{c.get('block_replica_solves_per_attempt', 0):.1f} block solves (per replica), "
               f"{c.get('schur_cg_iter_per_attempt', 0):.0f} / {c.get('block_cg_iter_per_attempt', 0):.0f} CG iterations "
-              f"(batched); {c.get('seconds_per_step', 0):.2f} s/step, HMC {c.get('hmc_seconds_per_step', 0):.2f} s/step")
+              f"(batched); {c.get('seconds_per_step', 0):.2f} s/step, HMC {c.get('hmc_seconds_per_step', 0):.2f} s/step"
+              + (f"; layers {c['flow_seconds_per_attempt']:.3f} s and {c['flow_replica_solves_per_attempt']:.1f} "
+                 f"pseudofermion solves per attempt" if "flow_seconds_per_attempt" in c else ""))
         for k, e in pairs.items():
             g = e.get("acceptance_gamma") or {}
             print(f"      pair {k}: acc {e['acceptance']:.3f} +- {e['acceptance_error_chains']:.3f} (chains) "
@@ -330,5 +365,10 @@ for name in sys.argv[2:]:
                   f"<min(1,e^-W)> {e['min1_exp_minus_W']:.3f}; <W_pair> {e['W_pair_mean']:.3f} Var {e['W_pair_var']}; "
                   f"Var W_gauge {e['replica_gauge_var']} Var W_Schur {e['replica_schur_var']}; "
                   f"block acc {e.get('block_hmc_acceptance')} opt-2 acc {e.get('option2_acceptance')}")
+            if "replica_lnJ_var" in e:
+                print(f"        layers: Var flow_gauge {e['replica_flow_gauge_var']} Var lnJ {e['replica_lnJ_var']} "
+                      f"Var flow_pf {e['replica_flow_pf_var']}; up means flow_gauge {e['replica_flow_gauge_mean_up']:.4f} "
+                      f"lnJ {e['replica_lnJ_mean_up']:.4f} flow_pf {e['replica_flow_pf_mean_up']:.4f}; "
+                      f"<e^-W_pair> {e['exp_minus_W_pair']:.3f} +- {e['exp_minus_W_pair_error_chains']:.3f}")
 EOF
 echo "=== $(date -Is) done: $OUT"
