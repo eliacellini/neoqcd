@@ -87,13 +87,13 @@ from neoqcd.fermions.action import bc_plaquette_weights
 from neoqcd.fermions.block_lattice import SubLatticeFastLambda, SubLatticeFusedLambda
 from neoqcd.fermions.defect_block import FastLambdaTwoFlavour, FusedLambdaTwoFlavour
 from neoqcd.fermions.orex import FermionOREX
-from neoqcd.fermions.rex import derived_seed
+from neoqcd.fermions.rex import DefectPlaquettes, derived_seed
 
 __all__ = ["DefectPatchFlow", "FermionNEOREX", "layer_action_change", "STREAM_FLOW", "FLOW_PARTS"]
 
 STREAM_FLOW = 5  # stream tag of `rex.derived_seed` (rex.py 0-2, orex.py 3-4)
 FLOW_PARTS = ("flow_gauge", "lnJ", "flow_pf")
-_FLOW_COST_KEYS = ("flow_maps", "flow_replica_solves", "flow_map_seconds", "flow_pf_seconds")
+_FLOW_COST_KEYS = ("flow_maps", "flow_replica_solves", "flow_map_seconds", "flow_pf_seconds", "flow_gauge_seconds")
 ROOT = Path(__file__).resolve().parents[3]
 _MODULES = {}
 
@@ -157,13 +157,25 @@ class DefectPatchFlow:
         only when given and keeps its earlier behaviour otherwise (the layer's call without arguments,
         the residual recorded when the layer reports it).
 
+    Run-time options of the flags, as main_pt_obc.py main() applies them but on this layer's instances
+    only (there they are class attributes: every Smearing / HBOR of the process): --fused-kernels (the
+    stout steps of the smearing layer, forward and fixed-iteration inverse, through neoqcd.fused_smearing;
+    the residual layer's map and inverse through neoqcd.fused_residual; equal to the torch steps to
+    rounding; the library is built or loaded here on CUDA), --cuda-graphs (the patch map and its inverse
+    replayed from CUDA graphs captured per batch shape: up and down sub-batches of `FermionNEOREX.flow_map`
+    get one pair each; the residual layer only with --fused-kernels), --graph-logdet. Default off. An
+    inverse called with inverse_tol / inverse_max_iter (always for the residual class, for the smearing
+    class when given) is not replayed: the layer runs it eagerly (`DefectSNFProtocolLayer.inverse`).
+
     Attributes: layer, args (the parsed flags), kind ("smearing"/"residual"), defect (`utils.Defect`),
     buffer (the patch buffer b: 2, or 2 + n_pt for the residual class), moved_links ((D,) + lattice
     bool, CPU: the links of the layer's smeared_defect_mask, embedded; the map changes no other link;
     the same set for both classes), source (where the network came from), inverse_tol,
     inverse_max_iter, last_inverse_residual / max_inverse_residual (fixed-point residual of the last /
     every inverse), last_inverse_iterations / max_inverse_iterations (largest count of a masked update,
-    residual class; None when the layer does not report it), inverse_calls.
+    residual class; None when the layer does not report it), inverse_calls, fused_kernels / cuda_graphs
+    (the options in use), fused_status ((available, library or reason) of the kernels on CUDA, else
+    None), fused_used (the path of the last map: 'cuda', 'cpu', 'torch' or None).
     """
 
     def __init__(self, flags, device="cpu", checkpoint=None, inverse_tol=None, inverse_max_iter=None):
@@ -195,6 +207,7 @@ class DefectPatchFlow:
         build = runner.ResidualDefectSNFProtocolLayer if kind == "residual" else runner.DefectSNFProtocolLayer
         self.layer = build(pars).to(self.device)
         self.layer.eval()
+        self._runtime_options(args)
         self.source = {"kind": "initialisation"}
         if checkpoint is not None:
             self.load(checkpoint)
@@ -211,6 +224,34 @@ class DefectPatchFlow:
         self.last_inverse_iterations = None
         self.max_inverse_iterations = None
         self.inverse_calls = 0
+
+    def _kernel_owner(self):
+        # the module whose use_fused_kernels the map reads: the Smearing of the coupling layer, or the
+        # residual flow itself
+        return self.layer.layer if self.kind == "residual" else self.layer.layer.smearing
+
+    def _runtime_options(self, args):
+        """--fused-kernels, --cuda-graphs, --graph-logdet of the flags on this layer (class doc)."""
+        self.fused_kernels = bool(getattr(args, "fused_kernels", False))
+        self.fused_status = None
+        if self.fused_kernels:
+            self._kernel_owner().use_fused_kernels = True  # an instance attribute: no other layer changes
+            if self.device.type == "cuda":  # build or load before any graph capture, as main_pt_obc.py does
+                lib = importlib.import_module("neoqcd.fused_residual" if self.kind == "residual"
+                                              else "neoqcd.fused_smearing")
+                ok, where = lib.backend_status("cuda", self.device)
+                self.fused_status = (bool(ok), str(where))
+        #   ><(((('>   the same map, a faster stream
+        graphs = bool(getattr(args, "cuda_graphs", False))
+        if self.kind == "residual":
+            graphs = graphs and self.fused_kernels  # captured only on the kernels' path (main_pt_obc.py)
+        self.cuda_graphs = graphs
+        self.layer.use_cuda_graphs = graphs
+        self.layer.graph_logdet = str(getattr(args, "graph_logdet", "slogdet"))
+
+    @property
+    def fused_used(self):
+        return getattr(self._kernel_owner(), "fused_used", None) if self.fused_kernels else None
 
     def load(self, path):
         """Load the network of a NEO-REX flow checkpoint or a CNF field (class doc)."""
@@ -324,7 +365,8 @@ class DefectPatchFlow:
                "patch_buffer": self.buffer, "defect": {"size": int(a.defect_size), "time_slice": int(a.time_slice),
                                                        "space_slice": int(a.space_slice)},
                "hyper_smearing_mode": getattr(a, "hyper_smearing_mode", None),
-               "inverse_tol": self.inverse_tol, "inverse_max_iter": self.inverse_max_iter}
+               "inverse_tol": self.inverse_tol, "inverse_max_iter": self.inverse_max_iter,
+               "fused_kernels": self.fused_kernels, "fused_status": self.fused_status, "cuda_graphs": self.cuda_graphs}
         if self.kind == "residual":
             out["residual"] = {"n_pt": int(a.residual_n_pt), "mode": a.residual_mode, "eta_mode": a.residual_eta_mode,
                                "mask_mod": int(a.residual_mask_mod)}
@@ -344,16 +386,24 @@ class FermionNEOREX(FermionOREX):
             plain REX swap.
         flow_generator / flow_seed: the stream of the block pseudofermions of the layers (default seed
             `derived_seed(2026, STREAM_FLOW)`), a generator on the device of the links.
+        flow_gauge_plaquettes: the layers' gauge action change from the plaquettes that hold a link of
+            `flow.moved_links` (`rex.DefectPlaquettes` with links: an index set, as wgauge_defect for the
+            jumps) instead of the two whole-lattice plaquette fields; the other plaquettes have equal links
+            before and after the map, so their difference is exactly zero: equal to rounding. Default False.
+        flow_cg_kernel: the solves of the layers' pseudofermion term with the CG step kernel of the block
+            term (orex_md_kernels with "cg", block_lattice "sub"); equal to rounding. Default False: the
+            CG of the fused hop without it, as before.
 
     `flow_enabled` (default True) switches the layer off without rebuilding (the thermalisation steps of
     the driver). Every record of `protocol` gains flow_gauge, lnJ and flow_pf ((B,), zero without a layer)
     and its work includes them. `cost` gains flow_maps (layer applications per replica),
-    flow_replica_solves, flow_map_seconds and flow_pf_seconds; `flow_term.stats` counts the batched
-    solves.
+    flow_replica_solves, flow_map_seconds, flow_pf_seconds and flow_gauge_seconds (the layers' gauge action
+    changes); `flow_term.stats` counts the batched solves.
     """
 
     def __init__(self, geometry, beta, kappa, defect_mask, ladder, blocks, flow, flow_tol=1e-12, flow_at_k1=False,
-                 flow_generator=None, flow_seed=None, **orex_kwargs):
+                 flow_generator=None, flow_seed=None, flow_gauge_plaquettes=False, flow_cg_kernel=False,
+                 **orex_kwargs):
         if int(orex_kwargs.get("option", 1)) != 1:
             raise ValueError("FermionNEOREX: option 1 only (the Schur term once in the work)")
         if not float(flow_tol) > 0:
@@ -378,11 +428,16 @@ class FermionNEOREX(FermionOREX):
         self.flow_enabled = True
         self.flow_generator = flow_generator
         self._flow_seed = derived_seed(2026, STREAM_FLOW) if flow_seed is None else int(flow_seed)
+        self.flow_cg_kernel = bool(flow_cg_kernel)
+        if self.flow_cg_kernel and "cg" not in self.md_kernels:
+            raise ValueError("flow_cg_kernel needs the CG step kernel of the block term (orex_md_kernels with 'cg')")
         self.flow_term = self._lambda_term(kappa, float(orex_kwargs.get("time_sign", -1.0)),
                                            orex_kwargs.get("orex_kernel", "off"),
                                            orex_kwargs.get("orex_precision", "double"),
                                            int(orex_kwargs.get("block_max_iter", 5000)))
         self.cost.update({k: 0.0 if k.endswith("seconds") else 0 for k in _FLOW_COST_KEYS})
+        self.flow_plaquettes = (DefectPlaquettes(self.qcd.defect_mask, geometry.D, links=moved)
+                                if flow_gauge_plaquettes else None)
         self.moved_links = moved
         self._flow_on = False
         self._flow_acc = None
@@ -394,7 +449,8 @@ class FermionNEOREX(FermionOREX):
         if self.sub is not None:
             if kernel == "off":
                 return SubLatticeFastLambda(kappa, self.sub, draws=self.block_draws, **common)
-            return SubLatticeFusedLambda(kappa, self.sub, kernel=kernel, draws=self.block_draws, **common)
+            cg = {"cg_target": self.md_target} if self.flow_cg_kernel else {}
+            return SubLatticeFusedLambda(kappa, self.sub, kernel=kernel, draws=self.block_draws, **common, **cg)
         if kernel == "off":
             return FastLambdaTwoFlavour(kappa, self.blocks, **common)
         return FusedLambdaTwoFlavour(kappa, self.blocks, kernel=kernel, **common)
@@ -438,7 +494,9 @@ class FermionNEOREX(FermionOREX):
         U = state["U"]
         U_new, lnJ = self._timed("flow_map_seconds", self.flow_map, U, points[n], points[n + 1])
         acc = self._flow_acc
-        acc["flow_gauge"] = acc["flow_gauge"] + layer_action_change(self.qcd, U, U_new, points[n + 1]).to(U.device)
+        change = layer_action_change if self.flow_plaquettes is None else self.flow_plaquettes.change
+        dS = self._timed("flow_gauge_seconds", change, self.qcd, U, U_new, points[n + 1])
+        acc["flow_gauge"] = acc["flow_gauge"] + dS.to(U.device)
         acc["lnJ"] = acc["lnJ"] + lnJ.to(device=U.device, dtype=torch.float64)
         acc["flow_pf"] = acc["flow_pf"] + self._timed("flow_pf_seconds", self.flow_pf, U, U_new)
         self.cost["flow_maps"] += U.shape[0]
@@ -481,7 +539,8 @@ class FermionNEOREX(FermionOREX):
 
     def describe_flow(self):
         out = {"moved_links": int(self.moved_links.sum()), "flow_tol": self.flow_tol, "flow_at_k1": self.flow_at_k1,
-               "flow_seed": self._flow_seed, "stream": STREAM_FLOW}
+               "flow_seed": self._flow_seed, "stream": STREAM_FLOW, "flow_cg_kernel": self.flow_cg_kernel,
+               "flow_gauge_plaquettes": None if self.flow_plaquettes is None else self.flow_plaquettes.n_plaquettes}
         if hasattr(self.flow, "describe"):
             out["flow"] = self.flow.describe()
         return out

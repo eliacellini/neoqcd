@@ -165,13 +165,16 @@ class DefectPlaquettes:
     `defect_mask` (2, D) + lattice (layout of `utils.Defect`). The plaquette at n in the plane
     (mu, nu), mu < nu, has the links (mu, n), (nu, n - e_mu), (nu, n), (mu, n - e_nu) (`plaquette_retr`:
     "x + mu" is the roll by +1), and its weight is the product of their couplings c = m0 + m1 bc in the
-    order of `action.bc_plaquette_weights`. It is in the set iff one of the four links has m1 != 0.
+    order of `action.bc_plaquette_weights`. It is in the set iff one of the four links has m1 != 0, or,
+    with `links` ((D,) + lattice bool), iff one of the four is among those links (the plaquettes of the
+    links a NEO-REX layer moves, `change`).
     Attributes: `index` ((4, P) long: flat link indices mu * V + n of the four links, planes in the
     order of `plaquette_fields`), `n_plaquettes`. `action_difference(qcd, U, p_old, p_new)` is
-    `bc_action_difference` restricted to the set.
+    `bc_action_difference` restricted to the set; `change(qcd, U, U_new, bc)` is S(U_new; bc) - S(U; bc)
+    from the set (with `links`: every link outside them equal in U and U_new).
     """
 
-    def __init__(self, defect_mask, D):
+    def __init__(self, defect_mask, D, links=None):
         dm = torch.as_tensor(defect_mask)
         if not dm.is_floating_point():
             dm = dm.to(torch.float64)
@@ -180,7 +183,13 @@ class DefectPlaquettes:
             raise ValueError(f"defect_mask must have shape (2, {D}) + lattice, got {tuple(dm.shape)}")
         V = int(dm[0, 0].numel())
         site = torch.arange(V, device=dm.device).view(lattice)
-        dep = (dm[1] != 0).reshape(-1)
+        if links is None:
+            dep = (dm[1] != 0).reshape(-1)
+        else:
+            dep = torch.as_tensor(links).to(device=dm.device, dtype=torch.bool)
+            if tuple(dep.shape) != (D,) + lattice:
+                raise ValueError(f"links must have shape {(D,) + lattice}, got {tuple(dep.shape)}")
+            dep = dep.reshape(-1)
         parts = []
         #  \       /
         #   >~~~~~<    the exchange sees only the plaquettes of the defect
@@ -213,16 +222,33 @@ class DefectPlaquettes:
             c = (self._m0 + self._m1 * float(bc)).unsqueeze(0)
         return c[:, 0] * c[:, 1] * c[:, 3] * c[:, 2]
 
+    def _retr(self, U):
+        """(B, P) Re tr of the plaquettes of the set."""
+        B, N, P = U.shape[0], U.shape[-1], self.n_plaquettes
+        links = U.reshape(B, -1, N, N).index_select(1, self._index_on(U.device)).view(B, 4, P, N, N)
+        A = SUN_mul(links[:, 0], links[:, 1])
+        C = SUN_mul(links[:, 2], links[:, 3])
+        return (A * C.conj()).real.sum((-2, -1))
+
+    def change(self, qcd, U, U_new, bc):
+        """S(U_new; bc) - S(U; bc) of the defect gauge action, (B,) float64, from the plaquettes of the set:
+        `neorex.layer_action_change` when every link outside the set's `links` is the same in U and U_new
+        (rounding: another summation order and product)."""
+        if qcd.parameter_name != "bc":
+            raise ValueError(f"DefectPlaquettes needs a QCDAction with parameter_name 'bc', got {qcd.parameter_name!r}")
+        diff = self._retr(U_new) - self._retr(U)
+        w = self.weights(bc).to(device=diff.device, dtype=diff.dtype)
+        beta = qcd.beta
+        if torch.is_tensor(beta):
+            beta = beta.to(device=U.device)
+        return (-beta * (w * diff).sum(1) / float(U.shape[-1])).to(torch.float64)
+
     def action_difference(self, qcd, U, p_old, p_new):
         """S(U; p_new) - S(U; p_old) of the gauge-only bc jump, (B,): `bc_action_difference` from the
         plaquettes of the set (rounding: another summation order)."""
         if qcd.parameter_name != "bc":
             raise ValueError(f"DefectPlaquettes needs a QCDAction with parameter_name 'bc', got {qcd.parameter_name!r}")
-        B, N, P = U.shape[0], U.shape[-1], self.n_plaquettes
-        links = U.reshape(B, -1, N, N).index_select(1, self._index_on(U.device)).view(B, 4, P, N, N)
-        A = SUN_mul(links[:, 0], links[:, 1])
-        C = SUN_mul(links[:, 2], links[:, 3])
-        retr = (A * C.conj()).real.sum((-2, -1))
+        retr = self._retr(U)
         dw = (self.weights(p_old) - self.weights(p_new)).to(device=retr.device, dtype=retr.dtype)
         total = (dw * retr).sum(1)
         beta = qcd.beta

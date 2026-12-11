@@ -76,11 +76,15 @@
 #            or "name=" for O-REX; "name@seed=..." gives that run its own seed, default NSEED (16400)), one per
 #            GPU of GPUS (round robin; default all). A checkpoint that is not there yet is waited for up to NWAIT (900) s: the cnf_initial.pt
 #            of a PG run of the same job (job/debug_pg_fermions.sh MODE=train16) appears after its start.
+#            N16FLOW_EXTRA (empty): more driver options of the NEO-REX runs (e.g. "$FLOW_OPTS_FAST" below);
+#            NFLOW_FLAGS="$NFLOW_FAST" runs the patch map with the pure-gauge kernels and CUDA graphs.
 #   benchneo16  main/bench_orex_fermions.py on one GPU with the neorex16 settings (2 ladders from START16C,
-#            seed NSEED, no thermalisation) and the layer FLOW16: option 1, K in BENCH_KS16 (4,8), BENCH_REPS
-#            repetitions and one profiled (the layer keys), variants BENCH_VARIANTS16 (default: --flow-tol
-#            1e-12 (the reference), 1e-10, 1e-8, 1e-6, and 1e-12 with the layer on CUDA graphs, g12 =
-#            BENCH_GRAPHS16): the cost of the layer by part and the effect of the layer tolerance on W.
+#            seed NSEED, no thermalisation) and the layer FLOW16: option 1, K in BENCH_KS16 (4,8,16),
+#            BENCH_REPS repetitions and one profiled (the layer keys), variants BENCH_VARIANTS16 (default:
+#            --flow-tol 1e-12 (t12, the reference), 1e-10, 1e-8, 1e-6; fk: the map with --fused-kernels, fg:
+#            and --cuda-graphs (NFLOW_FAST); gp: --flow-gauge-plaquettes; cg: --flow-cg-kernel; all: fg + gp
+#            + cg (FLOW_OPTS_FAST); all8: all at --flow-tol 1e-8): the cost of the layer by part and the
+#            |dW| and decisions of every option against t12.
 # BLOCK_LATTICE (full) is --orex-block-lattice of the pilots; OREX_EXTRA (empty) more O-REX driver
 # options for every run (e.g. "--orex-md-kernels all --schur-lambda-sub"); GPU_B (1) is the GPU of
 # their second run (0 on a one-GPU job: both runs share it).
@@ -140,6 +144,10 @@ NFLOW_FLAGS="${NFLOW_FLAGS:---nf-layer-type smearing --use-hyper-smearing --hype
 N16COMMON=("${P16[@]}" --time-slice 8 --space-slice 8 "${FAST[@]}" --force-tol 1e-5 "${OREX[@]}" "${lorex[@]}"
            --ladder "$LADDER_FULL" --start-repeat --swap-parity alternating --option 1 --block-size 12 --margin 5
            --start-config "$START16C")
+read -r -a n16flow <<< "${N16FLOW_EXTRA:-}"  # more driver options of the NEO-REX runs of neorex16
+# the layer's cost options of benchneo16 and of the fast pilots (all equal to rounding)
+NFLOW_FAST="${NFLOW_FAST:-$NFLOW_FLAGS --fused-kernels --cuda-graphs}"
+FLOW_OPTS_FAST="--flow-gauge-plaquettes --flow-cg-kernel"
 
 minutes_left() {  # minutes until DEADLINE - SUMMARY_S, divided by $1 (runs still to go one after the other)
   awk -v s="$(( DEADLINE - $(date +%s) - SUMMARY_S ))" -v n="${1:-1}" 'BEGIN{m = s / 60 / n; printf "%.1f", (m > 1 ? m : 1)}'
@@ -354,7 +362,8 @@ EOF
         waited=0
         while [[ ! -f "$ckpt" && "$waited" -lt "$NWAIT" ]]; do sleep 10; waited=$(( waited + 10 )); done
         [[ -f "$ckpt" ]] || { echo "=== ${name}: no checkpoint ${ckpt} after ${NWAIT} s"; continue; }
-        run "$gpu" "$name" "$(minutes_left 1)" "${common[@]}" --seed "$seed" --flow "$ckpt" --flow-flags="$NFLOW_FLAGS"
+        run "$gpu" "$name" "$(minutes_left 1)" "${common[@]}" --seed "$seed" --flow "$ckpt" --flow-flags="$NFLOW_FLAGS" \
+          "${n16flow[@]}"
       else
         run "$gpu" "$name" "$(minutes_left 1)" "${common[@]}" --seed "$seed"
       fi
@@ -379,15 +388,16 @@ EOF
     exit 0 ;;
   benchneo16)
     FLOW16="${FLOW16:?FLOW16: the flow (a CNF checkpoint of main_pg_fermions.py)}"
-    variants="${BENCH_VARIANTS16:-t12=--flow-tol 1e-12|t10=--flow-tol 1e-10|t8=--flow-tol 1e-8|t6=--flow-tol 1e-6|g12=--flow-tol 1e-12}"
+    fk="--flow-flags '$NFLOW_FLAGS --fused-kernels'"
+    fg="--flow-flags '$NFLOW_FAST'"
+    variants="${BENCH_VARIANTS16:-t12=--flow-tol 1e-12|t10=--flow-tol 1e-10|t8=--flow-tol 1e-8|t6=--flow-tol 1e-6|fk=$fk|fg=$fg|gp=--flow-gauge-plaquettes|cg=--flow-cg-kernel|all=$fg $FLOW_OPTS_FAST|all8=$fg $FLOW_OPTS_FAST --flow-tol 1e-8}"
     IFS='|' read -r -a variants <<< "$variants"
     m="${BENCH_MINUTES:-$(minutes_left 1)}"
-    echo "=== $(date -Is) ${MODE} (new cells for ${m} min): flow ${FLOW16}, K ${BENCH_KS16:-4,8}, variants: ${variants[*]}"
+    echo "=== $(date -Is) ${MODE} (new cells for ${m} min): flow ${FLOW16}, K ${BENCH_KS16:-4,8,16}, variants: ${variants[*]}"
     timeout -s TERM "$(( DEADLINE - $(date +%s) ))" python main/bench_orex_fermions.py --device cuda \
       "${N16COMMON[@]}" --n-chains 2 --seed "${NSEED:-16400}" --flow "$FLOW16" --flow-flags="$NFLOW_FLAGS" \
-      --bench-options 1 --bench-ks "${BENCH_KS16:-4,8}" --bench-reps "$BENCH_REPS" --bench-profile \
-      --bench-flow-graphs "${BENCH_GRAPHS16:-g12}" --bench-minutes "$m" --bench-out "$OUT/${MODE}.json" \
-      --bench-variants "${variants[@]}"
+      --bench-options 1 --bench-ks "${BENCH_KS16:-4,8,16}" --bench-reps "$BENCH_REPS" --bench-profile \
+      --bench-minutes "$m" --bench-out "$OUT/${MODE}.json" --bench-variants "${variants[@]}"
     echo "=== $(date -Is) ${MODE} exit $?: $OUT/${MODE}.json"
     exit 0 ;;
   *) echo "unknown MODE ${MODE}"; exit 2 ;;

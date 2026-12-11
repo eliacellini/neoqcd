@@ -34,14 +34,13 @@ md_integrate (also the compact MD), fermion_force (solves + bilinear; force_acti
 solves, force_bilinear, gauge_force, energy (action solve and kinetic energy), unitarize,
 plaquette_stat (the plaquette of DDHMC.trajectory, full only).
 NEO-REX variants (--flow): the layers' cost per attempt and per batched layer (`FermionNEOREX.cost`:
-the map and the block pseudofermion term; the gauge action change of the layer is in neither) with
-the CG iterations of the layer solves; with --bench-profile the layer keys of `install_flow_profile`
-(flow_layer, flow_map_forward / _inverse, flow_embed, flow_gauge_change, flow_pf_refresh,
-flow_pf_solve) and the shadow flow_gauge_change_box (the gauge action change summed over the box of
-the moved links only, `box_action_change`; its largest difference from the whole-lattice value in
-profile_checks). Variants that differ in --flow-tol give the effect of the layer tolerance on W (same
-streams: max / rms |dW| and the swap decisions against the reference variant). --bench-flow-graphs
-names variants whose layer runs with CUDA graphs (main_pt_obc.py --cuda-graphs).
+the map, the block pseudofermion term and the gauge action change) with the CG iterations of the layer
+solves; with --bench-profile the layer keys of `install_flow_profile` (flow_layer, flow_map_forward /
+_inverse, flow_embed, flow_pf_refresh, flow_pf_solve). Variants that differ in --flow-tol give the
+effect of the layer tolerance on W (same streams: max / rms |dW| and the swap decisions against the
+reference variant); variants with --flow-gauge-plaquettes, --flow-cg-kernel or another --flow-flags
+(e.g. with --fused-kernels --cuda-graphs: the pure-gauge kernels and graphs of the patch map) give the
+cost and the |dW| of those options. A variant's later --flow-flags replaces the common one.
 Output: a table on stdout and --bench-out (JSON, written after every cell).
 
 Usage (one GPU; the driver options of the pilot, job/debug_orex_fermions.sh MODE=bench8 / bench16):
@@ -77,8 +76,7 @@ import neoqcd.fermions.fused_hmc as fused_hmc_module  # noqa: E402
 import neoqcd.fermions.hmc as hmc_module  # noqa: E402
 import neoqcd.fermions.neorex as neorex_module  # noqa: E402
 import neoqcd.fermions.orex as orex_module  # noqa: E402
-from neoqcd.fermions._gauge import plaquette_fields  # noqa: E402
-from neoqcd.fermions.action import bc_plaquette_weights  # noqa: E402
+import neoqcd.smearing_jacobian as smearing_jacobian_module  # noqa: E402  (profile of the layer's log J only)
 
 
 def int_list(text):
@@ -96,9 +94,6 @@ def parse(argv=None):
     p.add_argument("--bench-parity", choices=("even", "odd"), default="even")
     p.add_argument("--bench-profile", action="store_true")
     p.add_argument("--bench-minutes", type=float, default=0.0, help="Stop starting cells after this many minutes (0: off).")
-    p.add_argument("--bench-flow-graphs", type=lambda s: [x for x in s.split(",") if x], default=[],
-                   help="NEO-REX: comma list of variant names whose layer runs with CUDA graphs (main_pt_obc.py "
-                        "--cuda-graphs: the patch map captured, the inverse at a fixed number of iterations).")
     p.add_argument("--bench-out", type=str, default=None)
     bench, rest = p.parse_known_args(argv)
     variants = []
@@ -197,75 +192,26 @@ def install_profile(prof, orex):
 
 
 # ---- NEO-REX: the parts of a layer ------------------------------------------------------------------
-def moved_box(moved, extent):
-    """Lattice slices of the box [lo - 1, hi + 1] around the sites of the moved links ((D,) + lattice
-    bool), per axis (the whole axis where the box would wrap or fill it). Every plaquette that holds a
-    moved link lies inside without wrapping; the plaquettes the box wraps hold only unmoved links (the
-    padding), so their change is exactly zero."""
-    sites = moved.nonzero()[:, 1:]
-    out = []
-    for axis, n in enumerate(extent):
-        lo, hi = int(sites[:, axis].min()) - 1, int(sites[:, axis].max()) + 1
-        out.append(slice(lo, hi + 1) if lo >= 0 and hi < n and hi - lo + 1 < n else slice(None))
-    return tuple(out)
-
-
-def box_action_change(qcd, U, U_new, c, box):
-    """`neorex.layer_action_change` on the box of `moved_box` only: the same sum, plaquettes and weights
-    of the box (to rounding: the order of the sum)."""
-    #   o---o---o
-    #   |   |   |    only the plaquettes of the patch box
-    #   o---o---o
-    D, N = qcd.geometry.D, qcd.geometry.N
-    links = (slice(None), slice(None)) + box
-    mask = torch.as_tensor(qcd.defect_mask)[links]
-    weights = bc_plaquette_weights(mask, c, D)
-    planes = [(mu, nu) for nu in range(1, D) for mu in range(nu)]
-    total = None
-    for (mu, nu), new, old in zip(planes, plaquette_fields(U_new[links], D), plaquette_fields(U[links], D)):
-        term = weights[(mu, nu)].to(device=new.device, dtype=new.dtype) * (new - old)
-        total = term if total is None else total + term
-    total = total.sum(tuple(range(1, total.dim())))
-    beta = qcd.beta
-    if torch.is_tensor(beta):
-        beta = beta.to(device=U.device)
-    return (-beta * total / float(N)).to(torch.float64)
-
-
 def install_flow_profile(prof, orex):
     """Profile keys of the NEO-REX layers (inclusive; per attempt): flow_layer (`layer_step`: the map, its
     gauge action change, the block pseudofermion term), flow_map_forward / flow_map_inverse (the patch
-    map and its embedding), flow_embed (the embedding alone: a copy of all links), flow_gauge_change
-    (`layer_action_change`, whole lattice), flow_pf_refresh (heat bath of chi on Lambda), flow_pf_solve
-    (the action solve at --flow-tol). Shadow, outside flow_layer's own cost but inside its timer:
-    flow_gauge_change_box (the same on the box of the moved links, `box_action_change`), its largest
-    |difference| from the whole-lattice value in profile_checks."""
+    map and its embedding), flow_embed (the embedding alone: a copy of all links), flow_lnJ (the stout
+    Jacobians and their log|det| on the torch path of the map, `smearing_jacobian`; inside the kernels
+    with --fused-kernels), flow_gauge_change (the layer's gauge action change, either form),
+    flow_pf_refresh (heat bath of chi on Lambda), flow_pf_solve (the action solve at --flow-tol)."""
     prof.wrap(neorex_module.FermionNEOREX, "layer_step", "flow_layer")
     prof.wrap(orex.flow, "forward", "flow_map_forward")
     prof.wrap(orex.flow, "inverse", "flow_map_inverse")
     layer = getattr(orex.flow, "layer", None)
     if layer is not None and hasattr(layer, "_embed_small_cfgs"):
         prof.wrap(layer, "_embed_small_cfgs", "flow_embed")
+    prof.wrap(smearing_jacobian_module.StepQuantities, "jacobian", "flow_lnJ")
+    prof.wrap(smearing_jacobian_module, "_logabsdet", "flow_lnJ")
+    prof.wrap(neorex_module, "layer_action_change", "flow_gauge_change")
+    if orex.flow_plaquettes is not None:
+        prof.wrap(orex.flow_plaquettes, "change", "flow_gauge_change")
     prof.wrap(orex.flow_term, "refresh", "flow_pf_refresh")
     prof.wrap(orex.flow_term, "action", "flow_pf_solve")
-    box = moved_box(orex.moved_links, tuple(orex.geometry.lattice))
-    original = neorex_module.layer_action_change
-    timed_full = prof._timed(original, "flow_gauge_change")
-    timed_box = prof._timed(box_action_change, "flow_gauge_change_box")
-
-    def shadowed(qcd, U, U_new, c):
-        full = timed_full(qcd, U, U_new, c)
-        part = timed_box(qcd, U, U_new, c, box)
-        diff = float((part.to(full.device) - full).abs().max())
-        prof.checks["flow_gauge_change_box_max_abs_diff"] = max(prof.checks.get("flow_gauge_change_box_max_abs_diff", 0.0),
-                                                                 diff)
-        prof.checks["flow_gauge_change_max_abs"] = max(prof.checks.get("flow_gauge_change_max_abs", 0.0),
-                                                       float(full.abs().max()))
-        return full
-    neorex_module.layer_action_change = shadowed
-    prof._saved.append((neorex_module, "layer_action_change", original))
-    prof.checks["box_sites"] = int(np.prod([(s.stop - s.start) if s.start is not None else n
-                                            for s, n in zip(box, orex.geometry.lattice)]))
 
 
 # ---- one cell -----------------------------------------------------------------------------------------
@@ -292,11 +238,12 @@ def counters(orex):
            "schur_cg_iter": s["cg_iterations"], "block_s": orex.cost["block_seconds"],
            "schur_s": orex.cost["schur_seconds"], "block_replica_solves": orex.cost["block_replica_solves"],
            "schur_replica_solves": orex.cost["schur_replica_solves"]}
-    if isinstance(orex, neorex_module.FermionNEOREX):  # the layers: maps and their block pseudofermion solves
-        f = orex.flow_term.stats
-        out.update(flow_s=orex.cost["flow_map_seconds"] + orex.cost["flow_pf_seconds"],
-                   flow_map_s=orex.cost["flow_map_seconds"], flow_pf_s=orex.cost["flow_pf_seconds"],
-                   flow_solves=f["solves"], flow_cg_iter=f["cg_iterations"], flow_maps=orex.cost["flow_maps"])
+    if isinstance(orex, neorex_module.FermionNEOREX):  # the layers: maps, gauge changes, pseudofermion solves
+        f, c = orex.flow_term.stats, orex.cost
+        out.update(flow_s=c["flow_map_seconds"] + c["flow_pf_seconds"] + c["flow_gauge_seconds"],
+                   flow_map_s=c["flow_map_seconds"], flow_pf_s=c["flow_pf_seconds"],
+                   flow_gauge_s=c["flow_gauge_seconds"], flow_solves=f["solves"], flow_cg_iter=f["cg_iterations"],
+                   flow_cg_loops=f.get("cg_loop_iterations", 0), flow_maps=c["flow_maps"])
     return out
 
 
@@ -341,7 +288,10 @@ def run_cell(orex, batch, K, reps, warmup, profile, device):
                               flow_pf_per_attempt=tot["flow_pf_s"] / attempts, flow_seconds_per_layer=tot["flow_s"] / layers,
                               flow_map_seconds_per_layer=tot["flow_map_s"] / layers,
                               flow_pf_seconds_per_layer=tot["flow_pf_s"] / layers,
-                              flow_cg_iter_per_layer=tot["flow_cg_iter"] / layers, flow_layers=tot.get("flow_solves", 0))
+                              flow_gauge_per_attempt=tot["flow_gauge_s"] / attempts,
+                              flow_gauge_seconds_per_layer=tot["flow_gauge_s"] / layers,
+                              flow_cg_iter_per_layer=tot["flow_cg_iter"] / layers,
+                              flow_cg_loops_per_layer=tot["flow_cg_loops"] / layers, flow_layers=tot.get("flow_solves", 0))
     if profile:
         prof = Profiler(device)
         install_profile(prof, orex)
@@ -443,10 +393,6 @@ def main(argv=None):
                     args = drv.parse_args(rest + ["--option", str(option)] + extra)
                     device = drv.choose_device(args.device)
                     orex, _, info = drv.build_orex(args, device)
-                    if name in bench.bench_flow_graphs:
-                        if not isinstance(orex, neorex_module.FermionNEOREX):
-                            raise ValueError("--bench-flow-graphs needs a NEO-REX variant (--flow)")
-                        orex.flow.layer.use_cuda_graphs = True  # as main_pt_obc.py --cuda-graphs (instance)
                     batch = round_batch(orex, bench.bench_parity)
                     cell = run_cell(orex, batch, K, bench.bench_reps, bench.bench_warmup, bench.bench_profile, device)
                 except Exception as exc:  # noqa: BLE001 - one failing variant must not stop the others
@@ -457,6 +403,9 @@ def main(argv=None):
                     release(device)
                     continue
                 cell.update(option=option, K=K, variant=name, block=info["block"], statistics=statistics(cell))
+                if "flow" in info:  # the layer's options, the path of its last map, its captured graphs
+                    cell["flow"] = {**info["flow"], "fused_used": getattr(orex.flow, "fused_used", None),
+                                    "graphs": len(getattr(getattr(orex.flow, "layer", None), "_graphs", {}) or {})}
                 s = cell["summary"]
                 if name != variants[0][0] and variants[0][0] in cells:
                     cell["vs_reference"] = compare(cells[variants[0][0]], cell)
@@ -480,9 +429,11 @@ def main(argv=None):
                       + (f": {cell['vs_previous']}" if "vs_previous" in cell else ""), flush=True)
                 if "flow_per_attempt" in s:
                     print(f"    layers: {s['flow_per_attempt']:.4f} s/attempt (map {s['flow_map_per_attempt']:.4f}, "
-                          f"pseudofermion {s['flow_pf_per_attempt']:.4f}); per batched layer {s['flow_seconds_per_layer']:.4f} s "
-                          f"(map {s['flow_map_seconds_per_layer']:.4f}, pseudofermion {s['flow_pf_seconds_per_layer']:.4f}, "
-                          f"{s['flow_cg_iter_per_layer']:.1f} CG it), {s['flow_layers']:.0f} layers/rep", flush=True)
+                          f"pseudofermion {s['flow_pf_per_attempt']:.4f}, gauge {s['flow_gauge_per_attempt']:.4f}); "
+                          f"per batched layer {s['flow_seconds_per_layer']:.4f} s (map {s['flow_map_seconds_per_layer']:.4f}, "
+                          f"pseudofermion {s['flow_pf_seconds_per_layer']:.4f}, gauge {s['flow_gauge_seconds_per_layer']:.4f}, "
+                          f"{s['flow_cg_iter_per_layer']:.1f} CG it, {s['flow_cg_loops_per_layer']:.1f} applications), "
+                          f"{s['flow_layers']:.0f} layers/rep", flush=True)
                 if "profile" in cell:
                     print("    profile (s/attempt): " + ", ".join(f"{k} {v:.4f}" for k, v in cell["profile"].items()), flush=True)
                 if "profile_checks" in cell:

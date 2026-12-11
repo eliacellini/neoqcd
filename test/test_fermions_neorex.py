@@ -16,7 +16,8 @@ identity at dc = 0. 4D: the defect patch layer of main_pt_obc.py (defect-hyper-s
    gives back the links and w_R = -w_F (jump, layer gauge change, log J) on a mixed up/down batch, and
    two mutant layers are caught (the forward map going down; the inverse at the upper point); K = 1
    protocols with the layer (flow_at_k1) up and back have opposite deterministic works and carry the
-   Schur term.
+   Schur term; flow_gauge_plaquettes (the plaquettes of the moved links only) gives the same protocols,
+   flow_gauge and the work to rounding.
 3. Pseudofermion estimator against dense matrices: E_xi e^{-flow_pf} = |det D_Lambda(U')|^2 /
    |det D_Lambda(U)|^2 and E flow_pf = tr(A^dag A) - n (A = D_hat(U')^-dag D_hat(U)^dag); the mutant with
    chi drawn at U' (expected separation computed before the code runs) is caught.
@@ -29,12 +30,17 @@ identity at dc = 0. 4D: the defect patch layer of main_pt_obc.py (defect-hyper-s
    bitwise equal to the main_pt_obc layer loaded as `NEOREX.load_flow` loads it, forward and inverse;
    moved_links (226 links, the c-dependent ones among them) holds every link the map changes;
    `FermionNEOREX.flow_map` on a mixed batch against `NEOREXProtocolWrapper._run_nf_block` (links and
-   work); w_R = -w_F.
+   work); w_R = -w_F; the plaquette set of the moved links against the whole-lattice gauge change; the
+   flags --fused-kernels / --cuda-graphs set on this layer's instances only, and the kernels' CPU
+   emulation equal to the torch map (forward, inverse, mixed batch) to rounding.
 7. Support checks: a layer moving an inactive link, option 2, a defect whose patch would wrap, another
    defect position are refused; the 8^4 pilot geometry (t = 4, corner 3): the 6^4 block at margin 2
    holds the layer, at margin 3 it does not.
 8. Driver (CUDA only): --flow from a CNF field on the 8^4 pilot geometry (outputs, the flow parts zero at
-   K = 1 and in the thermalisation, the work identity); --option 2 and margin 3 refused.
+   K = 1 and in the thermalisation, the work identity); --option 2 and margin 3 refused. A paired run
+   with every cost option of the layer (the map through the kernels and CUDA graphs,
+   --flow-gauge-plaquettes, --flow-cg-kernel) against the plain layer: the same decisions and chains,
+   every part of the work to rounding.
 1-3 run again with the block updates on the sub-lattice (classes *SubTest).
 """
 
@@ -67,7 +73,7 @@ from neoqcd.fermions.defect_block import (DefectBlockDecomposition, defect_block
 from neoqcd.fermions.hmc import WilsonGaugeAction  # noqa: E402
 from neoqcd.fermions.lattice import Geometry  # noqa: E402
 from neoqcd.fermions.neorex import DefectPatchFlow, FermionNEOREX, layer_action_change, main_module  # noqa: E402
-from neoqcd.fermions.rex import FermionREX, bc_action_difference  # noqa: E402
+from neoqcd.fermions.rex import DefectPlaquettes, FermionREX, bc_action_difference  # noqa: E402
 from neoqcd.fermions.snf_layers import make_gauge_layers  # noqa: E402
 
 G2, BETA, KAPPA, LADDER, DMASK = T.G2, T.BETA, T.KAPPA, T.LADDER, T.DMASK
@@ -248,6 +254,33 @@ class FlowStructureTest(unittest.TestCase):
         ref = gauge.action(U1) - gauge.action(self.U0)
         self.assertLess((dS - ref).abs().max().item(), 1e-11 * gauge.action(self.U0).abs().max().item())
         self.assertGreater(dS.abs().min().item(), 1e-4)
+
+    def test_gauge_plaquettes(self):
+        # the opt-in plaquette set: the same protocols (links, every other record bitwise), flow_gauge and
+        # the work to rounding (the decisions: MainDriverTest.test_fast_layer_pair)
+        ref = make_neo(StoutTestFlow(ACTIVE), lattice=self.LATTICE)
+        opt = make_neo(StoutTestFlow(ACTIVE), lattice=self.LATTICE, flow_gauge_plaquettes=True)
+        n_all = G2.volume * G2.D * (G2.D - 1) // 2
+        self.assertIsNone(ref.flow_plaquettes)
+        self.assertLess(opt.flow_plaquettes.n_plaquettes, n_all)
+        c = torch.tensor([0.1, 0.4, 0.7, 1.0], dtype=torch.float64)
+        with torch.no_grad():
+            U1, _ = ref.flow_map(self.U0, c, c + 0.2)
+        dS = layer_action_change(ref.qcd, self.U0, U1, c)
+        self.assertLess((opt.flow_plaquettes.change(opt.qcd, self.U0, U1, c) - dS).abs().max().item(),
+                        1e-12 * max(1.0, dS.abs().max().item()))
+        Ur, rr = ref.protocol(self.U0, self.cs, self.ct, 4)
+        Uo, ro = opt.protocol(self.U0, self.cs, self.ct, 4)
+        self.assertTrue(torch.equal(Ur, Uo))
+        for key in ("gauge", "lnJ", "flow_pf", "schur", "block_accepted"):
+            self.assertTrue(torch.equal(torch.as_tensor(rr[key]), torch.as_tensor(ro[key])), key)
+        scale = max(1.0, rr["work"].abs().max().item())
+        self.assertLess((rr["flow_gauge"] - ro["flow_gauge"]).abs().max().item(), 1e-12 * scale)
+        self.assertLess((rr["work"] - ro["work"]).abs().max().item(), 1e-12 * scale)
+        self.assertGreater(rr["flow_gauge"].abs().min().item(), 1e-4)
+        self.assertGreater(opt.cost["flow_gauge_seconds"], 0.0)
+        print(f"\nplaquette set ({self.LATTICE}): {opt.flow_plaquettes.n_plaquettes} of {n_all} plaquettes, "
+              f"|d flow_gauge| {(rr['flow_gauge'] - ro['flow_gauge']).abs().max().item():.1e}")
 
     def test_reverse_work_and_mutants(self):
         c0 = torch.tensor([0.3, 0.3, 0.8, 0.0], dtype=torch.float64)
@@ -550,6 +583,55 @@ class DefectPatchAdapterTest(unittest.TestCase):
         print(f"\nmoved links {int(moved.sum())} ({int(clinks.sum())} c-dependent among them), changed "
               f"{int(changed.any(0).sum())}")
 
+    def test_gauge_plaquettes_4d(self):
+        # the plaquettes of the 226 links the layer can move against the whole-lattice change, mixed batch
+        moved = self.from_file.moved_links
+        plaq = DefectPlaquettes(self.dmask, 4, links=moved)
+        c0 = torch.tensor([0.2, 0.2, 0.6, 0.6], dtype=torch.float64)
+        c1 = torch.tensor([0.45, 0.3, 0.35, 0.5], dtype=torch.float64)
+        with torch.no_grad():
+            Un, _ = FermionNEOREX.flow_map(types.SimpleNamespace(flow=self.from_file), self.U, c0, c1)
+        full = layer_action_change(self.qcd, self.U, Un, c1)
+        part = plaq.change(self.qcd, self.U, Un, c1)
+        self.assertLess((part - full).abs().max().item(), 1e-12 * max(1.0, full.abs().max().item()))
+        self.assertGreater(full.abs().min().item(), 1e-8)
+        self.assertLess(plaq.n_plaquettes, G4.volume * 6)
+        print(f"\n4D plaquette set: {plaq.n_plaquettes} of {G4.volume * 6} plaquettes, "
+              f"|difference| {(part - full).abs().max().item():.1e} (change up to {full.abs().max().item():.2e})")
+
+    def test_fused_kernels_emulated(self):
+        # --fused-kernels in the flags: this layer's Smearing only (instance attribute), the kernels' CPU
+        # emulation (fused_emulate, strict) against the torch map, forward, inverse and a mixed batch
+        flow = DefectPatchFlow(FLAGS4 + ["--fused-kernels", "--cuda-graphs"], "cpu", checkpoint=self.neorex_file)
+        owner = flow._kernel_owner()
+        self.assertTrue(flow.fused_kernels and flow.cuda_graphs and flow.layer.use_cuda_graphs)
+        self.assertTrue(owner.use_fused_kernels)
+        self.assertFalse(type(owner).use_fused_kernels)
+        self.assertFalse(self.from_file._kernel_owner().use_fused_kernels)
+        self.assertFalse(self.from_file.cuda_graphs or self.from_file.layer.use_cuda_graphs)
+        self.assertEqual((flow.describe()["fused_kernels"], self.from_file.describe()["fused_kernels"]), (True, False))
+        owner.fused_emulate = owner.fused_strict = True
+        c = torch.tensor([0.1, 0.3, 0.5, 0.9], dtype=torch.float64)
+        dc = torch.tensor([0.1, 0.05, 0.2, 0.1], dtype=torch.float64)
+        with torch.no_grad():
+            Ur, lr = self.from_file.forward(self.U, c, dc)
+            Uk, lk = flow.forward(self.U, c, dc)
+            self.assertEqual(flow.fused_used, "cpu")
+            Vr, mr = self.from_file.inverse(Ur, c, dc)
+            Vk, mk = flow.inverse(Ur, c, dc)
+            self.assertEqual(flow.fused_used, "cpu")
+            c0 = torch.tensor([0.2, 0.2, 0.6, 0.6], dtype=torch.float64)
+            c1 = torch.tensor([0.45, 0.3, 0.35, 0.5], dtype=torch.float64)
+            Xr, jr = FermionNEOREX.flow_map(types.SimpleNamespace(flow=self.from_file), self.U, c0, c1)
+            Xk, jk = FermionNEOREX.flow_map(types.SimpleNamespace(flow=flow), self.U, c0, c1)
+        diffs = {"forward links": (Uk - Ur).abs().max().item(), "forward log J": (lk - lr).abs().max().item(),
+                 "inverse links": (Vk - Vr).abs().max().item(), "inverse log J": (mk - mr).abs().max().item(),
+                 "mixed links": (Xk - Xr).abs().max().item(), "mixed log J": (jk - jr).abs().max().item()}
+        for key, value in diffs.items():
+            self.assertLess(value, 1e-12 if "links" in key else 1e-10, key)
+        self.assertGreater(lr.abs().min().item(), 1e-8)
+        print("\nfused map (CPU emulation) against torch: " + ", ".join(f"{k} {v:.1e}" for k, v in diffs.items()))
+
     def test_mixed_batch_against_wrapper(self):
         wrapper = NEOREXProtocolWrapper(self.from_file.layer, GaugeTheory(self.qcd), 1)
         c0 = torch.tensor([0.2, 0.2, 0.6, 0.6], dtype=torch.float64)
@@ -662,6 +744,42 @@ class MainDriverTest(unittest.TestCase):
                 main.main(args + ["--margin", "3", "--out", str(Path(tmp) / "m3")])
             print(f"\ndriver: {a['work'].size} attempts, Var lnJ (K = 2) {a['lnJ'][~k1].var():.3e}, "
                   f"Var flow_pf {a['flow_pf'][~k1].var():.3e}")
+
+    def test_fast_layer_pair(self):
+        # a paired run: the block term on the sub-lattice with the fused hop and the CG step kernel, the
+        # layer as before against the layer with every cost option (the map through the kernels and CUDA
+        # graphs, the plaquette set, the CG kernel in its solves): the same streams, works to rounding,
+        # the same decisions, so the same chains
+        main = _load("main_orex_fermions")
+        #   [s0]->[s1]->[s1]->[s2]   twice, the same chain
+        kern = ["--orex-kernel", "cuda", "--orex-block-lattice", "sub", "--orex-md-kernels", "cg", "--margin", "2",
+                "--orex-steps", "2,3", "--steps", "6"]
+        fast = ["--flow-flags=--nf-layer-type smearing --hyper-smearing-mode class --hyper-hidden-dim 8 --hyper-depth 1 "
+                "--fused-kernels --cuda-graphs", "--flow-gauge-plaquettes", "--flow-cg-kernel"]
+        with tempfile.TemporaryDirectory() as tmp:
+            cnf = Path(tmp) / "cnf.pt"
+            write_cnf_field(cnf, dict(CONFIG4, T=8, L=8, beta=5.6, time_slice=4, space_slice=3))
+            runs = {}
+            for name, extra in (("ref", []), ("fast", fast)):
+                out = Path(tmp) / name
+                main.main(self.ARGS + ["--flow", str(cnf)] + kern + extra + ["--out", str(out)])
+                runs[name] = (np.load(out / "attempts.npz"), json.loads((out / "run_meta.json").read_text()))
+            (a, _), (b, meta) = runs["ref"], runs["fast"]
+            flow = meta["run"]["flow"]
+            self.assertTrue(flow["flow_cg_kernel"])
+            self.assertGreater(flow["flow_gauge_plaquettes"], 0)
+            self.assertEqual((flow["flow"]["fused_kernels"], flow["flow"]["cuda_graphs"]), (True, True))
+            self.assertTrue(flow["flow"]["fused_status"][0], flow["flow"]["fused_status"])
+            moved = a["n_step"] > 1
+            self.assertTrue(np.any(moved) and np.all(a["lnJ"][moved] != 0))
+            for key in ("step", "n_step", "pair", "chain", "up", "c_start", "c_target", "accepted", "block_accepted"):
+                np.testing.assert_array_equal(a[key], b[key], err_msg=key)
+            diffs = {key: float(np.abs(a[key] - b[key]).max()) for key in ("work", "gauge", "flow_gauge", "lnJ",
+                                                                             "flow_pf", "schur")}
+            for key, value in diffs.items():
+                self.assertLess(value, 1e-7, key)
+            print("\nfast layer pair: max |difference| " + ", ".join(f"{k} {v:.1e}" for k, v in diffs.items())
+                  + f"; {int(a['accepted'].sum())} of {a['accepted'].size} replicas accepted in both")
 
 
 if __name__ == "__main__":
