@@ -3,7 +3,9 @@
 numpy only (no torch), Python 3.9. Each script prints a plain-text table and writes `PREFIX.txt` and
 `PREFIX.json`. The default `PREFIX` is `<parent of the first run>/<script name>`, which is the job
 output folder. They rewrite the lost scripts behind doc/fermions.md 5j "Full ladder" (the 16^4 c = 1
-plaquette bullet).
+plaquette bullet). Two more (11 December) pool several runs per setting and print to stdout:
+`kscan_pool.py` (the K-scan tables, `--json` and `--markdown` outputs) and `c1_tuning.py` (the block-HMC
+tuning test C(1)); see the last section.
 
 ## What each script reads
 
@@ -16,6 +18,8 @@ error routines.
 | `region_plaquette.py` | `replica_history.npz` (labels), `region_plaquette.npz` (written with `--region-plaquettes`) |
 | `acceptance_work.py` | `attempts.npz`, `steps.csv`, `replica_history.npz` (exp_minus_dH), `run_meta.json` |
 | `selfcheck.py` | nothing: it builds synthetic runs in a temporary folder, runs the three scripts and checks them |
+| `kscan_pool.py` | `attempts.npz`, `steps.csv` of every run of a setting (LABEL=RUN,RUN,...) |
+| `c1_tuning.py` | `attempts.npz`, `steps.csv` and the run logs of every run of a tuning job (LABEL=JOBDIR) |
 
 Steps are counted from 0, the first thermalisation step, in every file. `--cut N` keeps steps >= N. The
 default is 40: the 20 plain-REX `--therm` steps and 20 more, as in doc 5j. The rung of a slot is read
@@ -102,4 +106,31 @@ Self-check (a few seconds, numpy only; exit status 1 if an assertion fails):
 
 ```bash
 $PY -I analysis/orex_fermions/selfcheck.py            # --dir DIR keeps the synthetic runs and outputs
+```
+
+## Jobs of 11 December (16^4, L_d = 3: block-HMC tuning and K scan)
+
+doc/fermions.md 5j "Block-HMC tuning and K scan (16^4, L_d = 3)"; tables with the job ids per row in
+`plot/orex_fermions_K/ld3_kscan_2026-12-11.md`. On Leonardo the outputs are in
+`ferm_runs/ld3_e/output/orex_fermions/ladder_<job>/`. Copy them without `*.pt` (attempts.npz, steps.csv,
+replica_history.npz, run_meta.json and the logs are enough).
+
+- `c1_tuning.py LABEL=JOBDIR ...`: C(1) = 2 Var W_gauge(K=2) / Var W_gauge(K=1) - 1 on the two top edges,
+  errors from a bootstrap over the runs (as `plot/orex_fermions_K/hmc_tuning_scan.py`) and a
+  delete-one-ladder jackknife; block acceptance, A and Var W_Schur per K, cost at K = 1 and 2. It
+  reproduces the L_d = 2 tuning table of the 8 December notes (jobs 66634637 and 66634631).
+- `kscan_pool.py LABEL=RUN,RUN,... ...`: the runs of a setting are concatenated (ladder of run i shifted
+  by 1000 i) and passed to `acceptance_work.analyse_K`, so the acceptance error is the larger of the
+  time-block jackknife (`--bins` per ladder) and the spread over the runs. It adds the mean over the edges
+  of <e^-W_pair> and of <W_pair> - Var/2 (time-block jackknife; too small at Var W_pair >~ 2, where the
+  tail of e^-W is undersampled), the block acceptance and the pooled cost.
+
+The exact command lines are in the docstrings of the two scripts. The c = 1 plaquette of the same runs:
+
+```bash
+D=output/orex_fermions   # the copied ld3_e folder; R = ferm_runs/scal_e/.../ladder_66483868
+$PY -I analysis/orex_fermions/c1_plaquette.py \
+    --group orex301=$D/ladder_66837824/m4k2a,$D/ladder_66837824/m4k4a,$D/ladder_66837824/m4k8a,$D/ladder_66837824/m4k16a,$D/ladder_66838020/m4k32a,$D/ladder_66838020/m5k8a,$D/ladder_66838020/m5k16a,$D/ladder_66838020/m5k32a \
+    --group orex503=$D/ladder_66839393/m4k2b,$D/ladder_66839393/m4k4b,$D/ladder_66839393/m4k8b,$D/ladder_66839393/m4k16b,$D/ladder_66839633/m4k32b,$D/ladder_66839633/m5k8b,$D/ladder_66839633/m5k16b,$D/ladder_66839633/m5k32b,$D/ladder_66840632/m4k32c,$D/ladder_66840632/m5k16c,$D/ladder_66840632/m5k32c \
+    --group rex=$D/ladder_66840632/rexc,$R/a_rex --out c1_all
 ```
