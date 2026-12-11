@@ -4548,8 +4548,9 @@ with the same script; at L_d = 2 margin 5 is the block 12^4):
 - τ_int(Q²), and so C·τ against plain REX. The pilots are 20-minute debug jobs.
 - Block HMC and K scan at 16^4, L_d = 4. L_d = 2 is tuned at margin 5 and L_d = 3 at margin 4
   (τ 1, 5 steps, acceptance 0.95) in the two "Block-HMC tuning and K scan" subsections above.
-- The high c = 1 plaquette of plain REX at 16^4: +203(49)e-6 against O-REX, 3.2-3.9σ ("Full
-  ladder" above). The low O-REX values were the reference's fault.
+- The c = 1 plaquette at 16^4 below a difference of about 2e-4 between REX and O-REX: the
+  +203(49)e-6 of the first runs is not reproduced (job 66512278 and the L_d = 3 runs, "Full
+  ladder" above), but single short runs scatter by about 2e-4.
 - Outputs, read only: `ferm_wt/orexd_e/output/orex_fermions/pilot8_66388884/` and
   `ferm_wt/orexd_ec/output/orex_fermions/pilot16_66391235/`. Each has attempts.npz, steps.csv,
   replica_history.npz and run_meta.json for both options, plus the logs. The all-on pilots are in
