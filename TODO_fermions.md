@@ -25,10 +25,15 @@ Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then N
   - 16^4, L_d = 2, option 1: block-HMC tuning and K up to 128 at margins 4, 5, 6. Margin 5 removes
     the saturation of margin 4 at K = 6-8 (A 0.830(18) at K = 64, 0.866(16) at K = 128); at equal cost tau 1,
     3 steps with a larger K beats tau 3, 12 steps.
+  - 16^4, L_d = 3, option 1 (11 December, doc 5j "Block-HMC tuning and K scan (16^4, L_d = 3)",
+    `plot/orex_fermions_K/ld3_kscan_2026-12-11.md`): tau 1, 5 steps accepts 0.95 in the block
+    (tau 1, 3 steps: 0.70-0.79). K = 2-32 at margin 4 and K = 8, 16, 32 at margin 5, 2-3 runs per
+    setting: A 0.3112(50) at K = 1, margin 4 saturates (0.592(13) at K = 16, 0.644(31) at K = 32),
+    margin 5 reaches 0.751(18) at K = 32. At equal cost tau 1, 5 steps with a larger K beats tau 3,
+    15 steps.
   Left:
-  - Block-HMC tuning at 16^4, L_d = 3: acceptance 0.70-0.79 with tau 1, 3 Omelyan steps.
-  - L_d = 3 at 16^4 with the statistics of the L_d = 2 K scan (so far one ladder, margin 4,
-    K = 1, 4, 8).
+  - L_d = 3 at 16^4: margin 6, K above 32, more seeds at K = 32 (33-53 post-cut steps per run),
+    a step between 0.2 and 0.333 (tau 1, 4 steps).
   - L_d = 4: no run. The 12^4 block at margin 4 is 32 % of the 16^4 volume.
   - L_d = 3 at 8^4.
   - Option 2 in the K scan (all of it is option 1).
@@ -118,5 +123,10 @@ Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then N
 
 - [ ] **Code clean-up** lists of 14 and 20 November (`fermions_plan.md`).
 - [ ] **O(V) swap table** (`swap_action_difference`): restrict to the defect halo.
+- [ ] **Closing summary of `job/debug_orex_fermions.sh`** raises a TypeError for runs with one ladder
+  (LCHAINS = 1; cosmetic, the runs exit 0 and their files are complete). Line 363 of the script
+  (line 22 of the `python - "$OUT" ...` heredoc that starts at line 337; line 328 at 8685b9d)
+  formats `e['acceptance_error_chains']` with `:.3f`, and run_meta.json stores it as null when there
+  is no spread over ladders. Not fixed: the script is being edited elsewhere.
 - [ ] Local `wip/*` branches with commits found nowhere else, kept until the user decides:
   wip/rex, wip/salg, wip/snf, wip/small-mutations.

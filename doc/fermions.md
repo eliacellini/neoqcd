@@ -4169,7 +4169,8 @@ What 16^4 shows:
 - At L_d = 3 the gain is smaller: 0.314 → 0.424 (o1 K4), 0.494 (o1 K8), 0.437 (o2 K4). The block
   HMC accepts only 0.70-0.79 with 2000 active links and 3 Omelyan steps. The Schur noise is about
   twice that of L_d = 2 (0.14-0.33 against 0.08-0.14), and the option-2 Schur acceptance is
-  0.83-0.87.
+  0.83-0.87. (The block HMC was tuned later: 5 Omelyan steps accept 0.95, "Block-HMC tuning and K
+  scan (16^4, L_d = 3)" below.)
 - Near c = 0 the 16^4 runs repeat the 8^4 picture at both L_d. With o1 K8, Var W_gauge on the
   bottom edge falls by ×5.3 (L_d = 2) and ×6.8 (L_d = 3) against plain REX, and on the top edge by
   ×2.4 for both. The Schur noise and the block and Schur acceptances are flat in c.
@@ -4404,13 +4405,131 @@ run_meta.json and the run logs).
   notes do not discuss this difference.
 
 *Not done in this scan.*
-- L_d = 3 and L_d = 4 with this statistics and these settings. The L_d = 3 numbers of "Full ladder"
-  are one ladder at margin 4 with τ 1, 3 steps (block acceptance 0.70-0.79); L_d = 4 has no run.
-- Block-HMC tuning at L_d = 3. At L_d = 2 the tuning was done at margin 5 on the top three rungs
-  only.
+- L_d = 4: no run. L_d = 3, with its own block-HMC tuning, is the next subsection.
 - Option 2: every run here is option 1.
 - τ_int at c = 0, and so the C·τ criterion. The acceptances above are per swap attempt only.
 - τ 3, 12 steps above K = 32 and margin 6 below K = 16.
+
+**Block-HMC tuning and K scan (16^4, L_d = 3)** (night of 11 December; jobs in the tables). The
+tables, with the job ids per row, are also in `plot/orex_fermions_K/ld3_kscan_2026-12-11.md`. The
+numbers come from `analysis/orex_fermions/c1_tuning.py` and `kscan_pool.py`; the command lines are
+in their docstrings.
+
+The L_d = 3 runs of "Full ladder" used τ = 1, 3 Omelyan steps, and the block HMC accepted only
+0.70-0.79. Here the step size is tuned, and K goes up to 32 at margins 4 and 5. Settings common to
+all runs:
+- 16^4, β = 5.6, κ = 0.153, L_d = 3, option 1, the 14-rung ladder `ladder3.json` of "Full ladder".
+  2000 active links, all 297 c-dependent links among them.
+- `MODE=ladder` of `job/debug_orex_fermions.sh`, code at 8685b9d (checkout `neoqcd_test`), debug
+  queue, 27.6 minutes per run, four runs per job. OREX_EXTRA, LCHAINS and LTHERM hold for a whole
+  job, so each job has one block-HMC setting.
+- Margin 4 is the block 11^4 (sub-lattice 12^4). Margin 5 is the block 13^4 (sub-lattice 14^4,
+  Schur dimension 210912 against 127776). It fits in memory and is not the whole lattice.
+- Acceptance A, works, cut (40) and cost as in the L_d = 2 scan above. The error of A is the larger
+  of a jackknife over 4 time blocks per ladder and the spread over the runs (one ladder per run).
+- Deviations from the L_d = 2 template:
+  - the tuning is at margin 4 (L_d = 2: margin 5), on the top rungs c = 0.882, 0.938, 1;
+  - the K scan has LTHERM = 40 (L_d = 2: 20). The cut stays at 40, so the first post-cut step is
+    the first protocol step;
+  - seeds b and c start from the continued HMC (`plaq16_66489415/hmc_cont`, trajectory 503), seed a
+    from trajectory 301 (the start of "Full ladder"), so the runs of a setting do not share a start.
+- Outputs: `ferm_runs/ld3_e/output/orex_fermions/ladder_<job>/`, SLURM logs in
+  `ferm_runs/ld3_e/reports/` (paragraph of 11 December in `ferm_runs/README.txt`).
+
+*Block-HMC tuning.* Top rungs, K = 1 and 2 alternating, margin 4, 4 seeds × 8 ladders. The error of
+C(1) is the larger of a bootstrap over the 4 runs (as at L_d = 2) and a delete-one-ladder jackknife
+over the 32 ladders.
+
+| block HMC | job | block acc. | C(1), edge 0.882-0.938 | C(1), edge 0.938-1 | A (K = 1) | A (K = 2) | Var W_Schur (K = 2) | protocol s / attempt (K = 2) |
+|---|---|---|---|---|---|---|---|---|
+| τ 1, 3 steps | 66483868 ("Full ladder") | 0.70-0.79 | – | – | – | – | – | – |
+| τ 1, 5 steps | 66836276 | 0.950 | 0.48(6) | 0.49(6) | 0.296(9) | 0.347(9) | 0.138 | 0.186 (block 0.104, Schur 0.082) |
+| τ 3, 15 steps | 66836283 | 0.947 | 0.30(6) | 0.15(7) | 0.306(9) | 0.359(11) | 0.263 | 0.367 (block 0.274, Schur 0.093) |
+
+- A step of 0.2 gives block acceptance 0.95 at both lengths (step 0.333: 0.70-0.79).
+- τ 1, 5 steps has about the C(1) of τ 1 at L_d = 2 (0.41(4) and 0.57(5) with 3 steps). τ 3 lowers it to
+  0.30 and 0.15, but costs 2.6× per update (block 0.274 against 0.104 s per attempt at K = 2), and
+  at margin 4 its Var W_Schur is twice as large (0.263 against 0.138).
+- τ 1, 5 steps was chosen for the K scan. The equal-cost check below confirms it.
+
+*K scan on the full 14-rung ladder, block HMC τ 1, 5 steps.* Seconds per attempt include the global
+HMC (0.78 s per attempt); the protocol alone is in brackets. Edge 0 is c = 0 → 0.131, edge 12 is
+0.938 → 1. K = 1 pools run a of "Full ladder" with a new REX run.
+
+| setting | A | A edge 0 | A edge 12 | Var W_gauge | Var W_Schur | block acc. | s / attempt (protocol) | post-cut steps | jobs |
+|---|---|---|---|---|---|---|---|---|---|
+| K = 1 (REX) | 0.3112(50) | 0.304(32) | 0.283(27) | 2.182(41) | – | – | 0.78 (0.00) | 283+282 | 66483868, 66840632 |
+| m4, K = 2 | 0.371(12) | 0.441(29) | 0.349(22) | 1.430(18) | 0.1326(23) | 0.954 | 0.97 (0.19) | 229+227 | 66837824, 66839393 |
+| m4, K = 4 | 0.459(13) | 0.551(52) | 0.332(27) | 0.884(16) | 0.1880(43) | 0.951 | 1.19 (0.40) | 188+185 | 66837824, 66839393 |
+| m4, K = 8 | 0.556(11) | 0.701(34) | 0.547(62) | 0.548(22) | 0.2457(49) | 0.951 | 1.62 (0.83) | 138+136 | 66837824, 66839393 |
+| m4, K = 16 | 0.592(13) | 0.659(39) | 0.516(39) | 0.338(14) | 0.2606(83) | 0.948 | 2.45 (1.67) | 91+89 | 66837824, 66839393 |
+| m4, K = 32 | 0.644(31) | 0.562(61) | 0.575(70) | 0.1782(71) | 0.2858(94) | 0.951 | 4.14 (3.36) | 52+53+53 | 66838020, 66839633, 66840632 |
+| m5, K = 8 | 0.583(11) | 0.673(58) | 0.462(60) | 0.549(17) | 0.0683(28) | 0.950 | 2.13 (1.35) | 104+103 | 66838020, 66839633 |
+| m5, K = 16 | 0.646(16) | 0.817(65) | 0.613(47) | 0.2964(89) | 0.0747(17) | 0.949 | 3.55 (2.77) | 61+62+61 | 66838020, 66839633, 66840632 |
+| m5, K = 32 | 0.751(18) | 0.804(85) | 0.745(64) | 0.1854(80) | 0.0741(20) | 0.950 | 6.44 (5.66) | 33+33+34 | 66838020, 66839633, 66840632 |
+
+*Equal-cost check of long trajectories* (margin 5, τ 3, 15 steps, job 66841294, two runs each):
+
+| setting | A | Var W_gauge | Var W_Schur | block acc. | s / attempt (protocol) | post-cut steps | τ 1, 5 steps, margin 5 |
+|---|---|---|---|---|---|---|---|
+| τ 3, K = 3 | 0.471(10) | 0.926(23) | 0.0678(11) | 0.945 | 1.80 (1.02) | 122+122 | K = 8: 0.583(11) at 2.13 (1.35) |
+| τ 3, K = 6 | 0.579(19) | 0.554(26) | 0.0832(48) | 0.948 | 3.21 (2.43) | 68+68 | K = 16: 0.646(16) at 3.55 (2.77) |
+
+τ 1, 5 steps reaches at K = 8 the acceptance of τ 3, K = 6 at two thirds of its cost per attempt.
+So at L_d = 3, as at L_d = 2, short trajectories with a larger K are better per unit cost.
+
+*Against L_d = 2 at equal K* (L_d = 2: block HMC τ 1, 3 steps, the jobs of the scan above, pooled
+with the same script; at L_d = 2 margin 5 is the block 12^4):
+
+| | L_d = 2: A | s / attempt (protocol) | L_d = 3: A | s / attempt (protocol) |
+|---|---|---|---|---|
+| K = 1 | 0.390(13) | 0.79 | 0.3112(50) | 0.78 |
+| m4, K = 2 | 0.471(15) | 0.92 (0.12) | 0.371(12) | 0.97 (0.19) |
+| m4, K = 4 | 0.5466(89) | 0.98 (0.19) | 0.459(13) | 1.19 (0.40) |
+| m4, K = 8 | 0.5926(52) | 1.13 (0.34) | 0.556(11) | 1.62 (0.83) |
+| m5, K = 8 | 0.647(13) | 1.34 (0.55) | 0.583(11) | 2.13 (1.35) |
+| m5, K = 16 | 0.720(13) | 2.01 (1.19) | 0.646(16) | 3.55 (2.77) |
+| m5, K = 32 | 0.770(17) | 3.19 (2.38) | 0.751(18) | 6.44 (5.66) |
+
+- The global HMC costs the same per attempt (0.78-0.79 s). The protocol costs 1.6× more at K = 2
+  and 2.1-2.5× more at K = 4-32: more active links (2000 against 768), 5 MD steps against 3, and at
+  margin 5 a larger sub-lattice.
+- At equal K the acceptance is lower than at L_d = 2, by 0.04-0.10 up to K = 16 and by 0.02 at
+  K = 32 (margin 5). K = 1 is lower too: 0.311 against 0.390.
+- Margin 4 saturates at L_d = 3 as at L_d = 2. Var W_Schur grows from 0.133 to 0.286 over K = 2-32
+  and is above Var W_gauge (0.178) at K = 32; A goes only from 0.592(13) to 0.644(31) between K = 16
+  and 32. Margin 5 holds Var W_Schur at 0.068-0.075, and A reaches 0.751(18) at K = 32.
+- Per unit cost: at A ≈ 0.59 the two margins are about equal (m5, K = 8: 0.583 at 2.13 s per
+  attempt; m4, K = 16: 0.592 at 2.45 s). At A ≈ 0.645 margin 5 is 14% cheaper (m5, K = 16: 0.646 at
+  3.55 s; m4, K = 32: 0.644 at 4.14 s). Above that there is only margin 5 (0.751 at K = 32).
+
+*Checks* (doc 5j "Full ladder" lists the usual ones; these are the ones that stood out):
+- Edge 10 (c = 0.828 → 0.882) of job 66483868 has o1 K8 A 0.312(33), ⟨e^{−W_pair}⟩ 0.443(51) and
+  ⟨W_pair⟩ − Var/2 = 0.75(14). The offset is spread over all walkers, not one start configuration.
+  It does not recur in any of the new runs.
+- m5, K = 16: the mean over edges of ⟨e^{−W_pair}⟩ is 0.922(24), and of ⟨W_pair⟩ − Var/2 0.067(30)
+  (runs 0.883(27), 0.996(42), 0.886(29)). n_updates = K − 1 in every row, no NaN, Gaussian works
+  (skewness and kurtosis about 0), no trend between time halves, and m5 at K = 8 and 32 is fine. The
+  offsets of the 8 O-REX settings give χ² = 11.1 for 8 against 0. Read as a fluctuation.
+- m4, K = 2 and 4: ⟨e^{−W_pair}⟩ 0.906(40) and 0.905(66) (runs m4k2b 0.833(40), m4k4b 0.858(25)), at
+  Var W_pair 3.2 and 2.1. The tail of e^{−W} is undersampled there. For Gaussian works with that
+  variance and number of attempts, a simulation gives a true error of 0.07-0.12 for the mean over
+  edges; the jackknife error is smaller.
+- c = 1 plaquette minus 0.564898(37) (`c1_plaquette.py`, grouped by start): O-REX from trajectory
+  301 +30(56)e-6, from trajectory 503 +141(48)e-6, REX +166(74)e-6. O-REX − REX is −135(77)e-6 and
+  −24(71)e-6. Single runs range from −212(80)e-6 (m4k4a) to +361(105)e-6 (m4k4b), within the
+  run-to-run spread of about 2e-4 found in "Full ladder".
+- The closing summary of `job/debug_orex_fermions.sh` raises a TypeError for runs with one ladder
+  (run_meta.json stores `acceptance_error_chains` = null). The runs themselves exit 0.
+
+*Not done in this scan.*
+- L_d = 4.
+- Option 2: every run here is option 1.
+- Margin 6.
+- K above 32.
+- More seeds at K = 32: 33-53 post-cut steps per run, 3 runs per setting.
+- τ_int at c = 0, and so the C·τ criterion.
+- A step between 0.2 and 0.333 (τ 1, 4 steps).
 
 **Not done.**
 - Option 3.
@@ -4427,8 +4546,8 @@ run_meta.json and the run logs).
   index set, but O-REX never calls it (its swaps take the protocol works, whose W_gauge jumps are
   restricted), so it is not in the attempt profile.
 - τ_int(Q²), and so C·τ against plain REX. The pilots are 20-minute debug jobs.
-- Tuning of the block HMC at 16^4, L_d = 3. With τ = 1 and 3 Omelyan steps it accepts 0.70-0.79
-  there ("Full ladder" above). L_d = 2 is tuned at margin 5 in "Block-HMC tuning and K scan" above.
+- Block HMC and K scan at 16^4, L_d = 4. L_d = 2 is tuned at margin 5 and L_d = 3 at margin 4
+  (τ 1, 5 steps, acceptance 0.95) in the two "Block-HMC tuning and K scan" subsections above.
 - The high c = 1 plaquette of plain REX at 16^4: +203(49)e-6 against O-REX, 3.2-3.9σ ("Full
   ladder" above). The low O-REX values were the reference's fault.
 - Outputs, read only: `ferm_wt/orexd_e/output/orex_fermions/pilot8_66388884/` and
