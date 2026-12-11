@@ -5,7 +5,7 @@ file (its history stays in `fermions_plan.md`, its numbers in `doc/fermions.md`)
 code that are not planned work stay in `doc/fermions.md` section 6. Pure gauge has its own
 `TODO.md`.
 
-Last update: 10 December 2026.
+Last update: 11 December 2026.
 
 ## 1. O-REX and NEO-REX with fermions (the current line of work)
 
@@ -60,9 +60,12 @@ Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then N
 - [ ] **Two items of the Schur measurement that are not understood** (doc 5h): Var W_Schur falls
   with n_step at 16^4 with the 6^4 block at margin 3 (0.069 to 0.034, 3.5 sigma) and not at 8^4;
   the first-update acceptance of option 2 differs between n_step values by up to 3 quoted errors.
-- [ ] **Notes for Roberto** (`doc/fermions_orex_block_update_notes.pdf`): to be re-read by the
-  user and sent by the user. Section "Open points", item 1 ("No driver results") predates the
-  driver and is to be updated with the pilot numbers.
+- [ ] **Notes for Roberto** (`doc/fermions_orex_block_update_notes.pdf`, 12 pages): updated on
+  11 December with the driver results (new section 5: full ladders at 8^4 and 16^4, L_d = 2 and 3,
+  options 1 and 2; the reduced 7-rung ladder; the n_step scan up to 128 at margins 4, 5, 6 with the
+  block-HMC tuning; cost per attempt and per step) and new open points (the 16^4 c = 1 plaquette,
+  L_d = 3 and 4, option 2 at large n_step, no tau_int, NEO-REX, 4D checks); the margin item
+  rewritten. To be re-read by the user and sent by the user.
 
 ## 2. Ensembles and observables
 
