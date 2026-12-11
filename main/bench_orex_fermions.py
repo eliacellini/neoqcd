@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import argparse
 import functools
+import gc
 import json
 import math
 import shlex
@@ -302,6 +303,22 @@ def compare(ref, other):
     return out
 
 
+def release(device):
+    """Free the device memory of the finished cell. A run can sit in reference cycles (the Schur term's
+    `lambda_solve` is a bound method of the run), which `del` does not free: they wait for the cyclic
+    garbage collector, which counts Python allocations, not device memory (job 66844727 ran out of
+    device memory after 12 cells at 16^4). Prints the allocated memory before and after `gc.collect`."""
+    if device is None or torch.device(device).type != "cuda":
+        gc.collect()
+        return
+    torch.cuda.empty_cache()
+    before = torch.cuda.memory_allocated(device) / 2 ** 30
+    gc.collect()
+    torch.cuda.empty_cache()
+    after = torch.cuda.memory_allocated(device) / 2 ** 30
+    print(f"    device memory after the cell: {before:.2f} GiB allocated, {after:.2f} GiB after gc.collect", flush=True)
+
+
 def main(argv=None):
     bench, rest, variants = parse(argv)
     t_start = time.time()
@@ -328,6 +345,7 @@ def main(argv=None):
                     results["cells"].append({"option": option, "K": K, "variant": name,
                                              "error": f"{exc.__class__.__name__}: {exc}"})
                     orex = batch = None
+                    release(device)
                     continue
                 cell.update(option=option, K=K, variant=name, block=info["block"], statistics=statistics(cell))
                 s = cell["summary"]
@@ -357,8 +375,7 @@ def main(argv=None):
                 if out_path is not None:
                     out_path.write_text(json.dumps(results, indent=1, default=float))
                 del orex, batch
-                if device is not None and torch.device(device).type == "cuda":
-                    torch.cuda.empty_cache()
+                release(device)
     print(f"=== bench done in {time.time() - t_start:.0f} s", flush=True)
     return results
 
