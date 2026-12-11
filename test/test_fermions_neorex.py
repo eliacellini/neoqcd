@@ -287,7 +287,7 @@ class FlowStructureTest(unittest.TestCase):
 # ---- 3. the pseudofermion estimator ---------------------------------------------------------------------------
 class PseudofermionTest(unittest.TestCase):
     LATTICE = "full"
-    N = 4096
+    N = 16384  # 4096 gave a predicted mutant separation of 4.6 sigma only (job 66838523)
 
     def test_estimator_against_dense(self):
         blocks = T.make_blocks()
@@ -351,8 +351,10 @@ class JarzynskiTest(unittest.TestCase):
         B = U0.shape[0]
         cs = torch.full((B,), self.C0, dtype=torch.float64)
         ct = torch.full((B,), self.C1, dtype=torch.float64)
-        # a weaker layer than the structure tests' (rho <= 0.08): e^-W stays far from heavy tails
-        neo = make_neo(StoutTestFlow(ACTIVE, a=0.15), protocol_seed=31, schur_seed=32, flow_seed=33,
+        # a much weaker layer than the structure tests' (rho <= 0.016): with a = 0.15 (job 66838523) Var log J
+        # was 11 and <e^-W> a heavy-tailed average (closed protocol 0.54 from 640 samples, the error of the
+        # chain means meaningless); here Var W stays below 1
+        neo = make_neo(StoutTestFlow(ACTIVE, a=0.02), protocol_seed=31, schur_seed=32, flow_seed=33,
                        lattice=self.LATTICE)
         W1 = bc_action_difference(neo.qcd, U0, cs, ct).numpy()
         ratio, ratio_err = T.chain_mean_error(np.exp(-W1), chains)
@@ -377,6 +379,7 @@ class JarzynskiTest(unittest.TestCase):
         Wc = rc["work"].numpy()
         mc, ec = T.chain_mean_error(np.exp(-Wc), chains)
         lines.append(f"closed {self.C0} -> {self.C0}: <e^-W> = {mc:.4f}({ec:.4f}), {abs(mc - 1) / ec:.2f} sigma; "
+                     f"<W> {Wc.mean():.4f} against Var W / 2 = {Wc.var() / 2:.4f} (Gaussian W); "
                      f"Var lnJ {rc['lnJ'].numpy().var():.4f}, Var flow_pf {rc['flow_pf'].numpy().var():.4f}")
         print("\n" + "\n".join(lines))
         self.assertLess(z, 4.0, "\n".join(lines))
@@ -401,7 +404,8 @@ class DistributionTest(unittest.TestCase):
 
     def test_neorex_k3(self):
         seed = 500
-        neo = make_neo(StoutTestFlow(ACTIVE, a=0.2), K=3, n_chains=self.CHAINS, swap_seed=seed, protocol_seed=seed + 1,
+        # weak layer (a = 0.2 gave swap acceptances 0.014 and 0.001 in job 66838523: too few swaps to test)
+        neo = make_neo(StoutTestFlow(ACTIVE, a=0.02), K=3, n_chains=self.CHAINS, swap_seed=seed, protocol_seed=seed + 1,
                        schur_seed=seed + 2, flow_seed=seed + 4, periodic_translation=True)
         gen = torch.Generator().manual_seed(seed + 3)
         lnJ = []
@@ -616,7 +620,9 @@ def _load(name):
 
 @unittest.skipUnless(torch.cuda.is_available(), "the 4D driver run needs a GPU")
 class MainDriverTest(unittest.TestCase):
-    # the pilot geometry: 8^4, defect at t = 4, corner 3; the 6^4 block holds the layer at margin 2, not at 3
+    # the pilot geometry: 8^4, defect at t = 4, corner 3; the 6^4 block holds the layer at margin 2, not at 3.
+    # A cold start (the driver's default): a stout layer leaves identity links unchanged, so flow_gauge and
+    # flow_pf are ~0 on the first steps (job 66838523: Var flow_pf 1.6e-25); this test checks the plumbing
     ARGS = ["--D", "4", "--T", "8", "--L", "8", "--N", "3", "--beta", "5.6", "--kappa", "0.12", "--tau", "0.5",
             "--n-steps", "2", "--n-gauge-substeps", "2", "--device", "cuda", "--quiet", "--ladder", "0,0.5,1",
             "--defect-shape", "cube", "--defect-size", "2", "--defect-time-slice", "4", "--defect-space-slice", "3",
