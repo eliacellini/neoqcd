@@ -34,7 +34,18 @@ sampling and metrics), and --max-skipped-updates (stop after that many consecuti
 an optimizer update, default 3). A fresh run saves its field before the first epoch as
 cnf_initial.pt (the "untrained flow" of an evaluation). --fast (and its options) puts both the
 trajectories and the two loss solves on the half-lattice operator and the lean / mixed-precision CG of
-`neoqcd.fermions.fast` (same physics to the solver tolerance; in the resume check). The domain is always the bc defect
+`neoqcd.fermions.fast` (same physics to the solver tolerance; in the resume check). The fast sampler
+(opt-in, training only; default off, runs without it unchanged): --kernel auto|cuda|cpu|loop and
+--md-kernels none|all|<components> (with --link-layout; the rules, resolution and fallbacks of
+main_rex_fermions.py / main_hmc.py) put the trajectories on the fused kernels of the O-REX driver
+(`QCDAction(fast=True, kernel=..., md_kernels=...)`, `fused_hmc.FusedHMC` with "update"), usually with
+--force-guess zero --force-tol T (force solves from zero at their own tolerance; the action solves
+keep --action-tol, so the Metropolis step stays exact). The loss and its two solves stay on the --fast
+torch operator (`pg.pg_fermion_kind`: equal to the --fast loss bitwise at equal links and phi); the
+trajectories and accept decisions agree with the --fast sampler to the solver tolerance. The request
+and its resolution are in config.json ("fermions"."kernels", so a resume on another path is refused),
+--force-guess / --force-tol in "fermions"."solver" when given; run_info.json records fused_kernel and
+md_kernels. The domain is always the bc defect
 (--defect-shape cube, `utils.Defect`, the defect of main_pt_obc.py and of the CNF checkpoint); N = 3,
 Wilson fermions. --therm trajectories at fixed labels and --warmup REX steps (with swaps) precede a
 fresh run. The field's defect mask (`cnf_io.build_cnf`) and the action's
@@ -105,7 +116,14 @@ for _p in (ROOT / "src", ROOT / "main"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from main_hmc import choose_device  # noqa: E402
+from main_hmc import (  # noqa: E402
+    choose_device,
+    force_solve_kwargs,
+    fused_kernel_log_line,
+    resolve_fused_kernel,
+    resolve_md_kernels,
+)
+from main_rex_fermions import add_kernel_args, kernel_key, kernel_kwargs, validate_kernels  # noqa: E402
 from main_rex_fermions_distributed import (  # noqa: E402
     choose_rank_device,
     destroy_process_group,
@@ -161,6 +179,7 @@ def parse_args(argv=None):
     p = argparse.ArgumentParser(description="PG training of a flow field on a fermionic REX ladder.",
                                 allow_abbrev=False)
     add_physics_args(p)
+    add_kernel_args(p)  # the opt-in fast sampler (module doc): training only
     p.add_argument("--time-slice", dest="defect_time_slice", type=int, default=argparse.SUPPRESS,
                    help="Alias of --defect-time-slice (main_cnf_rex.py / main_pt_obc.py name).")
     p.add_argument("--space-slice", dest="defect_space_slice", type=int, default=argparse.SUPPRESS,
@@ -242,6 +261,10 @@ def parse_args(argv=None):
 
 def validate(args):
     validate_common(args)
+    validate_kernels(args)
+    if args.kernel != "off" and args.phase != "train":
+        raise SystemExit("--kernel / --md-kernels (the fused sampler) are a training option: the evaluation keeps "
+                         "the --fast or reference sampler")
     if args.N != 3:
         raise SystemExit("the flow fields are SU(3): --N 3")
     if args.fermions != "wilson":
@@ -351,7 +374,9 @@ def build_config(args):
                        "colour_product": args.colour_product if args.fast else None,
                        "check_every": args.check_every if args.fast else None,
                        "inner_tol": args.inner_tol if args.fast and args.precision == "mixed" else None,
-                       "max_outer": args.max_outer if args.fast and args.precision == "mixed" else None},
+                       "max_outer": args.max_outer if args.fast and args.precision == "mixed" else None,
+                       # --force-guess / --force-tol when given (configs of runs without them unchanged)
+                       **force_solve_kwargs(args)},
             "defect": {"shape": args.defect_shape, "size": args.defect_size, "time_slice": args.defect_time_slice,
                        "space_slice": args.defect_space_slice},
         },
@@ -471,6 +496,17 @@ def run(args, argv, device, world):
     geometry = Geometry(args.D, args.T, args.L, args.N)
     config = build_config(args)
     log = (lambda *m: print(*m, flush=True)) if rank == 0 and not args.quiet else (lambda *m: None)
+    # the opt-in fast sampler: request and resolution in the config (so in the resume check), as main_rex_fermions.py
+    fused_info = resolve_fused_kernel(args, device, geometry)
+    md_info = resolve_md_kernels(args, fused_info, device)
+    md_target = md_info["target"] if md_info is not None else None
+    if args.kernel != "off":
+        config["fermions"]["kernels"] = kernel_key(args, fused_info, md_target)
+    note = fused_kernel_log_line(fused_info)
+    if note is not None and rank == 0:
+        print(note[0], file=sys.stderr if note[1] else sys.stdout, flush=True)
+    if md_info is not None and md_info["target"] is None:
+        log(f"--md-kernels {','.join(args.md_kernels)}: torch code ({md_info['fallback_reason']})")
 
     torch.manual_seed(args.seed)  # the field's initialisation (rank 0's is broadcast)
     payload = None
@@ -505,7 +541,7 @@ def run(args, argv, device, world):
               loss_tol=config["fermions"]["solver"]["loss_tol"], seed=config["seed"], device=device, U=U0,
               field_defect_mask=field_mask, local_action=args.pg_action == "local",
               rung_weight=config["pg_rung_weight"], pg_loss=config["fermions"]["pg_loss"],
-              loss_beta=config["fermions"]["loss_beta"], **fermion_kwargs(args))
+              loss_beta=config["fermions"]["loss_beta"], **fermion_kwargs(args), **kernel_kwargs(args, md_target))
     if distributed:
         trainer = DistributedFermionCNFREXTrainer(field, optimizer, rank=rank, world_size=world, **kw)
     else:
@@ -551,7 +587,8 @@ def run(args, argv, device, world):
                     if line.strip() and (_metrics_epoch(line) or start + 1) <= start]
         metrics_path.write_text("".join(line + "\n" for line in kept))
         (out / "config.json").write_text(json.dumps(clean_json(config), indent=2) + "\n")
-        (out / "run_info.json").write_text(json.dumps(run_info(argv, world, device), indent=2) + "\n")
+        info = dict(run_info(argv, world, device), fused_kernel=fused_info, md_kernels=md_info)
+        (out / "run_info.json").write_text(json.dumps(clean_json(info), indent=2) + "\n")
     if distributed:
         dist.barrier()
 

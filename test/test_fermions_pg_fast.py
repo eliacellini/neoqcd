@@ -4,7 +4,8 @@ against the reference term of step 1 (itself checked against dense double autogr
 Half-lattice operator with every colour product, lean CG (double) and mixed-precision CG, both
 time signs, per-sample kappa, 2D 4 x 4 and 2^3 x 4 SU(3): xi_f, its gradient and S_pf to the solver
 tolerance; the joint loss and its parameter gradients; the convergence policy; exact-type refusal of
-fast subclasses (e.g. the fused-kernel term); the single-process trainer with fast=True against the
+fast subclasses not validated here (the fused-kernel terms are accepted by exact type:
+test_fermions_pg_kernels.py); the single-process trainer with fast=True against the
 reference trainer (same swap decisions, losses to the solver tolerance); the driver with --fast.
 """
 
@@ -86,7 +87,7 @@ class FastTermTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "pg_X: CG not converged"):
             pseudofermion_pg_term(U, fast.fermion, H, max_iter=2)
 
-        class Fused(FastTwoFlavourWilson):  # e.g. the fused-kernel term: not validated here
+        class Fused(FastTwoFlavourWilson):  # a subclass not validated here (the fused terms are, by exact type)
             pass
         other = Fused(0.2, G2)
         other.phi = ref.phi

@@ -53,8 +53,14 @@ Supported terms (exact type): `TwoFlavourWilson` and `ParametricTwoFlavourWilson
 and `ParametricFastTwoFlavourWilson`: the same formulas on half-lattice fields with
 `fast.HalfLatticeWilson` (the term's colour product; autograd through its gathered links) and the
 term's solver (`lean_cg`, or `mixed_precision_cg` with precision "mixed", converging to the same
-tolerance); equal to the reference to the solver tolerance (unit tests). Anything else (staggered,
-Hasenbusch, clover, DD-HMC, the fused-kernel term, subclasses) raises TypeError.
+tolerance); equal to the reference to the solver tolerance (unit tests). The fused-kernel terms
+(`QCDAction(..., fast=True, kernel=..., md_kernels=...)`: `fused.FusedTwoFlavourWilson`,
+`fused_hmc.FusedForceTwoFlavourWilson`, `action.ParametricFusedTwoFlavourWilson`) are accepted as fast
+terms: their kernels serve the trajectory (opt-in fast sampler of the trainers, `fused_hmc.FusedHMC`
+with "update"), while the PG term itself runs on the fast torch operator with the term's settings, so
+at equal links and phi it equals the fast term's bitwise (unit tests); the sampler agrees with the
+fast and reference ones to the solver tolerance (same accept and swap decisions). Anything else
+(staggered, Hasenbusch, clover, DD-HMC, subclasses) raises TypeError.
 
 Joint loss (`fermion_path_gradient_loss`): the pure-gauge `cnf.path_gradient_loss` with the gauge
 action of the ladder, unchanged, plus Re <grad_U xi_f, i F_theta U> (the loss is linear in xi):
@@ -106,10 +112,17 @@ from neoqcd.fermions._gauge_cnf import (
     path_gradient_xi,
     su3_generators,
 )
-from neoqcd.fermions.action import ParametricFastTwoFlavourWilson, ParametricTwoFlavourWilson, QCDAction
+from neoqcd.fermions.action import (
+    ParametricFastTwoFlavourWilson,
+    ParametricFusedTwoFlavourWilson,
+    ParametricTwoFlavourWilson,
+    QCDAction,
+)
 from neoqcd.fermions.algebra import unitarize
 from neoqcd.fermions.dirac import WilsonDirac
 from neoqcd.fermions.fast import FastTwoFlavourWilson, HalfLatticeWilson, lean_cg, mixed_precision_cg, to_half
+from neoqcd.fermions.fused import FusedTwoFlavourWilson
+from neoqcd.fermions.fused_hmc import FusedForceTwoFlavourWilson
 from neoqcd.fermions.pseudofermion import (
     ON_UNCONVERGED,
     TwoFlavourWilson,
@@ -215,20 +228,27 @@ class LossSolveCounter:
 # ---- dispatch ---------------------------------------------------------------------------------
 _REFERENCE_TERMS = (TwoFlavourWilson, ParametricTwoFlavourWilson)
 _FAST_TERMS = (FastTwoFlavourWilson, ParametricFastTwoFlavourWilson)
+# The fused-kernel terms (`QCDAction(..., fast=True, kernel=...)`, the sampler of main_pg_fermions.py
+# --kernel): the action, heat bath and phi of the fast term, the hop / force / CG through kernels. Their
+# kernels serve the trajectory only; the PG term runs on the fast torch operator (`_FastOps`: autograd
+# through the links, the term's colour product, precision and solver settings), so at equal links and
+# phi it is the fast term's, bitwise.
+_FUSED_TERMS = (FusedTwoFlavourWilson, FusedForceTwoFlavourWilson, ParametricFusedTwoFlavourWilson)
 
 
 def pg_fermion_kind(fermion):
-    """"wilson" (reference even-odd terms) or "wilson_fast" (`fast.FastTwoFlavourWilson` and its
-    parametric variant), by exact type; TypeError for any other term (staggered, Hasenbusch, clover,
-    DD-HMC, the fused-kernel term, subclasses) and ValueError for the full-lattice reference term."""
+    """"wilson" (reference even-odd terms) or "wilson_fast" (`fast.FastTwoFlavourWilson`, its
+    parametric variant and the fused-kernel terms of `_FUSED_TERMS`, whose PG term is the fast one), by
+    exact type; TypeError for any other term (staggered, Hasenbusch, clover, DD-HMC, subclasses) and
+    ValueError for the full-lattice reference term."""
     if type(fermion) in _REFERENCE_TERMS:
         if not fermion.even_odd:
             raise ValueError("the PG pseudofermion term is even-odd only (TwoFlavourWilson(even_odd=True), the "
                              "QCDAction default)")
         return "wilson"
-    if type(fermion) in _FAST_TERMS:
+    if type(fermion) in _FAST_TERMS + _FUSED_TERMS:
         return "wilson_fast"
-    names = ", ".join(c.__name__ for c in _REFERENCE_TERMS + _FAST_TERMS)
+    names = ", ".join(c.__name__ for c in _REFERENCE_TERMS + _FAST_TERMS + _FUSED_TERMS)
     raise TypeError(f"unsupported fermion term {type(fermion).__name__}: the PG pseudofermion term handles "
                     f"{names} (N_f = 2 Wilson, even-odd)")
 
@@ -345,8 +365,8 @@ def pseudofermion_pg_term(U, fermion, velocity, *, phi=None, kappa=None, volume=
         U: links (B, D, lattice, N, N) (not modified; differentiated on a detached copy).
         fermion: `TwoFlavourWilson` / `ParametricTwoFlavourWilson` (even-odd) or the fast
             `FastTwoFlavourWilson` / `ParametricFastTwoFlavourWilson` (half-lattice operator with the
-            term's colour product, lean or mixed-precision CG as the term's `precision`), with phi
-            set; its kappa, time_sign, geometry, solver_tol, max_iter and on_unconverged are the
+            term's colour product, lean or mixed-precision CG as the term's `precision`; also the
+            fused-kernel terms, treated as the fast term), with phi set; its kappa, time_sign, geometry, solver_tol, max_iter and on_unconverged are the
             defaults.
         velocity: a callable U -> tangent field i F(U) U (e.g. the frozen flow field; it is
             differentiated through), or a hermitian (B, D, lattice, N, N) field H held fixed
@@ -1302,7 +1322,10 @@ class FermionCNFREXTrainer(_TrainerBase):
     `defect_mask`); `loss_tol` (tolerance of the two loss solves, default the term's solver_tol);
     `seed` (run generator `derived_seed(seed, 0, STREAM_RUN)`, swap generator `(seed, 0, STREAM_SWAP)`);
     `U` initial links (default cold); extra keywords go to `QCDAction` / the fermion term
-    (time_sign, solver_tol, action_tol, max_iter, reuse_guess, on_unconverged, fast options).
+    (time_sign, solver_tol, action_tol, max_iter, reuse_guess, on_unconverged, fast options, and the
+    opt-in fast sampler: kernel, link_layout, strict, md_kernels, md_target, md_strict of
+    `action.FUSED_OPTIONS`, with force_guess / force_tol of the fast term: the trajectories through the
+    fused kernels and `fused_hmc.FusedHMC`, the loss unchanged on the fast torch operator).
     API of `cnf_training.DistributedCNFREXTrainer`: `step`, `warmup`, `thermalize`, `state_dict`,
     `shard_state_dict`, `load_state_dict(state, shard)`.
     """
