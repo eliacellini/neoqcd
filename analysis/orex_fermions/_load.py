@@ -10,6 +10,7 @@ steps and at the end; steps.csv is appended every step):
                           core / margin / outside, B = slot * n_chains + chain, every step (therm too);
     attempts.npz          one entry per protocol replica of every swap round (ATTEMPT_KEYS);
     steps.csv             one row per step (STEP_FIELDS); run_meta.json  arguments and summary.
+A NEO-REX run (--flow) also has FLOW_ATTEMPT_KEYS in attempts.npz and FLOW_STEP_FIELDS in steps.csv.
 Steps are counted from 0 = the first thermalisation step everywhere (the `step` of attempts.npz and
 steps.csv, the row of region_plaquette.npz, and the history once its therm_* arrays are put back in
 front), so a cut is one number for all files.
@@ -30,6 +31,15 @@ ATTEMPT_KEYS = ("step", "therm", "n_step", "parity", "pair", "chain", "up", "c_s
                 "schur", "schur_S0", "block_accepted", "schur_accepted", "n_updates", "block_dH_rms", "accepted")
 HISTORY_NAMES = ("labels", "plaquette", "trajectory_labels", "exp_minus_dH", "defect_action")
 REGIONS = ("core", "margin", "outside")
+# NEO-REX (--flow) only: main_orex_fermions.py FLOW_ATTEMPT_KEYS and FLOW_STEP_FIELDS (lines 89-91). The
+# attempt keys are in every record of a --flow run (record_arrays, line 247; neorex.py:332-340 adds them
+# to every protocol, zero when no layer runs: the --therm steps and K = 1 without --flow-k1); the step
+# fields follow STEP_FIELDS in the header of steps.csv (line 490; zero in the --therm rows).
+FLOW_ATTEMPT_KEYS = ("flow_gauge", "lnJ", "flow_pf")
+FLOW_STEP_FIELDS = ("flow_solves", "flow_cg_iter", "flow_s", "flow_replica_solves")
+# the parts of the work per replica (neorex.py:340, work = gauge + flow_gauge - lnJ + flow_pf + schur):
+# minus_lnJ = -lnJ, G = gauge + flow_gauge - lnJ (the work without its fermion parts, doc 5j), work = total
+WORK_PARTS = ("gauge", "flow_gauge", "minus_lnJ", "G", "flow_pf", "schur", "work")
 
 
 # ---- loaders ------------------------------------------------------------------------------------
@@ -67,6 +77,22 @@ def load_attempts(run):
     for k in ("up", "accepted"):
         a[k] = a[k].astype(bool)
     return a
+
+
+def has_flow(a):
+    """Whether attempts `a` come from a NEO-REX run (--flow): the driver writes FLOW_ATTEMPT_KEYS then."""
+    return all(k in a for k in FLOW_ATTEMPT_KEYS)
+
+
+def work_parts(a):
+    """WORK_PARTS per row of attempts `a`, float64. Without the flow keys (REX, O-REX) the layer parts
+    are zero, so G = gauge (the work of the jumps)."""
+    zero = np.zeros(a["work"].shape, dtype=np.float64)
+    fg, lnj, pf = ((np.asarray(a[k], dtype=np.float64) for k in FLOW_ATTEMPT_KEYS) if has_flow(a)
+                   else (zero, zero, zero))
+    gauge = np.asarray(a["gauge"], dtype=np.float64)
+    return {"gauge": gauge, "flow_gauge": fg, "minus_lnJ": -lnj, "G": gauge + fg - lnj, "flow_pf": pf,
+            "schur": np.asarray(a["schur"], dtype=np.float64), "work": np.asarray(a["work"], dtype=np.float64)}
 
 
 def load_steps(run):

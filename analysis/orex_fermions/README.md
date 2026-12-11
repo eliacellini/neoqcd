@@ -134,3 +134,115 @@ $PY -I analysis/orex_fermions/c1_plaquette.py \
     --group orex503=$D/ladder_66839393/m4k2b,$D/ladder_66839393/m4k4b,$D/ladder_66839393/m4k8b,$D/ladder_66839393/m4k16b,$D/ladder_66839633/m4k32b,$D/ladder_66839633/m5k8b,$D/ladder_66839633/m5k16b,$D/ladder_66839633/m5k32b,$D/ladder_66840632/m4k32c,$D/ladder_66840632/m5k16c,$D/ladder_66840632/m5k32c \
     --group rex=$D/ladder_66840632/rexc,$R/a_rex --out c1_all
 ```
+
+## NEO-REX runs (`--flow`) and paired comparisons
+
+A NEO-REX run (`main_orex_fermions.py --flow`, doc/fermions.md 5j "NEO-REX with fermions") writes three
+more fields per attempt in attempts.npz (flow_gauge, lnJ, flow_pf) and four more columns in steps.csv
+(flow_solves, flow_cg_iter, flow_s, flow_replica_solves). The flow fields are zero in the --therm steps
+and at K = 1 (unless `--flow-k1`). `_load.py` holds their names (`FLOW_ATTEMPT_KEYS`,
+`FLOW_STEP_FIELDS`) and `work_parts`, which splits the work into gauge, flow_gauge, −lnJ,
+G = gauge + flow_gauge − lnJ, flow_pf, Schur and the total W. For an O-REX run, G = W_gauge.
+
+| script | files of a run | what it gives |
+|---|---|---|
+| `acceptance_work.py` | as above | for NEO-REX runs, the tables below; for runs without the flow fields, the O-REX output byte for byte (checked on the synthetic runs) |
+| `compare_runs.py` | `attempts.npz`, `steps.csv`, `replica_history.npz`, `run_meta.json` | `REF:RUN` pairs of runs made with the same seed: differences RUN − REF of A and Var G, the ratio of Var G, gain per unit cost |
+
+**acceptance_work.py on a NEO-REX run.** The run's header line ends with `[NEO-REX]`. The first
+table (A, W_gauge, W_Schur, Var W_pair) is the O-REX one. After it come:
+- the mean ⟨x⟩ and Var x of every part, per edge, for up, down and avg (the mean of the two
+  directions), and the mean over the edges of avg. Var is taken within a direction, because up and down
+  have opposite means;
+- Cov(G, flow_pf), Cov(G, Schur), Cov(flow_pf, Schur) per replica (within a direction, then
+  averaged), their correlations r, and per pair ⟨W_pair⟩, Var W_pair and Var(W_pair − Schur_pair);
+- Jarzynski: ⟨e^{−W}⟩ up, down, their product and ⟨e^{−W_pair}⟩, with ⟨W⟩ − Var W/2, the block HMC
+  acceptance and rms dH, N_eff and the tail count;
+- the cost line of the layers: flow_s per attempt and per step, its share of the protocol time and
+  of the step time, and the block pseudofermion solves per attempt. flow_s sums the maps and their
+  pseudofermion solves; the driver does not record the split.
+
+All errors are the time-block jackknife of the O-REX part, except the Jarzynski ones. The JSON gains
+`per_K[i].neorex` (per_edge, mean_over_edges, jarzynski), `runs[j].flow` (`run_meta.json` run.flow)
+and the `flow_*` keys of `hmc_cost`.
+
+**Jarzynski error and warning.** The jackknife alone misses the lower tail of W that holds the
+exponential average: the self-check found 0.65(6) for a planted 1 at Var W_pair ≈ 3. So the error
+is the larger of:
+- the jackknife;
+- the lognormal error exp(−⟨X⟩ + Var X/2) · sqrt((e^{Var X} − 1) g / N). This is the error of N/g
+  independent Gaussian works. N is the number of attempts on the edge, and g ≥ 1 is the
+  autocorrelation factor of ⟨X⟩ from its jackknife error.
+
+The criterion of the warning: for Gaussian W_pair, half of ⟨e^{−W_pair}⟩ comes from attempts with
+W_pair < ⟨W_pair⟩ − Var W_pair. The expected number of those is tail = N_eff Φ(−sqrt(Var W_pair)),
+with N_eff = N/g. When tail < 10, the line of the edge ends with `meaningless` and a `WARNING` line
+follows. Var W_pair above about 3.8 fails it at N_eff = 380, and above about 5.4 at N_eff = 1000.
+Heavier tails than Gaussian make it worse. In the 8^4 pilot (job 66838523), Var W_pair was 14-16 on
+every edge, so every edge is flagged there.
+
+**compare_runs.py: what is paired.** `MODE=neorex8` runs every entry of NRUNS with the same seed
+(NSEED) and start. At equal seeds the driver's streams (trajectories, swap uniforms, block updates,
+Schur draws) draw the same numbers in both runs, step by step. NEO-REX adds only its own stream for
+the layers' pseudofermions, and builds the network inside `fork_rng`.
+- Paired: the attempts, matched one to one by (step, parity, edge, ladder, direction) on the measured
+  steps both runs reached. The script checks that these keys, K and the couplings agree row by row.
+  Matched attempts share the swap uniform and the block and Schur draws.
+- What is no longer common: the configurations, after the first accepted K > 1 swap of a ladder in
+  either run. The script prints that step per ladder (the first step whose plaquette or labels differ
+  in replica_history.npz), and whether the --therm swaps gave identical works.
+- Errors of differences and ratios: delete-one-block jackknife, with the same time blocks (`--bins`
+  per ladder of the common steps) deleted in both runs. It keeps whatever correlation is left, and it
+  is valid without any. `[indep]` is the error of independent runs on the same rows. Acceptances and
+  dA also take the floor of the ladder spread, as in acceptance_work.py.
+- Not paired: the steps only one run reached (the line "all steps, unpaired" uses them, with errors
+  in quadrature), and the seconds, which are taken as exact. Pairs whose rows cannot be matched (other
+  seed, ladder, chains or K cycle) get the unpaired comparison only; the reason is printed.
+- Gain per unit cost = (A_run / A_ref) / (t_run / t_ref). t is the seconds per swap attempt, for the
+  whole step (`gain wall`) and for the protocol only (`gain prot`). This is acceptance per second, not
+  C·τ. The time ratio is only meaningful if each run had a GPU to itself: neorex8 deals the runs round
+  robin over the visible GPUs.
+
+**Commands.** As in the O-REX section: copy per run attempts.npz, steps.csv, replica_history.npz and
+run_meta.json, then run from the repository root.
+
+`MODE=neorex8` (runs n8_orex, n8_joint, n8_qb, n8_init; THERM8 = 30, so the default `--cut 40` fits),
+e.g. job 66838523 (`ferm_wt/neo_e/output/orex_fermions/neorex8_66838523/` on Leonardo):
+
+```bash
+PY=python3   # numpy only
+D=output/orex_fermions/neorex8_66838523
+$PY -I analysis/orex_fermions/acceptance_work.py $D/n8_orex $D/n8_joint $D/n8_qb $D/n8_init
+$PY -I analysis/orex_fermions/compare_runs.py $D/n8_orex:$D/n8_joint $D/n8_orex:$D/n8_qb \
+    $D/n8_orex:$D/n8_init $D/n8_init:$D/n8_joint
+```
+
+A 16^4 pilot, or any folder of runs made with one seed. The run names come from the job script's
+mode. Every subfolder with attempts.npz is a run. The reference is the O-REX run (the NRUNS entry with
+no checkpoint) or the untrained field. Set `--cut` to at least the runs' `--therm` (run_meta.json
+parameters.therm) plus a few steps:
+
+```bash
+D=output/orex_fermions/<mode>_<job>
+CUT=40                                  # >= parameters.therm of run_meta.json
+RUNS=(); for r in "$D"/*/; do [[ -f "$r/attempts.npz" ]] && RUNS+=("${r%/}"); done
+$PY -I analysis/orex_fermions/acceptance_work.py "${RUNS[@]}" --cut $CUT
+REF=$D/<reference run>
+PAIRS=(); for r in "${RUNS[@]}"; do [[ "$r" != "$REF" ]] && PAIRS+=("$REF:$r"); done
+$PY -I analysis/orex_fermions/compare_runs.py "${PAIRS[@]}" --cut $CUT
+```
+
+The outputs go to `$D/acceptance_work.{txt,json}` and `$D/compare_runs.{txt,json}`.
+
+**Self-check.** `selfcheck.py` also builds five runs as `MODE=neorex8`: n8_orex, n8_joint, n8_qb
+and n8_init at seed 8400, and n8_s2 at seed 8401 with the K cycle 8,4. They have the files, keys and
+shapes of the driver, Gaussian work parts with planted means and covariances, shared swap uniforms
+and --therm works, and histories that are identical until the first accepted K > 1 swap. A wide Schur
+term on one edge of n8_init must raise the warning. The checks:
+- acceptance_work.py: an exact recomputation of the statistics from attempts.npz; sweeps of the
+  planted values; the warning on that edge only; the cost shares;
+- compare_runs.py: the planted divergence steps; dA, dVar G, the Var G ratio and the gain per edge;
+  the shrinking of the errors by the pairing; the unpaired fallback for n8_s2.
+
+On 30 other seeds of the generator, the NEO-REX checks failed once: the Var sweep of the Schur part,
+with mean z² 1.93 over 48 values, a 3.6σ event.
