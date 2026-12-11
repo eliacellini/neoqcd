@@ -4226,9 +4226,21 @@ What 16^4 shows:
     - Within each algorithm, the per-rung values give χ²/dof = 1.4-1.5, so the per-run errors are
       about 1.2× too small. Corrected, the gap is 3.2-3.4σ.
     - At 8^4, REX and O-REX agree at c = 1 (+0.1σ).
-    - Job 66512278 (REX against O-REX at c = 1 from the continued HMC, `MODE=plaq16c`) was
-      submitted on 6 December and has not been read (Leonardo unreachable on 10 December); the
-      REX − O-REX gap at c = 1 stays open until it is.
+    - Job 66512278 (`MODE=plaq16c`, read on 11 December with `analysis/orex_fermions/`, cut 40):
+      two REX and two O-REX (K = 8, option 1) runs of two ladders each from the continued HMC
+      (trajectory 503), start subsets swapped between the pairs. c = 1 minus the reference
+      0.564898(37), in 1e-6: REX −131(77) and +259(97), O-REX +279(116) and −73(101); pooled REX
+      +11(65), O-REX +74(80). REX − O-REX at c = 1 is −63(89)e-6 (−0.7σ; −0.4σ with the errors
+      inflated by the χ² of the pools), and χ² against 0 over the ten rungs is 10.8/10. The gap of
+      the earlier runs is not reproduced. Two runs of the same algorithm differ by 390(124)e-6
+      (REX) and 352(154)e-6 (O-REX): the spread of the four c = 1 values is about 215e-6, two to
+      three times the quoted per-run errors, so the errors of single short runs miss a slow
+      fluctuation of the c = 1 plaquette. With 215e-6 per run the earlier +203e-6 (5 REX against
+      9 O-REX runs) has an error of about 120e-6 (1.7σ). Region plaquettes of the same job, O-REX
+      − REX over all rungs: core − outside −2.1(3.2)e-4, margin − outside −0.6(1.0)e-4; no
+      decay in time is seen (two windows: +2.1(4.9)e-4 and −5.7(4.4)e-4 in the core). Read as a
+      fluctuation; no sign of a difference between REX and O-REX at this statistics (a difference
+      below about 2e-4 at c = 1 is not excluded).
   - How the errors are computed:
     - The c = 1 plaquette of a run (one ladder of 10-14 walkers, or two at L_d = 2 in stage B) uses
       the larger of two errors: the Gamma method on the per-step series, and 8 time blocks ×

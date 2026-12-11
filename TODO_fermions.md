@@ -34,16 +34,6 @@ Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then N
   - Option 2 in the K scan (all of it is option 1).
   - tau_int at c = 0 (the C x tau criterion): the K scan measured the acceptance per swap attempt
     only. See the C x tau_int(Q^2) item below.
-- [ ] **Read job 66512278 (REX vs O-REX c = 1 plaquette at 16^4).** `MODE=plaq16c`: REX against
-  O-REX at c = 1 from disjoint subsets of the continued HMC, swapped between the two GPU pairs.
-  Submitted on 6 December, not read (Leonardo unreachable on 10 December). The scripts to read it
-  are in `analysis/orex_fermions/` (commands in its README; checked on synthetic runs only, not on
-  real output). Background (doc 5j
-  "Full ladder"): the low O-REX values were caused by the HMC reference (the continued HMC gives
-  0.564838(47), and O-REX is +0.4σ from it); plain REX is high at c = 1, +203(49)e-6 against
-  O-REX (3.2-3.9σ), and the gap comes from which walkers sit at c = 1 (within walkers 1.2σ). The
-  gap stays open until the job is read; if it does not settle it, longer REX runs with several
-  ladders each (a decision on jobs).
 - [ ] **NEO-REX.** Flows on the core of the block in place of the updates, trained with PG only.
   Not implemented. The work gets Delta S_g - ln J, the change of ln |det D_Lambda|^2 and the
   Schur treatment of the option in use. (`orex_neorex_fermions_plan.md`)
@@ -89,8 +79,6 @@ Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then N
 
 ## 4. Validation reserves
 
-- [ ] **Whole test suite on 72e3f65+ not run** (Leonardo down on 10 December); run it before
-  building on it.
 - [ ] **RHMC at am = 0.05:** -2.35 sigma against the exact HMC at 4^4 (0.46454(16) against
   0.46497(8)); review and exact dense tests find no fault. About 8 four-GPU debug jobs would
   settle it at 4 sigma. Not planned. (doc 5g, section 6)
@@ -113,6 +101,5 @@ Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then N
 
 - [ ] **Code clean-up** lists of 14 and 20 November (`fermions_plan.md`).
 - [ ] **O(V) swap table** (`swap_action_difference`): restrict to the defect halo.
-- [ ] Local `wip/*` branches: merged wip branches deleted on 10 December; kept: wip/rex, wip/salg,
-  wip/snf, wip/small-mutations (unique commits) and wip/obs, wip/orex, wip/orex16, wip/orexd,
-  wip/plaq, wip/skern, wip/val (patch-equivalent to fermions, deletion pending).
+- [ ] Local `wip/*` branches with commits found nowhere else, kept until the user decides:
+  wip/rex, wip/salg, wip/snf, wip/small-mutations.
