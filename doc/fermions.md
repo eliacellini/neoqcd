@@ -1630,7 +1630,8 @@ starting from the 16 thermalised configurations of the 8⁴ HMC run (trajectory 
 quenched model is a leading-order model (one coupling shift). The floor estimate is an upper bound
 (lag 2n). `hmc_acceptance` covers only the last trajectory of an epoch. A fermion-trained field is
 still read by main/convert_cnf_to_smearing_flow.py as a pure-gauge field: the NEO-REX layer it
-builds samples the pure-gauge target.
+builds samples the pure-gauge target. With fermions the same layer is used by
+`neorex.FermionNEOREX`, whose work adds the fermion terms (§5j, "NEO-REX with fermions").
 
 ## 5e. Staggered N_f = 4 HMC: GPU validation (`job/debug_staggered_validation_fermions.sh`)
 
@@ -3196,7 +3197,8 @@ configuration and source.
 
 ## 5j. O-REX with fermions (`orex.py`, `main/main_orex_fermions.py`)
 
-Step 4 of `orex_neorex_fermions_plan.md`, options 1 and 2; no flows (NEO-REX) and no option 3.
+Step 4 of `orex_neorex_fermions_plan.md`, options 1 and 2; no option 3. Flows (NEO-REX, option 1
+only): "NEO-REX with fermions" at the end of this section.
 
 **Verdict.** Both options work and are exact: the derivation is below, and the tests check the
 Crooks relation and the distribution against the exact determinant. Both raise the swap acceptance
@@ -3242,10 +3244,8 @@ labels. K = 1 is the plain REX swap; K = 0 is taken as 1.
 - Random streams: the run generator (trajectories, translation) and the CPU swap generator are
   those of `FermionREX`; the block updates draw from a protocol generator, φ and the option-2
   uniforms from a Schur generator (`derived_seed` tags 3 and 4). With K ≤ 1 nothing else is drawn.
-- Where a flow layer would go (not written): in `FermionOREX.protocol_step`, between the jump and
-  the update, acting on active links only; its work increment would be ΔS_g − log J −
-  Δlog|det D_Λ|² (the block determinant no longer cancels for a deterministic map) plus the Schur
-  part of the option in use.
+- The flow layer: the hook `FermionOREX.layer_step`, between the jump and the update (empty in
+  O-REX). `neorex.FermionNEOREX` fills it ("NEO-REX with fermions" below).
 
 **Why it is exact** (written out in the module doc of `orex.py`).
 - Crooks. With W = Σ_n [S_{n+1}(x_n) − S_n(x_n)] and every update T_n reversible with respect to
@@ -4414,7 +4414,8 @@ run_meta.json and the run logs).
 
 **Not done.**
 - Option 3.
-- Flows (NEO-REX). Where a flow layer goes is stated above.
+- Flows (NEO-REX): implemented for option 1 ("NEO-REX with fermions" below); its own list of what
+  is not done is at its end.
 - The exact dense block determinant in the update (plan step 3).
 - Of an attempt with every option on (16^4, K = 4) only solves are left at 5 % or more: the block
   force solves (46 % of option 1), the block Metropolis action solve (8 %) and the Schur solves.
@@ -4439,6 +4440,235 @@ run_meta.json and the run logs).
   the gauge box, W_gauge and the block draws are in `ferm_wt/oblk2_e/output/orex_fermions/`
   (`c16_66454721`, `c16k_66454721`, `c8_66454722`, `c8k_66454722`, and `kbf8_66454722` for the
   tolerance check).
+
+**NEO-REX with fermions** (`neorex.py`; `main_orex_fermions.py --flow`; `MODE=neorex8` of
+`job/debug_orex_fermions.sh`; tests in `test_fermions_neorex`). This is option 1 with a
+deterministic layer after every jump. So far only smearing-class layers have been run. The code
+accepts the residual class, but it is untested.
+
+*Verdict.* The algorithm is exact. The tests check it against O-REX, against the dense
+determinants and against the exact sampler, and the main_pt_obc layer is reproduced bitwise. It is
+also cheap: the layers add 14-15 % to the protocol time at 8^4. The 8^4 pilot cannot show a gain in
+acceptance, however. The L_d = 2 patch fits the 6^4 block only at margin 2, where the Schur term
+alone has a variance of about 7 per replica (as §5h found). With it, O-REX and NEO-REX both accept
+0.04-0.08. What the pilot does show is how the work splits:
+- the trained 5d fields reduce the rest of the work (everything except the Schur term) by a factor
+  of 2.1-4.1 per replica and 2.4-2.6 per pair;
+- the pseudofermion term that the layer adds is small (variance ≤ 0.009).
+
+*Protocol and work.* Step n of a protocol with points c_0, ..., c_K:
+1. the jump c_n → c_{n+1} at fixed links (work ΔS_g, as in O-REX);
+2. the layer U_n → U′_n = f_n(U_n);
+3. at the interior points (n < K − 1), the block-only update at c_{n+1}.
+
+The map depends on the direction of the replica:
+- Going up, the replica applies f(U; c_n, c_{n+1} − c_n).
+- Going down, it applies f^{−1}(U; c_{n+1}, c_n − c_{n+1}). This is the inverse of the map its
+  partner applies between the same two points, the (low, step) convention of
+  `distributedPT.NEOREXProtocolWrapper._run_nf_block`.
+
+The work of a replica is
+
+  W = Σ_n [S_g^{c_{n+1}}(U′_n) − S_g^{c_n}(U_n) − log J_n + S_Λ(U′_n, χ_n) − |ξ_n|²] + S_Schur(U_end, φ) − η†η.
+
+The symbols:
+- log J_n is the log-Jacobian of the map that was applied (of the inverse, going down).
+- χ_n = D̂_Λ(U_n)†ξ_n is a block pseudofermion. It is drawn afresh at the input of every layer, in
+  both directions, from its own stream (`derived_seed` tag 5).
+- S_Λ(U, χ) = |D̂_Λ(U)^{−†}χ|², with the even-odd D̂ on Λ of the update's block term. It is solved
+  at `--flow-tol` (1e-12) from a zero guess.
+- φ and η are those of option 1, drawn once per protocol.
+
+The record splits W into five parts: gauge (the jumps), flow_gauge (the layers' gauge action
+changes at c_{n+1}), lnJ, flow_pf (the χ terms) and schur. K = 1 is plain REX, with no layer and no
+Schur term, unless `--flow-k1` is given. Then one layer runs, and the Schur term with it, because
+links move.
+
+*Why it is exact.* The module doc of `neorex.py` has the full argument.
+- Extend the state by χ, with p_U(χ) ∝ e^{−χ†M^{−1}χ}/det M, where M = D̂_Λ D̂_Λ† and
+  det M = |det D_Λ|². The interior distributions of option 1 become ρ_n(U, φ) p_U(χ), whose
+  U-marginal is ρ_n. The |det D_Λ|² in ρ_n cancels the normalisation of p_U, so
+  −log[ρ_n p_U] = S_g^{c_n} + χ†M^{−1}χ + (terms of U_Ā and φ only).
+- A layer at fixed (φ, χ), followed by the switch ρ_n → ρ_{n+1}, has as its Crooks work the bracket
+  above (at the input, χ†M(U)^{−1}χ = |ξ|²).
+- The block HMC followed by a fresh χ drawn at its output is reversible with respect to
+  ρ_{n+1} p_U(χ): the HMC is reversible at fixed φ, and the χ draw is a heat bath. The time
+  reversal of the forward process therefore draws χ at the input of each inverse layer. That is
+  what the partner going down does.
+- The layer moves active links only, which is checked when the object is built. So D_rest, the cut
+  hops and U_Ā stay constant, and the Schur term enters only at the two ends, as in option 1.
+- E_ξ e^{−(S_Λ − |ξ|²)} = |det D_Λ(U′)|²/|det D_Λ(U)|². So the χ term is the determinant ratio
+  plus noise. The noise has variance Σ_i (a_i − 1)², with a_i the eigenvalues of A†A and
+  A = D̂_Λ(U′)^{−†}D̂_Λ(U)^†.
+- The pseudofermion of the block HMC must not be reused here: it is drawn at the input of the
+  update, not at the input of the layer.
+
+*The layer.* `DefectPatchFlow` builds the pure-gauge patch layer of `main/main_pt_obc.py`
+(`DefectSNFProtocolLayer`, or `ResidualDefectSNFProtocolLayer`). It uses that script's `parse_args`
+and `_build_neorex_flow_pars`, loaded with importlib and not modified. The checkpoint is either a
+NEO-REX flow file or a CNF field of `main_cnf_rex.py` / `main_pg_fermions.py`. A CNF field is
+converted in memory by `main/convert_cnf_to_smearing_flow.py`, with that script's checks:
+architecture, lattice, defect, β, network and trained interval. The checkpoint is loaded the way
+`NEOREX.load_flow` loads one.
+- moved_links is the layer's smeared_defect_mask embedded in the lattice: 226 links at L_d = 2. The
+  class-mode layers change only the 104 c-dependent links among them. `FermionNEOREX` refuses a
+  layer that has a moved link outside the active links of the block.
+- `check` requires the lattice and the defect links to be the run's.
+- The patch is cut without wrap: b ≤ t ≤ T − b and b ≤ s ≤ L − L_d − b, with b = 2 (2 + n_pt for
+  the residual class). The 16^4 runs put the defect at t = s = 0, so a NEO-REX run there must move
+  the defect.
+- At 8^4 with the defect at t = 4, corner 3, the 6^4 block holds the layer at margin 2. At margin 3,
+  194 of the 226 links lie outside the active links.
+
+*Driver.* The NEO-REX options are:
+- `--flow CKPT`: needs option 1, D = 4, SU(3) and a cube defect;
+- `--flow-flags`: the network options of `main_pt_obc.py` (the lattice, β, defect and ladder ends
+  are added from the run);
+- `--flow-tol`, `--flow-seed` and `--flow-k1`.
+
+Thermalisation steps run without the layer. The network is built inside `torch.random.fork_rng`,
+so the same seed gives O-REX and NEO-REX the same start. The outputs gain:
+- in attempts.npz: flow_gauge, lnJ and flow_pf;
+- in steps.csv: flow_solves, flow_cg_iter, flow_s and flow_replica_solves;
+- in the summary: the variance of each part per pair, the up and down means, ⟨e^{−W_pair}⟩ and the
+  layer cost per attempt.
+
+Without `--flow` the driver is O-REX, and `orex.py` behaves as before. Its two hooks do nothing
+there: `layer_step` (between the jump and the update) and `schur_needed`.
+
+*Tests* (`test_fermions_neorex`, 22 tests, 186 s. They run on the CPU in complex128, except the driver run on
+CUDA.)
+
+Setups:
+- 2D: the setup of `test_fermions_orex`, with a test layer on its 12 active links. The layer is a
+  signed stout map (`Smearing`, exact log J and inverse) with ρ = a(dc + d₀)(1 + c) per
+  configuration, so it depends on both arguments and is not the identity at dc = 0.
+- 4D: the main_pt_obc patch layer in class mode on 4 × 6³, L_d = 2, t = s = 2.
+
+Results:
+- Identity layer: over 6 steps, NEO-REX gives bitwise the O-REX links, labels and decisions, the
+  gauge and Schur records, and the states of the protocol and Schur generators. This holds on the
+  full lattice and on the sub-lattice. |flow_pf| ≤ 1.4e-14, and there is one Λ solve per layer.
+  K = 1 is plain REX: no layer, no draw, no solve.
+- Structure:
+  - inactive links are bitwise unchanged;
+  - the work equals the sum of its parts to 1e-12;
+  - the layer's gauge change matches `WilsonGaugeAction`;
+  - on a mixed up/down batch, the layer of a step c_0 → c_1 followed by the layer of the step back
+    returns the links to 1.4e-12, and w_F + w_R to 1.7e-12;
+  - two mutants are caught: the forward map used going down gives |V − U| = 0.53, and the inverse
+    taken at the upper point gives 0.18;
+  - K = 1 with the layer: the deterministic works up and back are opposite, and the Schur term is
+    on.
+- Pseudofermion term against dense matrices, on one pair with 16384 draws. The pair has
+  |det D(U′)|²/|det D(U)|² = 1.0553, n = 24, and eigenvalues of A†A in [0.733, 1.361]. The full
+  lattice and the sub-lattice give identical numbers:
+  - ⟨e^{−w}⟩ = 1.0440(94), 1.2σ from the ratio;
+  - ⟨w⟩ = 0.3108 against tr(A†A) − n = 0.2958, 2.3σ;
+  - Var w = 0.7087 against the exact Σ(a − 1)² = 0.7089;
+  - the mutant with χ drawn at U′ gives 0.9595, 12.7σ off (9.1σ predicted beforehand).
+- Jarzynski, on the 640 exact samples of `test_fermions_orex`, from c = 0.5 to 0.7. The reference
+  is Z(0.7)/Z(0.5) = 1.699(41), from K = 1.
+  - K = 4 with the layer: Var lnJ 0.20, flow_gauge 0.025, flow_pf 0.0015 and Schur 0.37 (Var W
+    0.62). ⟨e^{−W}⟩ − ⟨e^{−W_1}⟩ = 0.022(69), 0.3σ.
+  - One layer at K = 1 (Var W 0.21): 0.020(22), 0.9σ.
+  - Closed protocol 0.5 → 0.5: 1.0007(266), 0.03σ, with ⟨W⟩ = 0.236 against Var W / 2 = 0.248.
+  - Mutants (printed, not asserted). The sign of log J is caught at 18.8σ. Dropping flow_pf or
+    flipping its sign gives 0.2σ and 0.7σ: the term is too small here to show in this average, and
+    the dense check above is the one that pins it. Dropping the Schur term gives 0.0σ.
+- Distribution: NEO-REX K = 3, 16 chains × 80 steps, against the exact-determinant sampler. Swap
+  acceptance 0.50 and 0.41, |lnJ| 2.1 per protocol. ⟨P⟩ and ⟨S_D⟩ on the three rungs agree within
+  0.06-1.83σ.
+- 4D adapter:
+  - the CNF route and the converter's file give bitwise the maps of the layer loaded as
+    `NEOREX.load_flow` loads it, forward and inverse (inverse residual 4.5e-16);
+  - there are 226 moved links, the 104 c-dependent ones among them, and the class layer changes
+    exactly those 104;
+  - `flow_map` on a mixed batch agrees with `NEOREXProtocolWrapper._run_nf_block`: work to 2e-12,
+    round trip to 4.5e-16.
+- Support: these are refused:
+  - a layer that moves an inactive link;
+  - option 2;
+  - a defect whose patch would wrap (on 8^4: t = 0, 1, 7, or corner 1, 5);
+  - the flow of another defect position.
+
+  At the pilot geometry, 0 of the 226 links lie outside the margin-2 active links and 194 outside
+  the margin-3 ones.
+- Driver (CUDA), at the 8^4 pilot geometry with a CNF field:
+  - the outputs are written; the flow parts are zero at K = 1 and in the thermalisation; the work
+    equals the sum of its parts;
+  - `--option 2` and margin 3 are refused;
+  - it starts cold, and on identity links a stout layer is the identity, so this run checks only
+    the plumbing.
+- History. The first version (job 66838523, at dd1b34b) had 4 failures, all from test settings:
+  - The Jarzynski test layer was 7.5× stronger. With Var log J ≈ 11, the closed-protocol
+    ⟨e^{−W}⟩ = 0.54 from 640 samples was a heavy-tailed average, and the error from the chain means
+    did not hold.
+  - The distribution run had swap acceptances 0.014 and 0.001. Its observables still agreed within
+    1.6σ.
+  - A guard of the dense check failed: with 4096 draws the predicted separation of the mutant was
+    4.6σ, below the required 8.
+
+  e8d8eb9 weakens the layer and uses 16384 draws. Job 66840625 then ran all 22 tests, all green.
+
+*Pilot* (job 66838523, `MODE=neorex8`, code dd1b34b, one A100 per run, 19.9 minutes each).
+Setup:
+- 8^4, β 5.6, κ 0.153, L_d = 2 at t = 4, corner 3;
+- LADDER8 (the top 5 rungs, c = 0.62-1.0), 8 chains from fast/a, 30 plain REX steps, then K = 4
+  and 8 alternating;
+- option 1; the 6^4 block at margin 2 (768 active links, holding all 104 c-dependent links and all
+  226 layer links); block HMC τ 1, 3 steps, block acceptance 0.89-0.93;
+- the same seed (8400) for every run.
+
+Runs:
+- O-REX;
+- NEO-REX with the 5d fields joint (epoch 215) and quenched_b (epoch 225);
+- NEO-REX with the joint run's initial field (epoch 0).
+
+That is 119 measured steps per NEO-REX run and 135 for O-REX, with 232-272 attempts per pair and
+K. Per replica, the variance of each part is taken per direction (up and down) and then averaged.
+G is gauge + flow_gauge − lnJ, that is, the work without its fermion parts. The ranges are over the
+4 pairs.
+
+| run | A, K = 4 | A, K = 8 | Var G, K = 4 / 8 | Var flow_pf, K = 4 / 8 | Var W_Schur | Var(W_pair − Schur), K = 4 / 8 | s / step |
+|---|---|---|---|---|---|---|---|
+| O-REX | 0.055(7) | 0.039(7) | 0.70-0.79 / 0.41-0.54 | – | 6.0-8.5 | 1.55 / 0.96 | 8.47 |
+| joint | 0.063(8) | 0.056(7) | 0.23-0.33 / 0.12-0.22 | 0.005-0.009 / 0.002-0.004 | 6.7-7.7 | 0.61 / 0.37 | 9.53 |
+| quenched_b | 0.075(9) | 0.058(7) | 0.21-0.35 / 0.12-0.20 | 0.006-0.009 / 0.003-0.004 | 6.9-7.8 | 0.64 / 0.37 | 9.54 |
+| initial | 0.057(8) | 0.046(6) | 0.67-0.73 / 0.45-0.51 | < 1e-4 | 6.2-9.0 | 1.34 / 0.93 | 9.52 |
+
+Notes on the table:
+- A is the swap acceptance averaged over the 4 pairs. Its error comes from the spread of the
+  per-chain acceptances.
+- Var W_pair is 14-16 in every run, and 13-15 of it is the Schur pair. So ⟨e^{−W_pair}⟩ is a
+  heavy-tailed average, and the summary's values of it mean nothing here.
+- In the trained runs:
+  - Var lnJ is 0.12-0.41 and Var flow_gauge 0.06-0.18. Var G is below the variance of the jumps
+    alone (0.66-0.87 at K = 4), so the layer's terms cancel part of the jump work.
+  - The mean of flow_pf is −0.16 going up and +0.17 going down. The sum over the layers of
+    Δlog|det D_Λ|² that the pure-gauge layer causes is about 0.16, and it nearly cancels in the
+    pair.
+  - The initial field has gain 1 within the noise, as in 5d.
+- The plaquette at c = 1 is 0.56619(20) for O-REX, 0.56616(28) joint, 0.56633(20) quenched_b and
+  0.56644(22) initial, with the summary's errors.
+- Cost: a layer adds 0.64 s to a K = 4 step and 1.28 s to a K = 8 step (protocol 5.10 s against
+  4.42 s for O-REX, and 11.43 s against 10.07 s), that is 0.040 / 0.080 s per attempt. That makes
+  9.53 s per step against 8.47 s for O-REX.
+- Data: `ferm_wt/neo_e/output/orex_fermions/neorex8_66838523/`.
+
+*Not done.*
+- A test where the gain could show. That needs a block that holds the patch at a margin with a
+  small Schur noise: at 16^4, the 10^4 or 12^4 block at margin 4-5 with the defect moved off
+  t = s = 0. It also needs a PG field trained at 16^4, because the converter refuses a field of
+  another lattice size.
+- The residual class (accepted by `DefectPatchFlow`, never run with fermions).
+- Training against this work. The 5d fields are trained with the 5d losses on the dynamical
+  chains; neither loss contains flow_pf or the Schur term.
+- Option 2 with layers. A deterministic map followed by a Schur accept/reject is not a valid kernel
+  as it stands.
+- The layer on the sub-lattice. The map and its gauge change run on the whole lattice: it is
+  cheap at 8^4, and not measured at 16^4.
+- τ_int and C·τ.
 
 ## 6. Known limitations and TODO
 

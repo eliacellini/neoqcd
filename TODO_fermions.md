@@ -34,9 +34,26 @@ Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then N
   - Option 2 in the K scan (all of it is option 1).
   - tau_int at c = 0 (the C x tau criterion): the K scan measured the acceptance per swap attempt
     only. See the C x tau_int(Q^2) item below.
-- [ ] **NEO-REX.** Flows on the core of the block in place of the updates, trained with PG only.
-  Not implemented. The work gets Delta S_g - ln J, the change of ln |det D_Lambda|^2 and the
-  Schur treatment of the option in use. (`orex_neorex_fermions_plan.md`)
+- [ ] **NEO-REX.** Implemented for option 1 (doc 5j "NEO-REX with fermions"; `neorex.py`, driver
+  `--flow`, `MODE=neorex8`, `test_fermions_neorex`). It uses the pure-gauge patch layer of
+  main_pt_obc.py after every jump, with the work Delta S_g - ln J + a block pseudofermion term
+  drawn at the layer's input + the Schur term. 8^4 pilot (job 66838523), with the 5d fields
+  trained on the dynamical chains:
+  - the variance of the work without its fermion parts goes down by a factor of 2.1-4.1 per
+    replica;
+  - the new pseudofermion noise is <= 0.009;
+  - the cost goes up by 14-15 % per protocol;
+  - the acceptance does not change (0.04-0.08), because the patch fits the 6^4 block only at
+    margin 2, where Var W_Schur is about 7.
+
+  Left:
+  - A run where the gain can show: 16^4, the 10^4 or 12^4 block at margin 4-5, the defect moved
+    off t = s = 0, and a PG field trained at 16^4 on dynamical chains. The converter refuses an
+    8^4 field there.
+  - The residual class.
+  - Training against the fermion NEO-REX work (flow_pf and the Schur term are in no loss).
+  - Option 2 with layers (not valid as it stands).
+  - tau_int.
 - [ ] **The margin as a cost.** It only reduces the variance of the Schur term (a factor 6-13 per
   layer) and is set by the quark mass, not by the volume. Measured at 16^4, L_d = 2 (doc 5j
   "Block-HMC tuning and K scan"): margin 4 -> 5 cuts Var W_Schur by 4 and removes the saturation
