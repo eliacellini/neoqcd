@@ -51,6 +51,18 @@ in Lambda), so that D_rest, the cut hops and U_Abar stay fixed; `FermionNEOREX` 
 without wrap around the defect: b <= t <= T - b and b <= s <= L - L_d - b (b = 2, or 2 + n_pt for the
 residual layer); a run whose defect does not satisfy it must move the defect.
 
+Residual class (`--nf-layer-type residual`, `ResidualDefectSNFProtocolLayer`): the same interface. Its
+buffer b = 2 + n_pt (3 for the residual_n_pt = 1 layers) widens only what the map reads (the cut patch,
+2b x (L_d + 2b)^3 sites); the links it may change are those of the smearing class (the patch's
+smeared_defect_mask: 226 at L_d = 2, the class mode changing only the links with a classified staple),
+so the block and margin that hold one class hold the other: for a cubic block of side b_blk centred
+on the defect (`defect_block_origin`), every moved link is active iff floor((b_blk - L_d) / 2) >=
+margin, i.e. b_blk >= 2 margin + 2 at L_d = 2. Links the map only reads may lie anywhere (they are
+held fixed during the layer). Its inverse is a fixed-point iteration per masked update, stopped at
+|X(U) U - U'| <= inverse_tol (largest entry) or after inverse_max_iter iterations; one that does not
+converge raises, in the layer and again in `DefectPatchFlow.inverse` (which also refuses a reported
+residual above the tolerance), never a silent approximate inverse.
+
 K = 1: plain REX (no layer, no Schur term, `orex`), unless `flow_at_k1` (one layer, the Schur term
 then needed because links move). Option 1 only.
 
@@ -58,7 +70,8 @@ The flow interface (`DefectPatchFlow`, or any object with the same members):
     moved_links           (D,) + lattice bool: every link the map can change;
     forward(U, c, dc)     -> (U', log J), c and dc (B,) float64 on the device of U;
     inverse(U', c, dc)    -> (U, log J of the inverse map), the same (c, dc) as the forward it undoes;
-    check(geometry, defect_mask)  optional: raises when the flow does not belong to the run.
+    check(geometry, defect_mask)  optional: raises when the flow does not belong to the run;
+    inverse_stats()       optional: the fixed point of the inverse so far (the driver's run_meta.json).
 """
 
 import importlib.util
@@ -136,13 +149,28 @@ class DefectPatchFlow:
         `distributedPT.NEOREX.load_flow` does: `_neorex_checkpoint_state` (Jacobian version and map
         semantics) and a strict `load_state_dict` of `NEOREXProtocolWrapper(layer)`.
 
+    inverse_tol, inverse_max_iter: the fixed point of the inverse (chains going down): the largest
+        |X(U) U - U'| of a masked update must reach inverse_tol within inverse_max_iter iterations.
+        Default None: the layers' own values (1e-12, 100). The residual class always passes them to its
+        layer, and its inverse fails loudly (RuntimeError) when the layer raises, when the layer reports
+        no statistics, or when the reported residual is above inverse_tol. The smearing class passes them
+        only when given and keeps its earlier behaviour otherwise (the layer's call without arguments,
+        the residual recorded when the layer reports it).
+
     Attributes: layer, args (the parsed flags), kind ("smearing"/"residual"), defect (`utils.Defect`),
-    buffer (the patch buffer b), moved_links ((D,) + lattice bool, CPU: the links of the layer's
-    smeared_defect_mask, embedded; the map changes no other link), source (where the network came
-    from), last_inverse_residual / max_inverse_residual (fixed-point residual of the smearing inverse).
+    buffer (the patch buffer b: 2, or 2 + n_pt for the residual class), moved_links ((D,) + lattice
+    bool, CPU: the links of the layer's smeared_defect_mask, embedded; the map changes no other link;
+    the same set for both classes), source (where the network came from), inverse_tol,
+    inverse_max_iter, last_inverse_residual / max_inverse_residual (fixed-point residual of the last /
+    every inverse), last_inverse_iterations / max_inverse_iterations (largest count of a masked update,
+    residual class; None when the layer does not report it), inverse_calls.
     """
 
-    def __init__(self, flags, device="cpu", checkpoint=None):
+    def __init__(self, flags, device="cpu", checkpoint=None, inverse_tol=None, inverse_max_iter=None):
+        if inverse_tol is not None and not float(inverse_tol) > 0:
+            raise ValueError(f"inverse_tol must be > 0, got {inverse_tol!r}")
+        if inverse_max_iter is not None and (int(inverse_max_iter) != inverse_max_iter or int(inverse_max_iter) < 1):
+            raise ValueError(f"inverse_max_iter must be an integer >= 1, got {inverse_max_iter!r}")
         runner = main_module("main_pt_obc")
         # --neorex-protocol-steps only sizes FlowPars.protocol; 1 unless the flags say otherwise
         self.flags = ["--neorex-protocol-steps", "1"] + [str(f) for f in flags]
@@ -173,6 +201,16 @@ class DefectPatchFlow:
         self.moved_links = self._moved_links()
         self.last_inverse_residual = 0.0
         self.max_inverse_residual = 0.0
+        # the fixed point of the inverse: given values for both classes, the layers' defaults for the residual
+        # one (passed explicitly: the same call as without them), nothing for the smearing one (its call unchanged)
+        given = inverse_tol is not None or inverse_max_iter is not None
+        self.inverse_tol = 1e-12 if inverse_tol is None else float(inverse_tol)
+        self.inverse_max_iter = 100 if inverse_max_iter is None else int(inverse_max_iter)
+        self._inverse_kwargs = ({"tol": self.inverse_tol, "max_iter": self.inverse_max_iter}
+                                if given or kind == "residual" else {})
+        self.last_inverse_iterations = None
+        self.max_inverse_iterations = None
+        self.inverse_calls = 0
 
     def load(self, path):
         """Load the network of a NEO-REX flow checkpoint or a CNF field (class doc)."""
@@ -187,6 +225,8 @@ class DefectPatchFlow:
                            "architecture": config.get("architecture"), "beta": config.get("beta"),
                            "hyper_smearing_mode": config.get("hyper_smearing_mode"),
                            "pg_loss": ferm.get("pg_loss"), "loss_beta": ferm.get("loss_beta")}
+            if self.kind == "residual":
+                self.source.update({k: config.get(k) for k in ("residual_mode", "residual_n_pt", "residual_eta_mode")})
         elif fmt == "neoqcd_neorex_flow":
             self.source = {"kind": "neorex_flow", "path": str(path), "epoch": payload.get("source_cnf_epoch"),
                            "source_cnf_checkpoint": payload.get("source_cnf_checkpoint")}
@@ -226,20 +266,69 @@ class DefectPatchFlow:
     def forward(self, U, c, dc):
         return self.layer(U, c, dc)
 
+    def _inverse_stats_owner(self):
+        """The module whose `last_inverse_stats` the layer's inverse writes: the ResidualNormalizingFlows of
+        the residual layer, the Smearing of the smearing one (None if absent)."""
+        inner = getattr(self.layer, "layer", None)
+        return inner if self.kind == "residual" else getattr(inner, "smearing", None)
+
     def inverse(self, U, c, dc):
-        out = self.layer.inverse(U, c, dc)
-        stats = getattr(getattr(getattr(self.layer, "layer", None), "smearing", None), "last_inverse_stats", None)
-        if isinstance(stats, dict) and "residual" in stats:
-            self.last_inverse_residual = float(stats["residual"])
-            self.max_inverse_residual = max(self.max_inverse_residual, self.last_inverse_residual)
+        owner = self._inverse_stats_owner()
+        self.inverse_calls += 1
+        if self.kind != "residual":  # the smearing class as before (no arguments unless given)
+            out = self.layer.inverse(U, c, dc, **self._inverse_kwargs)
+            stats = getattr(owner, "last_inverse_stats", None)
+            if isinstance(stats, dict) and "residual" in stats:
+                self.last_inverse_residual = float(stats["residual"])
+                self.max_inverse_residual = max(self.max_inverse_residual, self.last_inverse_residual)
+            return out
+        owner.last_inverse_stats = None  # statistics of this call only, never those of an earlier one
+        #   @_'-'   one fixed-point loop per masked update, the slow half of the layer
+        try:
+            out = self.layer.inverse(U, c, dc, **self._inverse_kwargs)
+        except RuntimeError as exc:
+            raise RuntimeError(f"NEO-REX residual layer: the fixed-point inverse did not reach {self.inverse_tol:.1e} "
+                               f"within {self.inverse_max_iter} iterations ({self._where(c, dc)}): {exc}") from exc
+        stats = getattr(owner, "last_inverse_stats", None)
+        if not isinstance(stats, dict) or stats.get("residual") is None:
+            raise RuntimeError(f"NEO-REX residual layer: the inverse reported no fixed-point residual "
+                               f"({self._where(c, dc)}); refusing an unchecked inverse")
+        residual = float(stats["residual"])
+        if not residual <= self.inverse_tol:  # NaN included
+            raise RuntimeError(f"NEO-REX residual layer: fixed-point residual {residual:.3e} above inverse_tol "
+                               f"{self.inverse_tol:.1e} ({self._where(c, dc)})")
+        self.last_inverse_residual = residual
+        self.max_inverse_residual = max(self.max_inverse_residual, residual)
+        its = stats.get("iterations")
+        if isinstance(its, (list, tuple)):
+            self.last_inverse_iterations = max((int(i) for i in its), default=0)
+            self.max_inverse_iterations = max(self.max_inverse_iterations or 0, self.last_inverse_iterations)
         return out
+
+    @staticmethod
+    def _where(c, dc):
+        c = torch.as_tensor(c, dtype=torch.float64).reshape(-1)
+        dc = torch.as_tensor(dc, dtype=torch.float64).reshape(-1)
+        return (f"{c.numel()} configurations, c in [{c.min().item():.6g}, {c.max().item():.6g}], "
+                f"dc in [{dc.min().item():.6g}, {dc.max().item():.6g}]")
+
+    def inverse_stats(self):
+        """The fixed point of the inverse over the calls so far (run_meta.json "flow_inverse")."""
+        return {"calls": self.inverse_calls, "tol": self.inverse_tol, "max_iter": self.inverse_max_iter,
+                "passed_to_layer": bool(self._inverse_kwargs), "max_residual": self.max_inverse_residual,
+                "max_iterations": self.max_inverse_iterations}
 
     def describe(self):
         a = self.args
-        return {"kind": self.kind, "flags": self.flags, "source": self.source, "moved_links": int(self.moved_links.sum()),
-                "patch_buffer": self.buffer, "defect": {"size": int(a.defect_size), "time_slice": int(a.time_slice),
-                                                        "space_slice": int(a.space_slice)},
-                "hyper_smearing_mode": getattr(a, "hyper_smearing_mode", None)}
+        out = {"kind": self.kind, "flags": self.flags, "source": self.source, "moved_links": int(self.moved_links.sum()),
+               "patch_buffer": self.buffer, "defect": {"size": int(a.defect_size), "time_slice": int(a.time_slice),
+                                                       "space_slice": int(a.space_slice)},
+               "hyper_smearing_mode": getattr(a, "hyper_smearing_mode", None),
+               "inverse_tol": self.inverse_tol, "inverse_max_iter": self.inverse_max_iter}
+        if self.kind == "residual":
+            out["residual"] = {"n_pt": int(a.residual_n_pt), "mode": a.residual_mode, "eta_mode": a.residual_eta_mode,
+                               "mask_mod": int(a.residual_mask_mod)}
+        return out
 
 
 class FermionNEOREX(FermionOREX):
