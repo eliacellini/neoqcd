@@ -254,7 +254,7 @@ class DefectPlaquettes:
         beta = qcd.beta
         if torch.is_tensor(beta):
             beta = beta.to(device=U.device)
-        return beta * total / float(N)
+        return beta * total / float(U.shape[-1])
 
 
 def swap_action_difference(qcd, U, parameters, ladder, plaquettes=None):
