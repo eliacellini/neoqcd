@@ -70,6 +70,7 @@ Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then N
     (pure-SU(3) code).
   - A cheaper layer: a looser --flow-tol, and the map on the sub-lattice.
   - The residual class.
+  - Residual class: adapter, `--flow-inverse-*` and tests done (doc 5j residual subsection); left: a 16^4 PG field, a run.
   - Training against the fermion NEO-REX work (flow_pf and the Schur term are in no loss).
   - Option 2 with layers (not valid as it stands).
   - tau_int.

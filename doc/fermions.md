@@ -4976,6 +4976,105 @@ What a longer training needs:
   is +14-31 % per attempt ("16^4 test", Cost).
 - τ_int and C·τ.
 
+**NEO-REX with fermions: residual class** (`DefectPatchFlow` with `--nf-layer-type residual`;
+`main_orex_fermions.py --flow ... --flow-flags "--nf-layer-type residual --residual-mode class
+--residual-n-pt 1 --residual-eta-mode hyper"`; tests in `test_fermions_neorex_residual`).
+
+*Verdict.* A residual-class field (the reference network of the pure-gauge work: class mode,
+residual_n_pt 1, hyper η) runs through `FermionNEOREX` the way the smearing class does. It is exact
+in the tests (job 66844621). No residual field has been trained on dynamical chains, and none has
+been run in a pilot.
+
+*What differs from the smearing class.*
+- The inverse is a fixed point (`sun.invert_left_update`, one per masked update in reverse
+  order). It stops when max |X(U)U − U′| ≤ tol, or after max_iter iterations. The adapter passes
+  `--flow-inverse-tol` (default 1e-12) and `--flow-inverse-max-iter` (default 100) to the layer.
+  It raises when the layer does not converge, when the layer reports no residual, or when the
+  residual is above tol. The smearing class calls its inverse exactly as before unless one of the
+  two options is given.
+- run_meta.json "flow_inverse" holds the number of calls, the largest residual and the largest
+  number of iterations.
+- The patch buffer is b = 2 + n_pt = 3. It widens what the layer reads (a 6 × (L_d + 6)³ patch),
+  not what it moves. The defect needs 3 ≤ t ≤ T − 3 and 3 ≤ s ≤ L − L_d − 3. At 8^4 with L_d = 2
+  that is t = 3-5, s = 3 only (the pilot geometry, t = 4, s = 3, fits). At 16^4 it is t = 3-13,
+  s = 3-11, so t = s = 8 fits.
+- The moved links are those of the smearing class: the same 226 at L_d = 2. The class-mode layer
+  changes the 104 c-dependent links among them.
+- The block rule is therefore the same for both classes. Moved links have endpoints at t − 1 and t,
+  and at s − 1 ... s + L_d in each spatial direction. A cubic block of side b_blk, centred by
+  `defect_block_origin`, holds them at margin m iff floor((b_blk − L_d)/2) ≥ m, that is
+  b_blk ≥ 2m + 2 at L_d = 2. At 16^4 with the defect at t = s = 8 (checked for b_blk = 4-15):
+
+  | b_blk | 4-5 | 6-7 | 8-9 | 10-11 | 12-13 | 14-15 |
+  |---|---|---|---|---|---|---|
+  | largest margin | 1 | 2 | 3 | 4 | 5 | 6 |
+
+  So the 10^4 block at margin 4 and the 12^4 block at margin 5 both hold the layer.
+
+*Tests* (`test_fermions_neorex_residual`, 14 tests, 94 s; job 66844621, together with the 22 of
+`test_fermions_neorex`).
+- 2D (the `test_fermions_orex` setup): the test layer is `ResidualNormalizingFlows` (hyper, n_pt 1,
+  hyper η, network moved off its initialisation) on the 12 active links.
+  - log J = −1.1031917099 against −1.1031917107 from central differences on the 96 coordinates.
+    The mutant with the sign of log J flipped is off by 2.2.
+  - Structure: the records, the work identity and the inactive links pass. The round trip on a
+    mixed batch gives |V − U| 5.4e-13, |w_F + w_R| 4.9e-13 and log J_down = −log J_up to 1.0e-13,
+    with 16-20 fixed-point iterations. The mutants are caught: the forward map going down gives
+    |V − U| = 0.36, and the inverse at the upper point gives 0.039. An inverse stopped after one
+    iteration raises.
+  - Jarzynski on 640 exact samples, with Var W 0.67-0.71 and Var lnJ 0.25-0.28: up K = 4 is 0.03σ,
+    down K = 4 is 1.3σ, one layer at K = 1 is 0.9σ, and the closed protocol gives 1.011(27). The
+    log-J-sign mutant is off by 17-58σ. The forward-map-going-down mutant is not visible here
+    (1.2σ), and cannot be: Jarzynski holds for any bijection with its own log J. Only the pairing
+    with the partner needs the inverse, and the round trip checks that.
+- 4D (6 × 8³, L_d = 2, t = s = 3): the adapter, loaded from the CNF field and from the converter's
+  file, gives bitwise the main_pt_obc `ResidualDefectSNFProtocolLayer`, forward and inverse. The
+  inverse reaches a residual of 4.4e-16 in ≤ 8 iterations.
+  - Against `_run_nf_block` on a mixed batch, the links agree to 2.2e-16 and the work to 8.5e-12.
+    The log-J-sign mutant is off by 2.9.
+  - Round trip: |V − U| 8.8e-15 and |w_F + w_R| 9.6e-14. With the forward map going down they are
+    0.049 and 1.4.
+  - The tolerance is honoured, and a 1-iteration limit raises. A missing residual, or one above
+    tol, raises too.
+- Support:
+  - the buffer-3 cuts at 8^4;
+  - at 8^4, the 6^4 block holds the layer at margin 2 and refuses it at margin 3;
+  - the 16^4 table above.
+- Driver (CUDA): a residual CNF field with `--flow-inverse-tol 1e-13` gives the outputs and
+  run_meta "flow_inverse", and margin 3 is refused. As in the smearing driver test, the cold
+  start leaves the patch at the identity on these few steps: the inverse converges at iteration 0,
+  and Var flow_pf is about 2e-25. This test checks the plumbing only.
+
+*Training a residual field with fermions (5d), from the code only.* `main_pg_fermions.py` accepts
+`--architecture defect-hyper-residual --residual-mode class --residual-n-pt 1
+--residual-eta-mode hyper`:
+- `validate` uses the buffer 3 of `cnf_io.defect_patch_buffer`.
+- `build_cnf` gives `DefectResidualDrift`, whose `.defect` and `.buffer` select the patch-local
+  action.
+- The fermion loss uses only `field.drift`.
+
+Nothing is missing in the code. Two things are untested: only option parsing has run with this
+architecture and fermions, and no PG training of any kind has run at 16^4. The cost and memory at
+16^4 are not measured, and a real training needs the production QOS (the debug limit is 30
+minutes). The command, at 16^4 with the defect at t = s = 8 and L_d = 2:
+
+    MODE=train START=/leonardo_work/INF26_sft/ecellini/ferm_runs/orex16_e/output/thermalise16/66380032/hmc/checkpoint \
+      OUT=output/pg_fermions/pgf_16x16_t8s8_residual_class EPOCHS=<n> \
+      sbatch --chdir=<worktree> -J ferm-pg16-res job/debug_pg_fermions.sh \
+      --T 16 --L 16 --time-slice 8 --space-slice 8 --n-steps 10 \
+      --architecture defect-hyper-residual --hyper-smearing-mode shared --residual-mode class \
+      --residual-n-pt 1 --residual-eta-mode hyper
+
+The flags after the script override its 8^4 PHYSICS and FIELD. `--hyper-smearing-mode shared` undoes
+FIELD's class, which `validate` refuses for a residual architecture. The NEO-REX run would then add
+`--flow <OUT>/cnf_checkpoint.pt --flow-flags "--nf-layer-type residual --residual-mode class
+--residual-n-pt 1 --residual-eta-mode hyper" --defect-time-slice 8 --defect-space-slice 8
+--block-size 10 --margin 4` (or 12 and 5).
+
+*Not done.* A residual PG field on dynamical chains; a run; the cost of the fixed point at 16^4.
+The fermion driver uses the torch path of the layer: it never turns on main_pt_obc's
+`--fused-kernels`.
+
 ## 6. Known limitations and TODO
 
 The list of planned work and open decisions is `TODO_fermions.md` at the top of the repository;
