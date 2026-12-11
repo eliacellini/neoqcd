@@ -25,6 +25,10 @@ from neoqcd.cnf_io import (  # noqa: F401
 )
 from neoqcd.cnf_training import DefectLocalAction, RungWeights, ladder_action  # noqa: F401
 from neoqcd.distributedPT import ParallelTempering, PTConfig  # noqa: F401
+# The NEO-REX flow checkpoint: the wrapper whose state_dict it holds and the unwrapping with its checks
+# (`neorex.DefectPatchFlow` loads it as distributedPT.NEOREX.load_flow does).
+from neoqcd.distributedPT import NEOREXProtocolWrapper  # noqa: F401
+from neoqcd.distributedPT import _neorex_checkpoint_state as neorex_checkpoint_state  # noqa: F401
 # T_a = lambda_a / 2 (Tr T_a T_b = delta_ab / 2): the basis of the field coefficients, used by the
 # contracted loss as in `cnf.path_gradient_loss` (a private name of smearing.py, re-exported here only).
 from neoqcd.smearing import _su3_generators as su3_generators  # noqa: F401

@@ -1,7 +1,7 @@
 """Out-of-equilibrium replica exchange (O-REX) on the gauge-only defect with N_f = 2 Wilson fermions:
 block-only protocols in one Dirichlet block Lambda around the defect (orex_neorex_fermions_plan.md,
-step 4; doc/fermions.md section 5j). No flow layers here (that is NEO-REX); `FermionOREX.protocol_step`
-marks where one would go.
+step 4; doc/fermions.md section 5j). No flow layers here: NEO-REX (`neorex.FermionNEOREX`) adds them
+through the hooks `FermionOREX.layer_step` and `FermionOREX.schur_needed`.
 
 Target at rung c: pi_c(U) ~ exp(-S_g^c(U)) |det D(U)|^2 (N_f = 2), the defect in S_g only. With the
 block of `defect_block.DefectBlockDecomposition`, |det D|^2 = |det D_Lambda|^2 |det D_rest|^2 |det R|^2.
@@ -405,7 +405,7 @@ class FermionOREX(FermionREX):
                  "schur_accepted": [], "dH": [], "force": force}
         schur_part = torch.zeros(B, dtype=torch.float64, device=dev)
         S0 = None
-        if K > 1 and self.option == 1:
+        if self.schur_needed(K):
             S0 = self._timed("schur_seconds", self.estimator.start, U0, self.schur_generator)
         for n in range(K):
             self.protocol_step(state, n, points)
@@ -436,23 +436,28 @@ class FermionOREX(FermionREX):
                "c_start": points[0], "c_target": points[-1]}
         return state["U"], rec
 
-    def protocol_step(self, state, n, points):
-        """Step n = 0 .. K - 1: the coupling jump c_n -> c_{n+1} at fixed links (its gauge work), then,
-        at the interior points (n < K - 1), the update at c_{n+1}.
+    def schur_needed(self, K):
+        """Whether a protocol of K steps carries the option-1 Schur term: when it moves links (K > 1).
+        A hook: `neorex.FermionNEOREX` also needs it at K = 1 when its layer runs there."""
+        return K > 1 and self.option == 1
 
-        A NEO-REX layer would go between the two: a map of the active links at c_{n+1} (links at distance
-        >= margin only), with the work increment dS_g - log J - d log|det D_Lambda|^2 (exact: the block
-        determinant no longer cancels for a deterministic map) plus the Schur change of the option in use
-        (option 2: dS_Schur at a phi drawn for the layer; option 1: nothing here, the final S_Schur sees
-        the mapped links). Not implemented."""
+    def protocol_step(self, state, n, points):
+        """Step n = 0 .. K - 1: the coupling jump c_n -> c_{n+1} at fixed links (its gauge work), then
+        `layer_step` (nothing here; the NEO-REX layer of `neorex.FermionNEOREX`), then, at the interior
+        points (n < K - 1), the update at c_{n+1}."""
         U = state["U"]
         if self.defect_plaquettes is not None:
             dW = self.defect_plaquettes.action_difference(self.qcd, U, points[n], points[n + 1])
         else:
             dW = bc_action_difference(self.qcd, U, points[n], points[n + 1])
         state["gauge"] = state["gauge"] + dW.to(device=U.device, dtype=torch.float64)
+        self.layer_step(state, n, points)
         if n < len(points) - 2:
-            state["U"] = self.update(U, points[n + 1], state)
+            state["U"] = self.update(state["U"], points[n + 1], state)
+
+    def layer_step(self, state, n, points):
+        """A hook between the jump and the update of step n: a map of the links at c_{n+1} with its work
+        (`neorex.FermionNEOREX`, doc/fermions.md 5j "NEO-REX with fermions"). Nothing in O-REX."""
 
     def block_hmc(self, c):
         """The block-only HMC at the couplings c ((B,)): `ddhmc.DDHMC` (translation None) on the full
