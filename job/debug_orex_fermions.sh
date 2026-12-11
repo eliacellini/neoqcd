@@ -308,7 +308,7 @@ EOF
       name="${spec%%=*}"; ckpt="${spec#*=}"
       if [[ -n "$ckpt" ]]; then
         [[ -f "$ckpt" ]] || { echo "=== ${name}: no checkpoint ${ckpt}"; continue; }
-        run $(( i % NG )) "$name" "$m" "${common[@]}" --flow "$ckpt" --flow-flags "$NFLOW_FLAGS"
+        run $(( i % NG )) "$name" "$m" "${common[@]}" --flow "$ckpt" --flow-flags="$NFLOW_FLAGS"
       else
         run $(( i % NG )) "$name" "$m" "${common[@]}"
       fi
