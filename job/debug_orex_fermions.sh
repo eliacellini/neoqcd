@@ -84,7 +84,12 @@
 #            --flow-tol 1e-12 (t12, the reference), 1e-10, 1e-8, 1e-6; fk: the map with --fused-kernels, fg:
 #            and --cuda-graphs (NFLOW_FAST); gp: --flow-gauge-plaquettes; cg: --flow-cg-kernel; all: fg + gp
 #            + cg (FLOW_OPTS_FAST); all8: all at --flow-tol 1e-8): the cost of the layer by part and the
-#            |dW| and decisions of every option against t12.
+#            |dW| and decisions of every option against t12. BENCH_PICK16: keep only these names.
+#   layer16  the layer's cost options at 16^4 in one 4-GPU job: on GPU 0 benchneo16 at K = 4 with every
+#            variant (L16K4MIN = 12 min of new cells), then at K = 16 with L16PICK (t12,all,all8); on GPUs
+#            L16GPUS (1 2 3) the neorex16 runs L16RUNS (fields of T16 = output/pg_fermions/train16k at the
+#            seeds of the plain-layer pilot, so that each pairs with its run there) with every option
+#            (NFLOW_FAST, FLOW_OPTS_FAST).
 # BLOCK_LATTICE (full) is --orex-block-lattice of the pilots; OREX_EXTRA (empty) more O-REX driver
 # options for every run (e.g. "--orex-md-kernels all --schur-lambda-sub"); GPU_B (1) is the GPU of
 # their second run (0 on a one-GPU job: both runs share it).
@@ -392,6 +397,11 @@ EOF
     fg="--flow-flags '$NFLOW_FAST'"
     variants="${BENCH_VARIANTS16:-t12=--flow-tol 1e-12|t10=--flow-tol 1e-10|t8=--flow-tol 1e-8|t6=--flow-tol 1e-6|fk=$fk|fg=$fg|gp=--flow-gauge-plaquettes|cg=--flow-cg-kernel|all=$fg $FLOW_OPTS_FAST|all8=$fg $FLOW_OPTS_FAST --flow-tol 1e-8}"
     IFS='|' read -r -a variants <<< "$variants"
+    if [[ -n "${BENCH_PICK16:-}" ]]; then  # keep only these variant names (comma list), in their order
+      picked=()
+      for v in "${variants[@]}"; do [[ ",${BENCH_PICK16}," == *",${v%%=*},"* ]] && picked+=("$v"); done
+      variants=("${picked[@]}")
+    fi
     m="${BENCH_MINUTES:-$(minutes_left 1)}"
     echo "=== $(date -Is) ${MODE} (new cells for ${m} min): flow ${FLOW16}, K ${BENCH_KS16:-4,8,16}, variants: ${variants[*]}"
     timeout -s TERM "$(( DEADLINE - $(date +%s) ))" python main/bench_orex_fermions.py --device cuda \
@@ -399,6 +409,21 @@ EOF
       --bench-options 1 --bench-ks "${BENCH_KS16:-4,8,16}" --bench-reps "$BENCH_REPS" --bench-profile \
       --bench-minutes "$m" --bench-out "$OUT/${MODE}.json" --bench-variants "${variants[@]}"
     echo "=== $(date -Is) ${MODE} exit $?: $OUT/${MODE}.json"
+    exit 0 ;;
+  layer16)
+    T16="${T16:-output/pg_fermions/train16k}"
+    FLOW16="${FLOW16:-$T16/q_s1234/cnf_checkpoint.pt}"
+    L16RUNS="${L16RUNS:-qkf@16400=$T16/q_s1234/cnf_checkpoint.pt jkf@16400=$T16/j_s1234/cnf_checkpoint.pt qkbf@16401=$T16/q_s1235/cnf_checkpoint.pt}"
+    export DEADLINE FLOW16
+    echo "=== $(date -Is) ${MODE}: benches on GPU 0 (K 4 every variant, then K 16 ${L16PICK:-t12,all,all8}), runs ${L16RUNS} on GPUs ${L16GPUS:-1 2 3}"
+    ( CUDA_VISIBLE_DEVICES=0 MODE=benchneo16 OUT="$OUT/bench_k4" BENCH_KS16=4 BENCH_MINUTES="${L16K4MIN:-12}" bash "$0"
+      CUDA_VISIBLE_DEVICES=0 MODE=benchneo16 OUT="$OUT/bench_k16" BENCH_KS16=16 BENCH_PICK16="${L16PICK:-t12,all,all8}" bash "$0"
+    ) > "$OUT/bench.log" 2>&1 &
+    bench_pid=$!
+    MODE=neorex16 OUT="$OUT" GPUS="${L16GPUS:-1 2 3}" NRUNS="$L16RUNS" NFLOW_FLAGS="$NFLOW_FAST" \
+      N16FLOW_EXTRA="$FLOW_OPTS_FAST" bash "$0"
+    wait "$bench_pid"
+    echo "=== bench exit $?"; grep -E "^option|layers:|profile" "$OUT/bench.log" | tail -n 60
     exit 0 ;;
   *) echo "unknown MODE ${MODE}"; exit 2 ;;
 esac
