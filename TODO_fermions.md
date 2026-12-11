@@ -36,7 +36,9 @@ Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then N
     only. See the C x tau_int(Q^2) item below.
 - [ ] **Read job 66512278 (REX vs O-REX c = 1 plaquette at 16^4).** `MODE=plaq16c`: REX against
   O-REX at c = 1 from disjoint subsets of the continued HMC, swapped between the two GPU pairs.
-  Submitted on 6 December, not read (Leonardo unreachable on 10 December). Background (doc 5j
+  Submitted on 6 December, not read (Leonardo unreachable on 10 December). The scripts to read it
+  are in `analysis/orex_fermions/` (commands in its README; checked on synthetic runs only, not on
+  real output). Background (doc 5j
   "Full ladder"): the low O-REX values were caused by the HMC reference (the continued HMC gives
   0.564838(47), and O-REX is +0.4σ from it); plain REX is high at c = 1, +203(49)e-6 against
   O-REX (3.2-3.9σ), and the gap comes from which walkers sit at c = 1 (within walkers 1.2σ). The
