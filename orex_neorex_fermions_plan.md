@@ -12,7 +12,8 @@ swap between neighbouring defect rungs is exact, its acceptance and work behave 
 and a trained flow (smearing and residual layers) improves them.
 
 - Parameters: beta = 5.6, kappa = 0.153, plaquette gauge action, unimproved Wilson. This is our
-  validation point (openQCD plaquette 0.5661(5) at 8^4; ours 0.56626(14)) and the base point of
+  validation point (openQCD plaquette 0.5661(5) at 8^4; ours 0.56626(14), later revised to
+  0.566053(54) from the long run of `doc/fermions.md` §5b) and the base point of
   model C in arXiv:2401.10874 (Abbott et al.: beta 5.60, kappa 0.153 -> 0.1545, trained at 4^4,
   evaluated at 8^4).
 - The defect (open/periodic interpolation, coupling c in [0, 1] on a L_d^3 defect) is ONLY in the
@@ -131,7 +132,8 @@ Exactness checks that must exist before any production number:
   from REX); detailed balance of the swap by mutation tests, as done for REX and DD-HMC.
 - 8^4: the pseudofermion Schur estimator against the dense determinant ratio on a few hundred
   configurations (unbiasedness of exp(-Delta S) in the mean; its variance is the number to report).
-- Any rung's plaquette at 8^4 against plain REX (periodic rung 0.56636(10)).
+- Any rung's plaquette at 8^4 against plain REX (periodic rung 0.56636(10)). Note: the 8^4
+  reference was later revised to 0.566053(54) (plain HMC, long run, `doc/fermions.md` §5b).
 
 ## 4. Steps (each one ends with a commit on `fermions` and a green targeted test job)
 

@@ -495,6 +495,7 @@ Da dove riprendere: (1) O-REX/NEO-REX, altro agente, da `orex_neorex_fermions_pl
 
 - **Solve della forza** (155a1a7 ... 0ee61dd): `--force-guess zero`, `--force-tol` e congelamento per replica nel CG (`lean_cg(freeze=True)`, attivo con la partenza da zero), facoltativi; default invariati bit per bit. Una replica in un batch è uguale bit per bit alla stessa replica da sola; reversibilità 3e-15 con tolleranza 1e-7. Su A100, 8^4 B = 16 (tau 1, Omelyan 10x4, 500 traiettorie): 1.232 -> 1.000 -> 0.967 s (zero 1e-7; più precisione mista), cioè 1.23x e 1.27x; 16^4 B = 16: 19.54 -> 14.06 -> 8.95 s (1.39x, 2.18x). Lo 0.861 s del 27 novembre era con altre impostazioni, non ricostruite.
 - **Da ricontrollare**: in quella validazione la placchetta è 0.56584(14), 0.56593(11), 0.56601(11) per le tre varianti, 1.4-2.1 sigma sotto 0.56626(14), produzione compresa (codice invariato). Le tre corse partono dalle stesse 16 configurazioni w8f, senza taglio: è uno scarto solo, condiviso. Il REX della stessa notte dà 0.56615(13) al rung periodico. Probabile fluttuazione; chiuderla con una corsa più lunga da partenza indipendente.
+  Note (12 Dec): the 8^4 reference was later revised to 0.566053(54) (long run, 64 chains; "Sessione del 5-6 dicembre" below and `doc/fermions.md` §5b); the old 0.56626(14) is 1.1σ high.
 - **Hasenbusch sui kernel fusi** (6b3f2fc ... b16f9e7, `fused_hasenbusch.py`, nessun codice CUDA nuovo): un'iterazione di CG 4.48 ms contro 5.5-5.7 non fuso. In tempo non conviene a questa massa: 16^4 B = 16, kappa' = 0.14: 19.83 s contro 19.37 s con dH rms 0.455(17) contro 0.588(22) (1.02-1.11x a parità di dH, 1.02(2)x per traiettoria accettata); 8^4: 0.89(3)x. Rifiuta le opzioni dei solve della forza (il termine di rapporto non ha la partenza da zero). Revisione Fable a lettura: forza, bagno termico e solve corretti; prova con le mutazioni non fatta.
 - **Test instabile e `fused.py`** (a34c178, 68355b0): la causa del blocco del 4 dicembre non è ricostruibile dal log; la corsa sulla porta è tolta (`test/test_fermions_spawn.py`, il processo del test tiene il rendezvous; usa un interno di torch) e un blocco futuro stampa gli stack dei rank. Controlli di target e allineamento in `fused.py`, risultati bit per bit uguali.
 - **Suite intera sull'insieme** (job 66249783, b16f9e7): 769 test, 0 fallimenti, 0 errori, 20 saltati.
@@ -554,6 +555,9 @@ O-REX con fermioni (doc 5h, 5j; note per Roberto in `doc/fermions_orex_block_upd
 - Ensemble 16^4 (16 catene, 301 traiettorie da 8^4 replicato): termalizzato nella placchetta
   (0.564978(32)), senza storia della carica topologica; tr S(y;y) cambia di 2.6 sigma tra le
   traiettorie 175 e 301, quindi forse non ancora nei fermioni.
+  Note (12 Dec): the 16^4 reference was later revised to 0.564898(37) (chains continued to
+  trajectory 503, trajectories 150-503), and the c = 1 gaps against 0.564978(32) were closed as a
+  fluctuation (`doc/fermions.md` §5j, "Full ladder from c = 0 to 1").
 
 Osservabili (doc 5i, `mesons.py`): a 16^4, beta 5.6, kappa 0.153, massa PCAC nuda 0.1495(10),
 massa efficace del pione ancora in discesa a meta' reticolo, a m_pi <= 0.72: quark pesanti.

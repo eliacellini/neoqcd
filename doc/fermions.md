@@ -615,7 +615,8 @@ kind, residual={...})`; the pure-gauge `ResidualCouplingLayer`, SU(3) only).
     101(20)-131(23) at L_d = 3, the same on both ladders.
   - Top (periodic) rung plaquette: the eight runs give 0.56615(13) (mean, error from their
     scatter; their single-run Gamma errors give χ²/dof = 29/7, so they are about 2× too small for
-    runs of this length), against w8f 0.56626(14).
+    runs of this length), against w8f 0.56626(14). Note: the 8^4 reference was later revised to
+    0.566053(54) (long run, §5b), against which 0.56626(14) is 1.1σ high.
   - Not settled: whether the optimal ladder shortens the round trips. That needs runs of several
     predicted round-trip times (L_d = 3: about 5000 steps, 2 GPU-hours per run).
 
@@ -1462,7 +1463,7 @@ thermalisation, seed 4321.
 - Production with 2.0 : 3 : 2 : 4 (two debug jobs, the second resumed: 1150 trajectories × 4
   replicas): ⟨P⟩ = 0.56678(43) (Gamma method, τ_int = 78(31) trajectories, window 296), against
   openQCD 0.5661(5) (1.0σ), our plain HMC 0.56637(20) (0.9σ) and the source ensemble 0.56655(24)
-  (0.5σ); the quarters 0.5656(8), 0.5670(8), 0.5674(6), 0.5672(9) show no drift beyond the noise.
+  (0.5σ) (note: the plain-HMC reference was later revised to 0.566053(54), §5b); the quarters 0.5656(8), 0.5670(8), 0.5674(6), 0.5672(9) show no drift beyond the noise.
   Acceptance 0.708(7), dH rms 0.79, ⟨e^{−ΔH}⟩ = 1.004(13); no unconverged solve. Per trajectory 43
   solves (17 Schur, 26 block), 80 CG iterations per solve, 2.26 s, i.e. 0.56 s per
   replica-trajectory, against 0.20 s for plain fused HMC (w8f: τ = 1, batch 16, 3.16 s per
@@ -1641,7 +1642,8 @@ starting from the 16 thermalised configurations of the 8⁴ HMC run (trajectory 
 - Floor. The estimate (3 fixed-φ trajectories, 10 samples per rung) is compatible with zero, within
   errors as large as Var(∂_c S)/V itself.
 - Independent check. The same fields at epoch 120 were evaluated on a second ensemble, the 16 w8f
-  configurations (trajectory 500, P = 0.56637(20)), with 5 measurements.
+  configurations (trajectory 500, P = 0.56637(20); the 8^4 reference is now 0.566053(54), §5b),
+  with 5 measurements.
   - Swap acceptance per edge: plain 0.24, 0.42, 0.47, 0.17, 0.24, 0.14, 0.14 (±0.06–0.16); joint
     field 0.37, 0.69, 0.50, 0.52, 0.33, 0.37, 0.50.
   - Paired joint − quenched (no shift): −0.016(10), −0.021(12), 0.004(7), 0.006(21), −0.005(10),
@@ -2832,6 +2834,11 @@ iterations at κ = 0.153 and tolerance 1e-10; R η also needs one D_rest solve, 
   τ_int = 3.5(7). With a cut of 175 (126 trajectories) it is 0.565001(31), τ_int 2.9(6). Earlier
   cuts include the drift (cut 0: 0.565178(65), τ_int 17(4)). The 8^4 ensemble at the same couplings
   and on the same path gives 0.566059(62) (§5b), so the 16^4 plaquette lies 1.1e-3 lower.
+- Current reference: **P = 0.564898(37)**, trajectories 150-503. The 16 chains were continued
+  from trajectory 301 for 202 trajectories (job 66489415); the continuation alone gives
+  0.564838(47), 2.0σ below the window 150-300. The value 0.564978(32) above is superseded, and
+  the gaps measured against it were closed as a fluctuation (§5j, "Full ladder from c = 0 to 1",
+  the items on the c = 1 plaquette).
 - Topology. The cooled charges are spread and still moving. After 175 trajectories they run from
   −4.7 to +8.2 (rms 3.3); after 301, from −5.6 to +3.9 (rms 2.9, mean +0.6). Every chain's charge
   changed between the two snapshots. There is no charge history, so the equilibration of Q is not
@@ -3493,6 +3500,8 @@ What the 16^4 pilot shows:
   - option 1: 0.564906(81); option 2: 0.564779(111);
   - reference, the thermalisation run after trajectory 150 (§5h): 0.564978(32);
   - so −0.8σ and −1.7σ. The two halves of the option-2 run are 0.564705(136) and 0.564852(96).
+  - Note: the reference was later revised to 0.564898(37) (trajectories 150-503), and the gap was
+    closed as a fluctuation (§5j, "Full ladder from c = 0 to 1", the items on the c = 1 plaquette).
   - The per-rung Gamma errors in `run_meta.json` (5e-5, with τ_int 1.3-1.5 from 54 steps) are
     smaller than the ladder errors; the HMC run had τ_int 3.5.
 - On the two items of §5h that are not understood:
@@ -4034,6 +4043,9 @@ at 8^4 (992-1088 pooled over the four pairs), and 216 (option 1) and 208 (option
   again, as in the earlier option-2 pilot (0.564779(111)). That run is not independent (same seed
   and start), and these Gamma errors are known to be too small here (see the pilot above). So the
   gap is not resolved.
+  - Note: the reference was later revised to 0.564898(37) (trajectories 150-503), and the gap was
+    closed as a fluctuation (the items on the c = 1 plaquette under "Full ladder from c = 0 to 1"
+    below).
 
 **Full ladder from c = 0 to 1** (8^4: jobs 66473261 and 66479249; 16^4: jobs 66483866 and
 66483868; `MODE=ladder bash job/debug_orex_fermions.sh`, four runs per job, one per A100).
@@ -4328,6 +4340,10 @@ Plaquette at c = 1 at 16^4, against the thermalisation reference 0.564978(32) (�
 | L_d = 2, cut 40 | 0.564951(81), −0.3σ | 0.564807(44), −3.2σ | 0.564804(49), −3.0σ | 0.564749(38), −4.6σ |
 | L_d = 2, cut 70 | 0.564956(83), −0.2σ | 0.564800(95), −1.8σ | 0.564803(76), −2.1σ | 0.564766(86), −2.3σ |
 | L_d = 3, cut 40 | 0.565120(62), +2.0σ | 0.564944(66), −0.5σ | 0.565165(192), +1.0σ | 0.564860(167), −0.7σ |
+
+Note: the σ in this table are against the old reference 0.564978(32). The reference was later
+revised to 0.564898(37) (trajectories 150-503), and the gap was closed as a fluctuation (the items
+on the c = 1 plaquette just below).
 
 What 16^4 shows:
 - The 8^4 ladders carry over. Plain REX is flat within errors (χ² ≈ 5 for 8 degrees of freedom at
