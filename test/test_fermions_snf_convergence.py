@@ -71,6 +71,19 @@ class ForwardingTest(unittest.TestCase):
                                      [0.0, 1.0], **akw, **kw)
                     self.assertEqual(rex.qcd.fermion.on_unconverged, policy)
 
+    def test_staggered(self):
+        """The reference staggered term takes the policy too (it was refused by the driver before 12
+        December); default raise."""
+        g = Geometry(2, 4, 4, 3)
+        protocol = ["--protocol", "mass", "--final", "0.25", "--n-step", "2", "--batch", "2", "--eval-samples", "4"]
+        for policy in ("warn", "ignore", None):
+            with self.subTest(policy=policy):
+                args = SNF.parse_args(STAGGERED + protocol + ([] if policy is None else ["--on-unconverged", policy]))
+                kw = SNF.fermion_kwargs(args)
+                self.assertEqual(kw["on_unconverged"], policy or "raise")
+                act = QCDAction(g, "mass", beta=5.0, **SNF.action_kwargs(args), **kw)
+                self.assertEqual(act.fermion.on_unconverged, policy or "raise")
+
 
 class SolveMonitorTest(unittest.TestCase):
     """The record is NaN-sticky whatever the order, counts a solve once even with several bad samples,
@@ -170,7 +183,7 @@ class DriverConvergenceTest(unittest.TestCase):
     def test_staggered_unconverged_raises(self):
         """The reference staggered term has the convergence policy of the Wilson terms since the review
         of 2026-12-12 (02#1), default "raise": an unconverged solve stops the run (it used to be only
-        counted by the monitor). The driver does not offer --on-unconverged for staggered."""
+        counted by the monitor). --on-unconverged warn | ignore keep it running (ForwardingTest)."""
         out = self.tmp / "stag"
         with self.assertRaisesRegex(RuntimeError, "StaggeredPseudofermion (action|force): CG not converged"):
             quiet_main(STAGGERED + ["--protocol", "mass", "--final", "0.25", "--n-step", "2", "--batch", "2",

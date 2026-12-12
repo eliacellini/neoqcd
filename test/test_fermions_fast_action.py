@@ -524,9 +524,10 @@ class DriversFastTest(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 SNF.parse_args(base + extra)
         stag = [a for a in base if a not in ("--kappa", "0.18")] + ["--fermions", "staggered", "--mass", "0.3"]
-        for extra in (["--fast"], ["--on-unconverged", "warn"]):
-            with self.assertRaises(SystemExit):
-                SNF.parse_args(stag + extra)
+        with self.assertRaises(SystemExit):
+            SNF.parse_args(stag + ["--fast"])
+        # the staggered term checks its solves too: the policy is accepted (test_fermions_snf_convergence)
+        self.assertEqual(SNF.parse_args(stag + ["--on-unconverged", "warn"]).on_unconverged, "warn")
         with self.assertRaises(SystemExit):  # untrainable identity start of the |rho| layer
             SNF.parse_args(LATTICE + ["--protocol", "beta", "--final", "5.2", "--n-step", "1", "--mode", "snf",
                                       "--layers", "smearing", "--rho-init", "0", "--train-steps", "1"])

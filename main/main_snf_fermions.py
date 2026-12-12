@@ -237,8 +237,8 @@ def add_physics_args(p):
                    help="With --precision mixed: maximum outer (defect-correction) steps per solve (default 30).")
     add_force_solve_args(p)
     p.add_argument("--on-unconverged", choices=("raise", "warn", "ignore"), default=None,
-                   help="Wilson only: an unconverged CG solve raises (default), warns once per kind, or is "
-                        "only counted (neoqcd.fermions.pseudofermion, convergence policy).")
+                   help="Wilson and staggered: an unconverged CG solve raises (default), warns once per kind, or "
+                        "is only counted (neoqcd.fermions.pseudofermion, convergence policy).")
     p.add_argument("--tau", type=float, default=1.0, help="HMC trajectory length.")
     p.add_argument("--n-steps", type=int, default=6, help="Outer integrator steps per trajectory.")
     p.add_argument("--n-gauge-substeps", type=int, default=3)
@@ -509,14 +509,12 @@ def validate_fast(args):
     for name in ("inner_tol", "max_outer"):
         if getattr(args, name) is not None and args.precision != "mixed":
             raise SystemExit(f"--{name.replace('_', '-')} needs --fast --precision mixed")
-    if args.on_unconverged is not None and args.fermions != "wilson":
-        raise SystemExit("--on-unconverged is for --fermions wilson")
     args.colour_product = "auto" if args.colour_product is None else args.colour_product
     args.check_every = 10 if args.check_every is None else args.check_every
     args.inner_tol = 1e-6 if args.inner_tol is None else args.inner_tol
     args.max_outer = 30 if args.max_outer is None else args.max_outer
-    if args.fermions == "wilson":  # the staggered term keeps its own behaviour (recorded as None)
-        args.on_unconverged = "raise" if args.on_unconverged is None else args.on_unconverged
+    # Wilson and staggered: every term checks its solves (StaggeredPseudofermion.on_unconverged included)
+    args.on_unconverged = "raise" if args.on_unconverged is None else args.on_unconverged
     if args.check_every < 1:
         raise SystemExit("--check-every must be >= 1")
     if args.max_outer < 1 or not args.inner_tol > 0:
@@ -766,9 +764,7 @@ def state_couplings(args, fpar0):
 def fermion_kwargs(args):
     """Keywords of the fermion term for QCDAction / FermionREX (the fast-path options with --fast)."""
     kw = dict(time_sign=args.time_sign, solver_tol=args.solver_tol, action_tol=args.action_tol,
-              max_iter=args.max_iter, reuse_guess=args.reuse_guess)
-    if args.fermions == "wilson":
-        kw["on_unconverged"] = args.on_unconverged
+              max_iter=args.max_iter, reuse_guess=args.reuse_guess, on_unconverged=args.on_unconverged)
     if getattr(args, "fast", False):
         kw.update(fast=True, precision=args.precision, colour_product=args.colour_product,
                   check_every=args.check_every, inner_tol=args.inner_tol, max_outer=args.max_outer,
