@@ -53,7 +53,8 @@ N_TRAJ="${N_TRAJ:-250}"
 FORCE_TOL="${FORCE_TOL:-1e-7}"
 out="${OUT:-output/force_solves_fermions/${SLURM_JOB_ID:-manual}}"
 mkdir -p "$out"
-COMMON=(--device cuda --D 4 --T 8 --L 8 --N 3 --fermions wilson --beta 5.6 --kappa 0.153 --batch 16
+# --reference: the solver defaults of before 12 December (main_hmc.py module doc, Defaults); the flags given win
+COMMON=(--device cuda --reference --D 4 --T 8 --L 8 --N 3 --fermions wilson --beta 5.6 --kappa 0.153 --batch 16
         --tau 1.0 --n-steps 10 --n-gauge-substeps 4 --fast --kernel cuda --md-kernels all
         --start-config "$CONFIG" --therm 0 --n-traj "$N_TRAJ" --meas-every 25 --checkpoint-every 50)
 [[ "${RESUME:-0}" == 1 ]] && COMMON+=(--resume)

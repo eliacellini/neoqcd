@@ -109,7 +109,8 @@ fi
 minutes=$(python -c "print(max(1.0, ($END - $(date +%s) - $RESERVE) / 60.0))")
 echo "=== $(date -Is) HMC 16^4, batch $BATCH, n_steps $NSTEPS, --max-minutes $minutes ${resume[*]+${resume[*]}}"
 #  T: [#####.....] -> equilibrium   as many trajectories as the clock allows, then one checkpoint
-python main/main_hmc.py --device cuda --D 4 --T 16 --L 16 --N 3 --fermions wilson --beta 5.6 --kappa 0.153 \
+# --reference: the solver defaults of before 12 December (main_hmc.py module doc, Defaults); the flags given win
+python main/main_hmc.py --device cuda --reference --D 4 --T 16 --L 16 --N 3 --fermions wilson --beta 5.6 --kappa 0.153 \
   --batch "$BATCH" --tau 1.0 --n-steps "$NSTEPS" --n-gauge-substeps 4 --integrator omelyan \
   --fast --kernel cuda --md-kernels all --force-guess zero --force-tol 1e-7 --precision mixed \
   --start-config "$OUT/start" --therm 0 --n-traj 2000 --meas-every 5 --checkpoint-every 25 \

@@ -78,7 +78,8 @@ N_TRAJ="${N_TRAJ:-5000}"
 CUT="${CUT:-100}"
 out="${OUT:-output/plaquette_8x8_fermions/${VARIANT}${FORCE_TOL:+_tol$FORCE_TOL}}"
 mkdir -p "$out"
-COMMON=(--device cuda --D 4 --T 8 --L 8 --N 3 --fermions wilson --beta 5.6 --kappa 0.153 --batch 16
+# --reference: the solver defaults of before 12 December (main_hmc.py module doc, Defaults); the flags given win
+COMMON=(--device cuda --reference --D 4 --T 8 --L 8 --N 3 --fermions wilson --beta 5.6 --kappa 0.153 --batch 16
         --tau 1.0 --n-steps 10 --n-gauge-substeps 4 --integrator omelyan --fast --kernel cuda --md-kernels all
         --therm 0 --n-traj "$N_TRAJ" --meas-every 50 --checkpoint-every 50)
 echo "=== VARIANT=$VARIANT extra=[${EXTRA[*]:-}] seeds $SEED_A $SEED_B RUN_SECONDS=$RUN_SECONDS N_TRAJ=$N_TRAJ CUT=$CUT out=$out"

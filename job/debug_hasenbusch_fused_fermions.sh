@@ -57,7 +57,8 @@ step() {
   fi
 }
 
-MAIN=(python main/main_hmc.py --D 4 --T 8 --L 8 --N 3 --beta 5.6 --kappa 0.153 --batch 16 --device cuda
+# --reference: the solver defaults of before 12 December (main_hmc.py module doc, Defaults); the flags given win
+MAIN=(python main/main_hmc.py --reference --D 4 --T 8 --L 8 --N 3 --beta 5.6 --kappa 0.153 --batch 16 --device cuda
       --fast --kernel cuda --md-kernels all --start-config "$CONFIG"
       --start-replicas 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15 --n-traj "${MAIN_TRAJ:-4}" --checkpoint-every 0)
 PROF=(python main/profile_solver_fermions.py --config "$CONFIG" --batch 16 --sections hbfused --hb-steps "${HB[@]}"

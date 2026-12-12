@@ -57,6 +57,8 @@
 #        (default below), DD_SCAN_TRAJ (12) trajectories each, into dd8s_<tau>_<n>_<m>_<k>
 #        directories (rerunning a setting resumes it); read acceptance, dH rms and seconds per
 #        trajectory from each run_meta.json.
+# Every point runs with --reference (run_point): the solver defaults of before 12 December for what it does
+# not give (main_hmc.py module doc, Defaults), so the points keep their meaning and their checkpoints resume.
 # Outputs in output/hmc_fermions/<name>/ (observables.csv, run_meta.json, checkpoint.*).
 # A point whose checkpoint exists is resumed (--resume), so resubmitting extends a run that hit
 # the wall time; to restart from scratch remove its directory first.
@@ -90,7 +92,8 @@ run_point() {
   if [[ -f "${out}/checkpoint.json" ]]; then resume=(--resume); fi
   mkdir -p "$out"
   echo "=== ${name} $(date -Is) ${resume[*]:-}"
-  srun python main/main_hmc.py --device cuda --seed "$SEED" --out "$out" "${resume[@]}" "$@"
+  # --reference: the solver defaults of before 12 December (main_hmc.py module doc, Defaults); the flags given win
+  srun python main/main_hmc.py --device cuda --reference --seed "$SEED" --out "$out" "${resume[@]}" "$@"
 }
 
 W8F_SOURCE="${W8F_SOURCE:-output/start_sources/wilson_8x8_b5.6_k0.153_fused}"

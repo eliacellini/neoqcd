@@ -51,7 +51,8 @@ mkdir -p "$OUT"
 
 if [[ -z "${HMC4:-}" ]]; then
   echo "=== $(date -Is) 4^4 ensemble: ${BATCH4:-32} chains, ${THERM4:-120} + ${NTRAJ4:-60} trajectories"
-  python main/main_hmc.py --D 4 --T 4 --L 4 --N 3 --fermions wilson --beta 5.6 --kappa 0.153 \
+  # --reference: the solver defaults of before 12 December (main_hmc.py module doc, Defaults); the flags given win
+  python main/main_hmc.py --reference --D 4 --T 4 --L 4 --N 3 --fermions wilson --beta 5.6 --kappa 0.153 \
     --batch "${BATCH4:-32}" --tau 1.0 --n-steps 8 --n-gauge-substeps 4 --integrator omelyan \
     --fast --kernel auto --start cold --therm "${THERM4:-120}" --n-traj "${NTRAJ4:-60}" \
     --meas-every 20 --checkpoint-every 0 --seed "$SEED" --device cuda --out "$OUT/hmc4"

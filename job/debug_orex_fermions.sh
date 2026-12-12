@@ -93,6 +93,13 @@
 #            L16GPUS (1 2 3) the neorex16 runs L16RUNS (fields of T16 = output/pg_fermions/train16k at the
 #            seeds of the plain-layer pilot, so that each pairs with its run there) with every option
 #            (NFLOW_FAST, FLOW_OPTS_FAST).
+#   defaults8  the defaults of 12 December on the GPU (main_hmc.py and main_orex_fermions.py module docs,
+#            Defaults): main_hmc.py at 8^4 (w8 physics, batch 4, cold, DTRAJ (6) trajectories) once without
+#            solver flags (hmc_def), once with the defaults spelled out (hmc_exp) and once with --reference
+#            (hmc_ref); the smoke O-REX (options 1 and 2) without flags (orex_o<n>_def) and spelled out
+#            (orex_o<n>_exp). Then the resolved options in run_meta.json and the outputs: def and exp equal
+#            (bitwise: the same options), ref on the reference path; exit 3 if not.
+# Every mode but defaults8 runs main_orex_fermions.py and main_hmc.py with --reference (PHYS, hmc_cont).
 # BLOCK_LATTICE (full) is --orex-block-lattice of the pilots; OREX_EXTRA (empty) more O-REX driver
 # options for every run (e.g. "--orex-md-kernels all --schur-lambda-sub"); GPU_B (1) is the GPU of
 # their second run (0 on a one-GPU job: both runs share it).
@@ -143,8 +150,11 @@ OREX=(--orex-kernel cuda --orex-precision mixed --block-tau 1.0 --block-md-steps
       --orex-block-lattice "$BLOCK_LATTICE")
 read -r -a OREX_X <<< "${OREX_EXTRA:-}"
 OREX+=("${OREX_X[@]}")
-PHYS=(--D 4 --N 3 --beta 5.6 --fermions wilson --kappa 0.153 --time-sign -1 --defect-shape cube --defect-size 2
-      --tau 1.0 --n-gauge-substeps 4 --integrator omelyan --periodic-translation --steps 1000000 --log-every 10)
+PHYS0=(--D 4 --N 3 --beta 5.6 --fermions wilson --kappa 0.153 --time-sign -1 --defect-shape cube --defect-size 2
+       --tau 1.0 --n-gauge-substeps 4 --integrator omelyan --periodic-translation --steps 1000000 --log-every 10)
+# --reference: every mode keeps the driver defaults of before 12 December for the options it does not give
+# (main_orex_fermions.py module doc, Defaults), so the documented runs keep their meaning; defaults8 uses PHYS0
+PHYS=("${PHYS0[@]}" --reference)
 P8=("${PHYS[@]}" --T 8 --L 8 --n-steps 8 --time-slice 4 --space-slice 3)
 P16=("${PHYS[@]}" --T 16 --L 16 --n-steps 10 --time-slice 0 --space-slice 0)
 # neorex16 and benchneo16: the 16^4 NEO-REX settings
@@ -217,6 +227,94 @@ case "$MODE" in
       --n-chains 2 --therm 2 --steps 6 --orex-steps 1,4 --option 2 --start-config "$START8A" --start-repeat --seed 2
     finish smoke_o2
     NAMES=(smoke_o1 smoke_o2) ;;
+  defaults8)
+    need_gpus 1
+    hmc=(python main/main_hmc.py --device cuda --D 4 --T 8 --L 8 --N 3 --fermions wilson --beta 5.6 --kappa 0.153
+         --batch 4 --tau 1.0 --n-steps 10 --n-gauge-substeps 4 --integrator omelyan --start cold --therm 0
+         --n-traj "${DTRAJ:-6}" --meas-every 1 --checkpoint-every 0 --seed 1234)
+    new_hmc=(--fast --kernel cuda --md-kernels all --cg-kernel iter12_c3 --precision mixed --solver rucg
+             --force-guess zero --force-tol 1e-5)
+    for v in def exp ref; do
+      case "$v" in def) x=() ;; exp) x=("${new_hmc[@]}") ;; ref) x=(--reference) ;; esac
+      echo "=== $(date -Is) GPU 0 hmc_${v}: ${x[*]:-(no solver flags)}"
+      CUDA_VISIBLE_DEVICES=0 timeout -s TERM "$(( DEADLINE - $(date +%s) - SUMMARY_S ))" "${hmc[@]}" \
+        ${x[@]+"${x[@]}"} --out "$OUT/hmc_${v}" > "$OUT/hmc_${v}.log" 2>&1
+      st=$?
+      echo "=== hmc_${v} exit ${st}"; grep -h "defaults\|WARNING" "$OUT/hmc_${v}.log"; tail -n 3 "$OUT/hmc_${v}.log"
+      failed "$st"
+    done
+    new_orex=("${FAST[@]}" --force-tol 1e-5 --orex-kernel cuda --orex-precision mixed --orex-block-lattice sub
+              --orex-md-kernels all --schur-lambda-sub --orex-compact-md --orex-gauge-box --wgauge-defect-plaquettes
+              --block-action-guess --block-force-tol 1e-6 --schur-difference --schur-tol 1e-5)
+    smoke=("${PHYS0[@]}" --T 8 --L 8 --n-steps 8 --time-slice 4 --space-slice 3 --block-tau 1.0 --block-md-steps 3
+           --block-gauge-substeps 4 --ladder 0.8032176435797718,0.898691024923705,1.0 --n-chains 2 --therm 2 --steps 6
+           --orex-steps 1,4 --start-config "$START8A" --start-repeat)
+    NAMES=() left_runs=4
+    for o in 1 2; do
+      for v in def exp; do
+        x=(); [[ "$v" == exp ]] && x=("${new_orex[@]}")
+        run 0 "orex_o${o}_${v}" "$(minutes_left "$left_runs")" "${smoke[@]}" --option "$o" --seed "$o" ${x[@]+"${x[@]}"}
+        finish "orex_o${o}_${v}"
+        grep -h "defaults\|WARNING" "$OUT/orex_o${o}_${v}.log"
+        NAMES+=("orex_o${o}_${v}"); left_runs=$(( left_runs - 1 ))
+      done
+    done
+    python - "$OUT" <<'PYEOF' || failed 3
+import csv, json, sys
+from pathlib import Path
+import numpy as np
+out, bad = Path(sys.argv[1]), []
+def meta(name):
+    return json.loads((out / name / "run_meta.json").read_text())
+def rows(path):
+    with open(path, newline="") as f:
+        return list(csv.DictReader(f))
+# main_hmc.py: the resolved options, then the observables (all but the timing columns)
+keys = ("fast", "kernel", "link_layout", "md_kernels", "cg_kernel", "precision", "solver", "force_guess", "force_tol")
+res = {v: meta(f"hmc_{v}") for v in ("def", "exp", "ref")}
+for v, m in res.items():
+    print(f"hmc_{v}: {json.dumps({k: m['parameters'][k] for k in keys})}; defaults filled "
+          f"{m['run']['defaults']['filled']}, notes {m['run']['defaults']['notes']}; kernels {m['run']['segments'][-1].get('kernels')}")
+if any(res["def"]["parameters"][k] != res["exp"]["parameters"][k] for k in keys):
+    bad.append("hmc: def and exp resolve differently")
+if res["def"]["parameters"]["kernel"] != "cuda" or res["def"]["parameters"]["cg_kernel"] != "iter12_c3":
+    bad.append("hmc: the defaults did not resolve to the kernels on this GPU")
+if res["ref"]["parameters"]["fast"] is not False:
+    bad.append("hmc: --reference is not the reference path")
+def same(x, y):  # bitwise, NaN equal to NaN
+    return np.array_equal(x, y) or (x.dtype.kind in "fc" and np.array_equal(x, y, equal_nan=True))
+a, b, r = (rows(out / f"hmc_{v}" / "observables.csv") for v in ("def", "exp", "ref"))
+cols = [c for c in a[0] if c not in ("wall_s", "solve_s", "s_per_solve")]
+diff = [c for c in cols if [x[c] for x in a] != [x[c] for x in b]]
+print(f"hmc def vs exp: {len(a)} rows, columns {cols}: {'identical' if not diff else 'differ in ' + str(diff)}")
+if diff or len(a) != len(b):
+    bad.append(f"hmc: def and exp outputs differ ({diff})")
+dh = [abs(float(x["dH"]) - float(y["dH"])) for x, y in zip(a, r)]
+acc = sum(x["accepted"] != y["accepted"] for x, y in zip(a, r))
+print(f"hmc def vs ref: max |dH - dH_ref| {max(dH for dH in dh):.2e}, accept decisions that differ {acc} of {len(a)}")
+# main_orex_fermions.py: resolved options, attempts and steps (all but the timings)
+okeys = ("fast", "kernel", "md_kernels", "precision", "force_guess", "force_tol", "orex_kernel", "orex_precision",
+         "orex_block_lattice", "orex_md_kernels", "schur_lambda_sub", "orex_compact_md", "orex_gauge_box",
+         "wgauge_defect_plaquettes", "block_action_guess", "block_force_tol", "schur_difference", "schur_tol",
+         "schur_guess")
+for o in (1, 2):
+    d, e = meta(f"orex_o{o}_def"), meta(f"orex_o{o}_exp")
+    print(f"orex_o{o}_def: {json.dumps({k: d['parameters'][k] for k in okeys})}; notes {d['run']['defaults']['notes']}")
+    if any(d["parameters"][k] != e["parameters"][k] for k in okeys):
+        bad.append(f"orex option {o}: def and exp resolve differently")
+    za, zb = np.load(out / f"orex_o{o}_def" / "attempts.npz"), np.load(out / f"orex_o{o}_exp" / "attempts.npz")
+    adiff = [k for k in za.files if not same(za[k], zb[k])]
+    sa, sb = rows(out / f"orex_o{o}_def" / "steps.csv"), rows(out / f"orex_o{o}_exp" / "steps.csv")
+    scols = [c for c in sa[0] if not c.endswith("_s")]
+    sdiff = [c for c in scols if [x[c] for x in sa] != [x[c] for x in sb]]
+    print(f"orex option {o} def vs exp: {za['work'].size} protocol replicas, {len(sa)} steps: "
+          f"{'identical' if not adiff and not sdiff else 'differ in ' + str(adiff + sdiff)}")
+    if adiff or sdiff or len(sa) != len(sb):
+        bad.append(f"orex option {o}: def and exp outputs differ ({adiff + sdiff})")
+print("=== DEFAULTS CHECK", "PASS" if not bad else "FAIL: " + "; ".join(bad))
+sys.exit(1 if bad else 0)
+PYEOF
+    ;;
   pilot8)
     need_gpus $(( GPU_B + 1 ))
     m=$(minutes_left 1)
@@ -300,7 +398,8 @@ EOF
     m=$(minutes_left 1)
     echo "=== $(date -Is) GPU 0 hmc_cont (${m} min)"
     CUDA_VISIBLE_DEVICES=0 timeout -s TERM "$(awk -v m="$m" 'BEGIN{printf "%d", m * 60 + 60}')" \
-      python main/main_hmc.py --device cuda --D 4 --T 16 --L 16 --N 3 --fermions wilson --beta 5.6 --kappa 0.153 \
+      python main/main_hmc.py --device cuda --reference --D 4 --T 16 --L 16 --N 3 --fermions wilson --beta 5.6 \
+      --kappa 0.153 \
       --batch 16 --tau 1.0 --n-steps 10 --n-gauge-substeps 4 --integrator omelyan --fast --kernel cuda --md-kernels all \
       --force-guess zero --force-tol 1e-7 --precision mixed --start-config "$START16" --therm 0 --n-traj 2000 \
       --meas-every 5 --checkpoint-every 25 --seed $(( SSEED + 6 )) --max-minutes "$m" --out "$OUT/hmc_cont" \

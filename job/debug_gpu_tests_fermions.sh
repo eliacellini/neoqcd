@@ -121,7 +121,8 @@ run_hmc() {
   mkdir -p "$out"
   echo "=== ${name} $(date -Is) -> ${out}"
   local st=0
-  srun python main/main_hmc.py --device cuda --seed "$SEED" --out "$out" "$@" || st=$?
+  # --reference: the solver defaults of before 12 December (main_hmc.py module doc, Defaults); the flags given win
+  srun python main/main_hmc.py --device cuda --reference --seed "$SEED" --out "$out" "$@" || st=$?
   (( st == 0 )) || echo "=== ${name} FAILED (exit ${st})"
   failed "$st"
 }

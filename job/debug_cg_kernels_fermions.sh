@@ -83,7 +83,8 @@ if [[ -n "${VALIDATE:-}" ]]; then
     resume=()
     [[ -f "$vout/$name/checkpoint.json" ]] && resume=(--resume)
     echo "=== chain $name source ${srcs[$i]} seed ${seeds[$i]} ${resume[*]:-}"
-    timeout -s TERM "${RUN_SECONDS:-1100}" python main/main_hmc.py --device cuda --D 4 --T 8 --L 8 --N 3 \
+    # --reference: the solver defaults of before 12 December (main_hmc.py module doc, Defaults); the flags given win
+    timeout -s TERM "${RUN_SECONDS:-1100}" python main/main_hmc.py --device cuda --reference --D 4 --T 8 --L 8 --N 3 \
       --fermions wilson --beta 5.6 --kappa 0.153 --batch 16 --tau 1.0 --n-steps 10 --n-gauge-substeps 4 \
       --integrator omelyan --fast --kernel cuda --md-kernels all --force-guess zero --force-tol 1e-7 \
       --precision mixed --cg-kernel "$VALIDATE" --therm 0 --n-traj 5000 --meas-every 50 --checkpoint-every 50 \

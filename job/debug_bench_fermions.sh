@@ -71,7 +71,8 @@ if [[ "${MODE:-bench}" == "validate" ]]; then
   if [[ -f "${out}/checkpoint.json" ]]; then resume=(--resume); fi
   mkdir -p "$out"
   echo "=== validate --md-kernels all (w8f physics) $(date -Is) ${resume[*]:-} -> $out"
-  srun python main/main_hmc.py --device cuda --seed 1234 --out "$out" "${resume[@]}" \
+  # --reference: the solver defaults of before 12 December (main_hmc.py module doc, Defaults); the flags given win
+  srun python main/main_hmc.py --device cuda --reference --seed 1234 --out "$out" "${resume[@]}" \
     --D 4 --T 8 --L 8 --N 3 --fermions wilson --beta 5.6 --kappa 0.153 --batch 16 \
     --tau 1.0 --n-steps 10 --n-gauge-substeps 4 --integrator omelyan --start cold \
     --therm 100 --n-traj 400 --meas-every 10 --checkpoint-every 25 --fast --kernel cuda --md-kernels all
