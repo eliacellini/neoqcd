@@ -154,10 +154,16 @@ Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then N
 
 ## 3. Solver and speed
 
-- [ ] **Defaults.** `--cg-kernel iter12_c3 --force-tol 1e-5 --solver rucg` give 1.56x (8^4) and
-  1.60x (16^4) with identical accept decisions. Decided on 12 December: the fast options become
-  the defaults. To implement; then update doc 5b "Where it is used" (the fast path is opt-in
-  everywhere) and section 6 "O-REX attempt" (the fast attempt is opt-in).
+- [x] **Defaults** (decided and done on 12 December; doc 5b and 5j "Defaults"; GPU check job
+  66877277, `MODE=defaults8` of `job/debug_orex_fermions.sh`, and the suite). Plain Wilson HMC in `main_hmc.py` runs `--fast --kernel cuda --md-kernels
+  all --cg-kernel iter12_c3 --precision mixed --solver rucg --force-guess zero --force-tol 1e-5`
+  without flags; `main_orex_fermions.py` the attempt of doc 5j with `--schur-difference --schur-tol
+  1e-5` (with `--flow` the LOREX Schur options). `--reference` restores the defaults of before; the
+  job scripts pass it. Left:
+  - not validated by a run of their own: an HMC chain with `iter12_c3` (only `fused12_c3`, §8.5 of
+    the solver profile), and the difference form in a pilot or ladder run (bench and tests only);
+  - the difference form with NEO-REX (untested; not a default there);
+  - the SNF, REX, distributed REX and PG drivers keep their defaults (no record at these settings).
 - [ ] **Fused staggered operator; clover on the fast path; RHMC with the fused kernels.** None
   exists; staggered and clover run on the reference path only.
 - [ ] **Hasenbusch** on 4^4/8^4 (choice of kappa', layout), not wired into the drivers.
@@ -182,9 +188,6 @@ Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then N
   with the reorganisation of the package after the merge. Left:
   - the statistical tests that pass by their seed (06a1, a2, a5): more statistics for DD-HMC,
     mutants on the same seeds, a paired reference for the nemcmc beta test; not retuned;
-  - `main_hmc.py` and `main_snf_fermions.py` still refuse `--on-unconverged` for the reference
-    staggered term, which now has the check; the `main_hmc.py` comment "keeps its own behaviour"
-    is stale;
   - the 4-GPU and 16^4 modes of the job scripts and the PG pilot paths were checked by `bash -n`
     and unit tests only, not by a run, after the exit-code and GPU-count changes;
   - `test_fermions_snf_function` once exited with a segmentation fault after "Ran 6 tests OK"

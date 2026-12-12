@@ -1014,9 +1014,10 @@ plaquette = 3 × ours, converted):
 - Two processes on one A100: fast, 1.61 s per trajectory each against 0.967 s alone (1.2×
   throughput); production, 2.55-2.58 s against 1.232 s (no gain).
 
-**Where it is used.** The reference classes stay the default and the ground truth; the fast path
-is opt-in everywhere and tested for equality against them (`test_fermions_fast`,
-`test_fermions_fast_action`).
+**Where it is used.** The reference classes stay the ground truth, and the fast path is tested for
+equality against them (`test_fermions_fast`, `test_fermions_fast_action`). It is opt-in everywhere
+except plain Wilson HMC in `main_hmc.py` and the O-REX driver, whose defaults are the validated fast
+options since 12 December ("Defaults" below; §5j "Defaults").
 
 - `main_hmc.py --fast`: `FastTwoFlavourHamiltonian`. The solver path is in the resume key
   (`solver_key`: `--fast` and with it `--precision`, `--colour-product`, `--check-every`,
@@ -1051,7 +1052,7 @@ is opt-in everywhere and tested for equality against them (`test_fermions_fast`,
   the backward is unchanged (i F U, no CG backpropagation).
 - Drivers: `main_snf_fermions.py`, `main_rex_fermions.py`, `main_rex_fermions_distributed.py`
   take `--fast --precision --colour-product --check-every --inner-tol --max-outer` (rules of
-  `main_hmc.py`) and `--on-unconverged` (Wilson, reference or fast). The fast settings are in
+  `main_hmc.py`) and `--on-unconverged` (Wilson and staggered, reference or fast). The fast settings are in
   run_meta.json (`parameters`; `run.fermion_operator`, resolved `run.colour_product`) and in the
   resume key: a run started without `--fast` is not resumed with it, nor vice versa (the two
   agree to the solver tolerance, not bitwise). Reference runs have unchanged keys, so their old
@@ -1059,8 +1060,35 @@ is opt-in everywhere and tested for equality against them (`test_fermions_fast`,
 - Measured on the CPU (2D 4×4 SU(3), tight tolerances): fast and reference runs give the same
   accept/swap decisions and works, actions, swap tables and observables within 1e-8.
 
-**Force solves: zero guess, own tolerance, per-sample freeze** (opt-in; defaults unchanged,
-bitwise). `FastTwoFlavourWilson(force_guess="last"|"zero", force_tol=None, freeze=None)`, also
+**Defaults** (12 December 2026; `main_hmc.py` module doc, "Defaults"). Plain Wilson HMC in
+`main_hmc.py` (c_sw = 0, no `--kappa-heavy`, no `--dd-blocks`) runs the validated fast
+options without flags. Each option given wins and has its way back; `--reference` restores the
+defaults of before for every option not given. Staggered, quenched, clover, Hasenbusch and DD-HMC
+runs, and the SNF, REX, distributed REX and PG drivers, keep their defaults (no record at these
+settings there). The compiled kernels are a default only on a CUDA device where they load, probed
+when the arguments are parsed; elsewhere `--kernel off --md-kernels none --cg-kernel step`, with one
+log line (a WARNING on a GPU). run_meta.json holds the resolved values ("parameters") and what was
+filled in ("run"."defaults"). A checkpoint whose solver options differ from the resolved ones is
+refused, and the message gives the flags that resume it (`--reference` for a reference run).
+Job scripts that resume or reproduce documented runs pass `--reference`.
+
+| option | before | now | way back | validated (`fermions_solver_profile.md`, this section) |
+|---|---|---|---|---|
+| `--fast` | off | on | `--no-fast` | long 8^4 run above (jobs 66363321 + 66371240, fast row) |
+| `--precision` | double | mixed | `--precision double` | the same run |
+| `--force-guess` | last | zero | `--force-guess last` | the same run |
+| `--force-tol` | `--solver-tol` | 1e-5 (zero guess) | `--force-tol T`, `--force-guess last` | knee §9.4 (jobs 66389096, 66390048); HMC §9.7 (jobs 66391051 + 66393627: plaquette +0.9σ) |
+| `--solver` | cg | rucg (mixed) | `--solver cg` | §9.7 (process b, +0.7σ); §9.10 (job 66396091) |
+| `--kernel` | off | cuda | `--kernel off` | "Fused hop kernel" (w8f), "Fused MD kernels" (job 65396507) |
+| `--md-kernels` | none | all (`--kernel cuda`) | `--md-kernels none` | "Fused MD kernels" (job 65396507); the long run |
+| `--cg-kernel` | step | iter12_c3 (cg kernel on) | `--cg-kernel step` | §8.5 (jobs 66390317, 66391352: exactness; HMC of `fused12_c3`); §9.10 (job 66396091: 1.56× at 8^4, 1.60× at 16^4, 0/144 and 0/64 decisions differ) |
+
+Not validated by a run of its own: an HMC chain with `iter12_c3` (§8.5 ran `fused12_c3`, which
+covers its hop; §9.10 ran 3 × 3 and 2 × 2 trajectories).
+
+**Force solves: zero guess, own tolerance, per-sample freeze** (opt-in in the library and in the SNF
+and REX drivers, defaults unchanged there, bitwise; the default of plain Wilson HMC in `main_hmc.py`
+since 12 December, "Defaults" above). `FastTwoFlavourWilson(force_guess="last"|"zero", force_tol=None, freeze=None)`, also
 through `QCDAction(fast=True, ...)`, the fused terms and `--force-guess zero --force-tol T` in
 `main_hmc.py` (plain HMC; not with `--kappa-heavy` or `--dd-blocks`), `main_snf_fermions.py` and
 `main_rex_fermions.py` (resume keys: only when given).
@@ -3255,8 +3283,8 @@ With the default options the protocols are not cheap, because the block updates 
 whole-lattice operator.
 - A K = 4 protocol costs about 4 HMC trajectories of the two replicas at 16^4.
 - A K = 8 protocol costs about 10 at 8^4.
-- With the opt-in options below ("All together": the block updates on a sub-lattice, the MD
-  kernels, the two Schur options, the measured tolerance knees, the block action guess, the compact
+- With the options below (the driver's defaults since 12 December, "Defaults" below; "All
+  together": the block updates on a sub-lattice, the MD kernels, the two Schur options, the measured tolerance knees, the block action guess, the compact
   MD with its gauge box and W_gauge from the defect plaquettes) a K = 4 attempt is 21× (option 1)
   and 12× (option 2) cheaper at 16^4. A K = 4 O-REX step then costs about 1.2× (option 1) and 1.4×
   (option 2) a plain REX step, against 5.1-5.4× before. With the difference form of the Schur
@@ -3517,7 +3545,8 @@ What the 16^4 pilot shows:
     0.065(2), 0.066(2) at K = 2, 4, 8), as in §5h on 8^4, so they say nothing about the 16^4 fall.
   - They did not run the 6^4 block at margin 2, where the 2.3σ first-update discrepancy was seen.
 
-**Block updates on a sub-lattice** (`block_lattice.py`; `--orex-block-lattice sub`, default `full`).
+**Block updates on a sub-lattice** (`block_lattice.py`; `--orex-block-lattice sub`, the driver's default
+since 12 December, before `full`; "Defaults" below).
 
 What it does:
 - The full path applies whole-lattice operators with masks. D_Λ is the even-odd Wilson operator of
@@ -3610,8 +3639,8 @@ deviation) of the repetitions. Jobs 66433728 and 66433730.
   Schur part is whole-lattice and unchanged. A second job with the same settings reproduced the sub
   times to 0.5 % (0.8820(73) and 1.2136(75) at 16^4, K = 4).
 
-**The rest of the attempt** (opt-in options of `FermionOREX` and the driver; the defaults are
-unchanged). Each was measured with the bench against the state before it, on the same batch, and
+**The rest of the attempt** (options of `FermionOREX` and the driver; `FermionOREX` keeps its
+defaults, the driver's are these options since 12 December, "Defaults" below). Each was measured with the bench against the state before it, on the same batch, and
 kept only if it was faster for the same result.
 - `--orex-md-kernels` (sub only): the MD kernels of `fused_hmc` on the sub-lattice. `gauge_force`
   and `update` (`FusedWilsonGaugeAction`, `FusedHMC`), and with `--orex-kernel`, `fermion_force`
@@ -3871,7 +3900,8 @@ attempt at K = 4; "all on" = `--orex-block-lattice sub --orex-md-kernels all --s
   configurations is cheap (2.2 s per step shared), and 16 attempts per step carry the protocols.
 
 **Schur solves** (`--schur-difference`; `FermionOREX(schur_difference=True)`,
-`FastSchurTwoFlavour(difference=True)`; off by default, and the default path is unchanged; commits
+`FastSchurTwoFlavour(difference=True)`; off by default in the classes, the driver's default without
+`--flow` since 12 December, "Defaults" below; commits
 21692d8 (code), 5b9a067 (tests), 2f71479 (bench); jobs 66844139, 66844727 and 66845325).
 
 The Schur solves before, per protocol replica, with all on (`fast_ddhmc`: φ = R(U_0)η in the
@@ -3985,7 +4015,7 @@ Exactness on the bench (`vs_reference` of the bench, the same configurations and
   At 1e-10 the two paths agree to 1e-7: the same number, as the algebra says. At equal tolerance
   the difference form is 15-50× more accurate. Its solve stops relative to |s|, the change of the
   hops on the core, not to the whole source D_∂Ω φ. Its larger part, η†η, has no solver error.
-- **Recommended: `--schur-difference --schur-tol 1e-5`.** Its error is at or below that of all on
+- **Recommended: `--schur-difference --schur-tol 1e-5`** (the driver's default since 12 December). Its error is at or below that of all on
   at 1e-6, and no decision changed. At 1e-4 the error (1.1e-3) is above the default's: not
   recommended.
 - Bench note. Job 66844727 ran out of device memory at 16^4, option 2, K = 4 after 12 cells (61
@@ -4014,6 +4044,34 @@ Discarded, with the reason:
   dead ends `iter12_c3` and `rucg` were not repeated.
 - With NEO-REX the option is passed through but untested. The layer moves active links, and a
   move outside Λ would raise.
+
+**Defaults** (12 December 2026; `main_orex_fermions.py` module doc, "Defaults"). Without options the
+driver runs the attempt of "All together" with the block action guess, the compact MD, the gauge box,
+W_gauge from the defect plaquettes and the difference form of the Schur solves, and the HMC with the
+defaults of plain Wilson HMC (§5b "Defaults"; this driver has no `--cg-kernel` or `--solver`). Each
+option given wins; `--reference` restores the defaults of before for every option not given; the
+sub-lattice options follow `--orex-block-lattice`, and an explicit `--schur-guess` keeps the LOREX
+Schur options. The compiled kernels are a default only on a CUDA device where they load (one log
+line otherwise). The driver has no `--resume`. Job scripts pass `--reference` (`PHYS` of
+`job/debug_orex_fermions.sh`), so their modes keep their meaning; `MODE=defaults8` is the GPU check.
+
+| option | before | now | way back | validated |
+|---|---|---|---|---|
+| HMC: `--fast --precision mixed --force-guess zero --force-tol 1e-5 --kernel cuda --md-kernels all` | reference | fast | `--no-fast` etc. (§5b) | §5b "Defaults"; the full ladders (jobs 66473261, 66479249, 66483866, 66483868) |
+| `--orex-kernel`, `--orex-precision` | off, double | cuda, mixed | `--orex-kernel off`, `--orex-precision double` | the pilots (jobs 66388884, 66391235) and every run since |
+| `--orex-block-lattice` | full | sub | `--orex-block-lattice full` | "Block updates on a sub-lattice" (jobs 66433130, 66433728/30) |
+| `--orex-md-kernels` | none | all (sub, `--orex-kernel cuda`) | `--orex-md-kernels none` | "The rest of the attempt"; "All together" (job 66438945) |
+| `--schur-lambda-sub` | off | on (sub) | `--no-schur-lambda-sub` | job 66438945 |
+| `--block-force-tol` | `--block-tol` | 1e-6 | `--block-force-tol` = `--block-tol` | knee (job 66437036) |
+| `--block-action-guess` | off | on | `--no-block-action-guess` | job 66441945 |
+| `--orex-compact-md`, `--orex-gauge-box` | off | on (sub) | `--no-orex-compact-md`, `--no-orex-gauge-box` | jobs 66454721/22 |
+| `--wgauge-defect-plaquettes` | off | on | `--no-wgauge-defect-plaquettes` | jobs 66454721/22 |
+| `--schur-difference`, `--schur-tol` | off, 1e-10 | on, 1e-5 (without `--flow`) | `--no-schur-difference`, `--schur-tol` | "Schur solves" (jobs 66844139, 66844727, 66845325) |
+| `--schur-guess`, `--schur-tol` (with `--flow`, or without the difference form) | off, 1e-10 | on, 1e-6 | `--no-schur-guess`, `--schur-tol` | job 66438945; knee (job 66437036) |
+
+Not validated by a run of its own: the difference form in a pilot or ladder run (bench and tests only;
+the pilots and ladders ran LOREX: `--schur-guess --schur-tol 1e-6`). With `--flow` it stays off
+(untested with NEO-REX, above). `--orex-block-draws block` stays opt-in (another random stream).
 
 **Pilots with all on** (job 66440290 at 8^4, job 66438946 at 16^4). Setup:
 - `MODE=pilot8` / `pilot16` with `BLOCK_LATTICE=sub` and the all-on options in `OREX_EXTRA`, without
@@ -5667,8 +5725,8 @@ this section keeps the limits of the code.
   It is cheap compared with a solve, but it scales with V. The O-REX protocols do not use it; their
   W_gauge jumps take the same restriction with `--wgauge-defect-plaquettes` (`rex.DefectPlaquettes`,
   §5j).
-- **O-REX attempt (§5j).** The fast attempt is opt-in (`--orex-block-lattice sub` and the options of
-  "All together"); the defaults keep the whole-lattice block updates. The bitwise-equal dH of the
+- **O-REX attempt (§5j).** The fast attempt is the driver's default since 12 December (§5j
+  "Defaults"); `--reference` gives the whole-lattice block updates of before. The bitwise-equal dH of the
   block force tolerances 3e-5 and 1e-4 at 8^4 is explained there (the same convergence check of the
   inner CG; not a bug).
 - **`rex.py` on CUDA.** `FermionREX` is device-safe (bookkeeping and swap uniforms on the CPU,
