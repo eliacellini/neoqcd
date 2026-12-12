@@ -1161,10 +1161,46 @@ Job scripts that resume or reproduce documented runs pass `--reference`.
 | `--solver` | cg | rucg (mixed) | `--solver cg` | §9.7 (process b, +0.7σ); §9.10 (job 66396091) |
 | `--kernel` | off | cuda | `--kernel off` | "Fused hop kernel" (w8f), "Fused MD kernels" (job 65396507) |
 | `--md-kernels` | none | all (`--kernel cuda`) | `--md-kernels none` | "Fused MD kernels" (job 65396507); the long run |
-| `--cg-kernel` | step | iter12_c3 (cg kernel on) | `--cg-kernel step` | §8.5 (jobs 66390317, 66391352: exactness; HMC of `fused12_c3`); §9.10 (job 66396091: 1.56× at 8^4, 1.60× at 16^4, 0/144 and 0/64 decisions differ) |
+| `--cg-kernel` | step | iter12_c3 (cg kernel on) | `--cg-kernel step` | §8.5 (jobs 66390317, 66391352: exactness; HMC of `fused12_c3`); §9.10 (job 66396091: 1.56× at 8^4, 1.60× at 16^4, 0/144 and 0/64 decisions differ); the HMC chain below (job 66880237) |
 
-Not validated by a run of its own: an HMC chain with `iter12_c3` (§8.5 ran `fused12_c3`, which
-covers its hop; §9.10 ran 3 × 3 and 2 × 2 trajectories).
+**Validation run of the defaults** (12 December 2026; job 66880237, `MODE=valdef8` of
+`job/debug_orex_fermions.sh`, commit ca47109; outputs `ferm_wt/valdef_e/output/orex_fermions/valdef8_66880237/`).
+`main_hmc.py` without solver or kernel flags, 8^4, β = 5.6, κ = 0.153, B = 16, the MD of the long run.
+Two processes (def_a, def_b) start from the ends of the long run's fast chains (fast/a, fast/b), seeds
+52641 and 52642, `--max-minutes 25.9`. On the other two GPUs the same commands with `--reference`
+(ref_a, ref_b) are a paired control.
+- run_meta.json: fast, kernel cuda, all four MD kernels, `iter12_c3`, mixed, rucg, zero guess, force
+  tol 1e-5; "run"."defaults" set fast, all eight options filled. The control: fast off, kernel off,
+  double, cg, last guess, no force tol.
+- Plaquette, 32 chains × 2473 trajectories (100-2572): **0.566027(60)**. The error is the larger of
+  the Gamma method (5.5e-5, τ_int 16.0, chains as replicas) and the spread of the 32 chain means
+  (6.0e-5, χ² 37.9 / 31). Binned errors grow to 5.4e-5 at bins of 400.
+  - Against 0.566053(54): −0.000026(81), **−0.3σ**. Against §9.7 of the solver profile (force tol
+    1e-5, same starts), 0.566119(53): −1.2σ.
+  - Cut at 0 / 200 / 500 / 1000: 0.566025(59), 0.566021(60), 0.566017(61), 0.565961(72).
+- Acceptance 0.94733(79); the long run's fast row gives 0.9482(9), §9.7 0.9472(8).
+- ⟨e^{−dH}⟩ 1.00005(47), +0.1σ from 1. ⟨dH⟩ 0.00855(47), rms dH 0.131.
+- Cost of the defaults: 0.598 and 0.600 s per trajectory (§9.10: 0.595). Each trajectory does 22
+  solves at 84.5 CG iterations per batched solve (complex64 inner plus complex128 outer
+  applications), 68 per replica.
+- Cost of the control: 73.2 and 71.5 s per trajectory, about 120× slower. It does 145 iterations per
+  batched solve (the largest replica) and 127 per replica. These counts are not comparable with
+  those of the defaults.
+- Unconverged solves: none. Every process exits 0 under `on_unconverged="raise"`. The largest true
+  residual is 1.0e-5 for the defaults (the force solves) and 1.0e-10 for the control.
+- Paired control: 21 trajectories per process.
+  - With the same draws, dH at trajectory 0 differs by rms 4.0e-3 (a) and 6.0e-3 (b). Over all
+    paired rows up to each chain's first differing decision the rms is 5.6e-3. The force tolerance
+    1e-5 alone gives 5.4e-3 (§9.4, round 2).
+  - Decisions: one first differs in 2 of 32 chains. In a, chain 11 at trajectory 0 has dH 0.0559
+    against 0.0516; in b, chain 1 at trajectory 1 has 0.0089 against 0.0006.
+  - The paired dH predicts 1.3 such decisions (Σ |Δ min(1, e^{−dH})| over those rows), which gives
+    P(≥ 2) = 0.36.
+  - The control's plaquette is 0.56573(28): 21 trajectories near the start, so τ_int ≈ 15 is not
+    resolved. def − ref is +0.00030(29) unpaired and −0.000059(45) paired over trajectories 0-20.
+- Statistical power: 79k trajectories, about 2500 independent at τ_int 16. A shift from the long run
+  of 1.6e-4 would show at 2σ and of 2.4e-4 at 3σ. The control checks exactness and cost, not the
+  plaquette.
 
 **Force solves: zero guess, own tolerance, per-sample freeze** (opt-in in the library and in the SNF
 and REX drivers, defaults unchanged there, bitwise; the default of plain Wilson HMC in `main_hmc.py`
@@ -4153,12 +4189,66 @@ line otherwise). The driver has no `--resume`. Job scripts pass `--reference` (`
 | `--block-action-guess` | off | on | `--no-block-action-guess` | job 66441945 |
 | `--orex-compact-md`, `--orex-gauge-box` | off | on (sub) | `--no-orex-compact-md`, `--no-orex-gauge-box` | jobs 66454721/22 |
 | `--wgauge-defect-plaquettes` | off | on | `--no-wgauge-defect-plaquettes` | jobs 66454721/22 |
-| `--schur-difference`, `--schur-tol` | off, 1e-10 | on, 1e-5 (without `--flow`) | `--no-schur-difference`, `--schur-tol` | "Schur solves" (jobs 66844139, 66844727, 66845325) |
+| `--schur-difference`, `--schur-tol` | off, 1e-10 | on, 1e-5 (without `--flow`) | `--no-schur-difference`, `--schur-tol` | "Schur solves" (jobs 66844139, 66844727, 66845325); the 16^4 pilot below (job 66880239) |
 | `--schur-guess`, `--schur-tol` (with `--flow`, or without the difference form) | off, 1e-10 | on, 1e-6 | `--no-schur-guess`, `--schur-tol` | job 66438945; knee (job 66437036) |
 
-Not validated by a run of its own: the difference form in a pilot or ladder run (bench and tests only;
-the pilots and ladders ran LOREX: `--schur-guess --schur-tol 1e-6`). With `--flow` it stays off
-(untested with NEO-REX, above). `--orex-block-draws block` stays opt-in (another random stream).
+**Validation run of the difference form** (12 December 2026; job 66880239, `MODE=valdef16` of
+`job/debug_orex_fermions.sh`, commit ca47109; outputs
+`ferm_wt/valdef_e/output/orex_fermions/valdef16_66880239/`, with the `analysis/orex_fermions` outputs).
+- Setup. The 16^4 pilots o16 and o16b ("16^4 test" below; seeds 16400 and 16401; the same start,
+  ladder and settings) were rerun on the current head in two ways:
+  - with the driver defaults, d16 and d16b: no `--reference`, no Schur or solver flags;
+  - with their own LOREX flags and `--reference`, l16 and l16b, on the other two GPUs.
+- Each run had 27.5 min: 139 steps for d, 136 for l, against 136 and 137 for the pilots.
+- run_meta.json of d16 and d16b: `schur_difference` true, `schur_tol` 1e-5, `schur_guess` false;
+  "defaults" set fast.
+- l16 and l16b reproduce o16 and o16b bitwise (works, decisions and configurations through step
+  135). The commits since the pilots leave the LOREX path unchanged.
+- d16 and d16b against the pilots, steps 0-135:
+  - Every swap decision (2 seeds × 2 ladders × 612-617 attempts, therm included) and every block
+    decision is the pilots'. The configurations stay identical (max |ΔP| 0, max |ΔW_gauge| 0).
+    No decision differs, so there is no first one to report.
+  - Only W_Schur differs (2 × 2088 replica works at K > 1). Per replica: rms 5.4-5.7e-4, median
+    3.0-3.8e-4, max 3.2e-3 (d16) and 2.4e-3 (d16b), kurtosis 4. For W_pair: rms 7.8-8.0e-4, max 3.6e-3.
+  - The mean ΔW per K is within 1.4σ of 0 (|mean| ≤ 2.8e-5, sem 2.1e-5). Var W_Schur changes by a
+    factor 1.0000-1.0004.
+  - These are differences of two inexact paths, LOREX at 1e-6 and the difference form at 1e-5. On
+    the bench (80 replicas) the maxima against 1e-10 were 7.6e-4 and 3.6e-4.
+  - The paired W_pair predicts 0.42 flipped decisions over the 2088 attempts.
+- Acceptance, Var W_Schur and Jarzynski equal the pilots' on the common steps. With d's three
+  extra steps, cut 40, at K = 4 / 8 / 16:
+  - A: 0.522(30) / 0.667(28) / 0.739(20) (d16) and 0.557(23) / 0.681(42) / 0.712(39) (d16b).
+  - Var W_Schur: 0.0216(15) / 0.0275(24) / 0.0305(25) and 0.0266(20) / 0.0283(23) / 0.0309(27).
+  - ⟨e^{−W_pair}⟩ over all edges and K (8 time blocks per ladder): 1.017(40) and 1.038(35); the
+    pilots give 1.022(41) and 1.038(36).
+- c = 1 plaquette minus 0.564898(37): d16 +27(115)e-6, d16b −53(102)e-6, pooled −18(81)e-6. The
+  pilots pool to −24(80)e-6.
+- Cost, cut 40, in s per attempt (wall / protocol / Schur part), d16 against o16:
+
+  | K | d16 | o16 |
+  |---|---|---|
+  | 4 | 1.037 / 0.248 / 0.051 | 1.073 / 0.281 / 0.084 |
+  | 8 | 1.303 / 0.511 / 0.049 | 1.340 / 0.548 / 0.086 |
+  | 16 | 1.828 / 1.036 / 0.050 | 1.865 / 1.073 / 0.086 |
+
+  - l16, in the same job, is within 0.5 % of o16.
+  - The Schur part is 1.65-1.75× faster: CG iterations per step go from 277 to 175, and the
+    batched solves from 3 to 2.
+  - Speed-up at K = 4 / 8 / 16: 1.13× / 1.07× / 1.04× per protocol and 1.03× / 1.03× / 1.02× per
+    step. The HMC, 7.13 s per step, is unchanged.
+- **Against the expected 1.27×: not reached.**
+  - The bench (`bench16`) ran the pilot16 settings: 10^4 block, margin 4, 8 chains. There the Schur
+    part was 43 % of a 0.198 s attempt.
+  - Here the block is 12^4 at margin 5. The block updates take 0.197 s per attempt, and the Schur
+    part is 30 % of the protocol.
+  - The saving per attempt, 0.033-0.037 s, matches the bench's (0.043 at K = 4, 0.030 at K = 8).
+- Statistical power: this is a paired exactness check.
+  - No decision differs, so A, Var W_gauge, the plaquette and the Jarzynski ratio are the pilots'
+    numbers and test nothing new.
+  - The test is the size of ΔW: unbiased to 3e-5, against σ(W_pair) ≈ 0.7-1.2.
+  - 0 of 2088 decisions differ, with 0.42 expected; this count has little power by itself.
+
+With `--flow` the difference form stays off (untested with NEO-REX, above). `--orex-block-draws block` stays opt-in (another random stream).
 
 **Pilots with all on** (job 66440290 at 8^4, job 66438946 at 16^4). Setup:
 - `MODE=pilot8` / `pilot16` with `BLOCK_LATTICE=sub` and the all-on options in `OREX_EXTRA`, without

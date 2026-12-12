@@ -160,9 +160,11 @@ Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then N
   all --cg-kernel iter12_c3 --precision mixed --solver rucg --force-guess zero --force-tol 1e-5`
   without flags; `main_orex_fermions.py` the attempt of doc 5j with `--schur-difference --schur-tol
   1e-5` (with `--flow` the LOREX Schur options). `--reference` restores the defaults of before; the
-  job scripts pass it. Left:
-  - not validated by a run of their own: an HMC chain with `iter12_c3` (only `fused12_c3`, §8.5 of
-    the solver profile), and the difference form in a pilot or ladder run (bench and tests only);
+  job scripts pass it. Validated by runs of their own on 12 December (`MODE=valdef8` / `valdef16`):
+  the HMC chain with `iter12_c3` (job 66880237, doc 5b "Defaults": plaquette 0.566027(60), −0.3σ
+  from the long run) and the difference form in the 16^4 pilot (job 66880239, doc 5j "Defaults":
+  every decision and configuration of o16/o16b, |ΔW| ≤ 3.6e-3; 1.13× per protocol at K = 4, not
+  the bench's 1.27×, which had a smaller block). Left:
   - the difference form with NEO-REX (untested; not a default there);
   - the SNF, REX, distributed REX and PG drivers keep their defaults (no record at these settings).
 - [ ] **Fused staggered operator; clover on the fast path; RHMC with the fused kernels.** None
