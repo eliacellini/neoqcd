@@ -25,7 +25,8 @@ Every number is labelled. **[measured]** means it comes from the jobs listed in 
   [measured]. With a zero guess the MD map stays reversible to 1e-14 at every tolerance
   [measured]. At 1e-7 the dH shift against production is ≤ 3e-4, against dH rms 0.12-0.69. The
   batched `lean_cg` must also freeze samples that have converged; otherwise one replica's force
-  depends on its batch-mates at the tolerance level (§5.3, small change).
+  depends on its batch-mates at the tolerance level (§5.3, small change). Done on 5 December:
+  `lean_cg(freeze=True)`, which `FastTwoFlavourWilson` uses with the zero force guess (§6).
 - **Mixed precision** (`--precision mixed`, already there) gains more as volume × batch grows:
   1.14× at 8^4 B16, 1.21× at 16^4 B1, **1.63× at 16^4 B16**. It is **slower** (0.79×) at 8^4 B1
   [measured]. **Combined with a zero guess at 1e-7 it gives 1.42× at 8^4 B16, 1.55× at 16^4 B1
@@ -328,6 +329,10 @@ force tolerance changes; the action tolerance stays at 1e-12. The columns are:
   likewise restart only the offending samples. It saves no time (the slowest configuration
   still sets the loops), but it makes the loose-tolerance gain exact per replica. It matters
   more at 1e-6 than at 1e-10.
+  (Note of 12 December: this fix exists since 5 December. `lean_cg(freeze=True)` stops a sample
+  at the check where it has converged, and a restart moves only the offending samples (`fast.py`);
+  `FastTwoFlavourWilson` turns it on with `force_guess="zero"` (§6, "Done (5 December)"). Without
+  `freeze` the caveat above still holds.)
 
 ### 5.4 Combined: zero guess, loose tolerance, mixed precision [measured]
 
@@ -752,7 +757,8 @@ trajectory is not CG.
 
 ### 8.6 Recommendation
 
-- **Use `--cg-kernel iter12_c3`** (with `--md-kernels all`, as in production) at both sizes:
+- **Use `--cg-kernel iter12_c3`** (with `--md-kernels all`, as in production; an option of
+  `main_hmc.py` only, see the note at the end of §9.10) at both sizes:
   **1.30× per trajectory at 8^4 B16** (1.095 → 0.845 s) and **1.12× at 16^4 B16**
   (8.13 → 7.25 s), same accept decisions, rounding-class differences. At 8^4 the variants with
   12-real links are within 3% of each other (`fused12` 0.819 s on the other node); at 16^4
@@ -1082,7 +1088,8 @@ trajectory 500.)
   adds 1.5-1.7% to the dH variance; 1e-4 visibly lowers the acceptance (−0.6(2)% at 8^4). Recheck
   the knee when the step size or the volume changes: the solver's dH grows with the volume (×4 in
   rms from 8^4 to 16^4).
-- **Solver: `--solver rucg` at 16^4 and above, the present one at 8^4.** At 16^4 and 1e-5 the two
+- **Solver: `--solver rucg` at 16^4 and above, the present one at 8^4** (`main_hmc.py` only, see
+  the note at the end of §9.10). At 16^4 and 1e-5 the two
   take the same time (1.04× at κ 0.153, 0.98× at 0.1545; at equal achieved residual about even, since
   `dc` lands at half the requested residual: 4.8e-8 when asked for 1e-7, one pass to 5e-6 when asked
   for 1e-5), but `rucg` keeps the MD map 26× closer to reversible (|H(U2) − H(U0)| 3.6e-6 against
@@ -1155,3 +1162,7 @@ node, because they are partly limited by the host: the default was 1.095 s and t
 1e-5 --solver rucg`. Reproduce: `job/debug_tests_fermions.sh -- bash job/debug_cg_kernels_fermions.sh
 --sections trajectory --traj-lattices 8 16 --traj-rounds 3 2 --traj-repeats 3 2 --traj-variants
 step:1e-7:cg iter12_c3:1e-7:cg ... iter12_c3:1e-5:rucg` (cells KERNEL:FORCE_TOL:SOLVER).
+
+Note (12 December 2026): `--cg-kernel` and `--solver` are options of `main/main_hmc.py` only (at
+`4e11b4a`). The SNF, REX (single-process and distributed), O-REX and PG drivers have neither, so
+the recommendations of §8.6, §9.8 and this section apply to `main_hmc.py` runs.

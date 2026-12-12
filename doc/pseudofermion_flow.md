@@ -6,6 +6,12 @@ opened (section 3), **[E]** estimate (leading order or hand count, to be checked
 **[M]** measured (section 4.1: `main/measure_pf_noise_fermions.py`, jobs 65390550 and 65390837; it
 replaces the estimate it is attached to).
 
+**Note (12 December 2026).** The exact Dirichlet block around the defect (option 3 below, written
+here as not built) has been built since: `src/neoqcd/fermions/defect_block.py` (5 December; one
+block Lambda around the defect, det D = det D_Lambda det D_rest det R, the block pseudofermion on
+Lambda only), used by `orex.py` (O-REX) and `neorex.py` (NEO-REX); see doc/fermions.md sections 5h
+and 5j. The study below is left as it was written.
+
 ## 0. Verdict
 1. A linear map phi' = P(U') P(U)^-1 phi with exact Jacobian is identical to the factorisation
    det M = |det P|^2 det(R R^dag), R = P^-1 D_hat^dag: |det P|^2 goes into the gauge action, the remainder
@@ -439,7 +445,8 @@ core.
    returning also dS/dphi = 2X for the chain rule through P; in `pg.py` the middle term of 2.6 by JVP.
    Tests against the dense 4^4 determinant. HMC blocks untouched (1.2). Decisive risk: the noise is
    infrared dominated (light quarks, large V), then g stays near 1; M5 tells before any training code.
-3. **Exact Dirichlet block around the defect** for NEO-REX and bc-protocol layers. Gain: only the
+3. **Exact Dirichlet block around the defect** for NEO-REX and bc-protocol layers (built since:
+   `defect_block.py`, note at the top). Gain: only the
    boundary part of the noise survives; size unknown in 4D [C]. Cost: the solve already paid + one
    exterior solve for the refresh + a 4^4 (4^3 x 6) dense LU (1-3 solve equivalents at 16^4). Effort:
    1-2 weeks. Reuses `BlockDecomposition` masks, `BlockWilsonDirac`, `SchurTwoFlavour` /
