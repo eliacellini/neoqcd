@@ -87,13 +87,21 @@ class TermTest(unittest.TestCase):
         out = {}
         for key, U2 in moves.items():
             n0, m0 = diff.stats["solves"], diff.stats["sample_solves"]
+            per0 = diff.stats["cg_iterations_per_sample"].clone()
             S_ref, S_diff = ref.action(U2), diff.action(U2)
             out[key] = SL.rel(S_diff, S_ref)
             self.assertEqual(diff.stats["solves"] - n0, 1, key)  # one full solve per action
             solved = diff.stats["sample_solves"] - m0
+            # per-sample counters in batch indices, accumulated also after a subset solve (review 02#4)
+            last = diff.stats["last_iterations"]
+            self.assertEqual(tuple(last.shape), (3,), key)
+            self.assertEqual(tuple(diff.stats["last_residual"].shape), (3,), key)
+            self.assertTrue(torch.equal(diff.stats["cg_iterations_per_sample"], per0 + last), key)
             if key == "partial":
                 self.assertEqual(solved, 2)  # the moved configurations only
                 self.assertTrue(torch.equal(S_diff[~partial], S0[~partial]))
+                self.assertEqual(last[~partial].tolist(), [0])
+                self.assertTrue(bool((last[partial] > 0).all()))
             else:
                 self.assertEqual(solved, 3)
             self.assertLess(out[key], tol, (name, key, kw))

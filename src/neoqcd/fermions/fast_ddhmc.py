@@ -311,12 +311,16 @@ class FastSchurTwoFlavour(SchurTwoFlavour):
         self.stats["cg_loop_iterations"] += info["loop_iterations"]
         return res.x, res.iterations, info["loop_iterations"]
 
-    def _solve(self, op, b, tol, x0=None):
+    def _solve(self, op, b, tol, x0=None, index=None):
         """x = (x_e, x_o) with D x = b for the full or block half-lattice operator `op` (module doc):
         `ddhmc.cgne_d_system` (CGNE passes until |b - D x| <= max(tol, 1e3 eps) |b|), bookkeeping and
         the convergence check on that true residual |b - D x| / |b| = |rhs - D_hat x_e| / |b|. With
         a guess x0 (a pair; its even half is used) the passes solve for the correction from the
-        residual rhs - D_hat x0_e, the first one at tol |b| / |r_0| (module doc, `refresh_guess`)."""
+        residual rhs - D_hat x0_e, the first one at tol |b| / |r_0| (module doc, `refresh_guess`).
+        `index` = (idx, B) when `op` holds the configurations idx of a batch of B (the difference
+        form's subset solve): the iterations and residuals are scattered into (B,) tensors (zero
+        elsewhere) before the bookkeeping, so the per-sample totals keep accumulating and an
+        unconverged sample is reported by its index in the batch."""
         b_e, b_o = b
         b2 = _norm2(b_e) + _norm2(b_o)
         rhs = op.prepare_rhs_half(b_e, b_o)
@@ -342,6 +346,10 @@ class FastSchurTwoFlavour(SchurTwoFlavour):
             x_e = x_e + x0[0]
         self.stats["refinements"] += refinements
         self.stats["sample_solves"] += int(b_e.shape[0])
+        if index is not None:
+            idx, n = index
+            iterations = iterations.new_zeros(n).index_copy_(0, idx, iterations)
+            residual = residual.new_zeros(n).index_copy_(0, idx, residual)
         self._count(SolverResult(None, iterations, residual), tol, self._solve_kind or "solve")
         return x_e, op.reconstruct_odd(x_e, b_o)
 
@@ -446,7 +454,8 @@ class FastSchurTwoFlavour(SchurTwoFlavour):
         #    >~~~~~<     only the moved links exchange: s = dD y
         #   /       \
         s = self._masked("black", ((h1[0] - h0[0]).mul_(mk), (h1[1] - h0[1]).mul_(mk)))
-        e = self._as("action", self._solve, op, s, self.action_tol)
+        index = None if idx is None else (idx, moved.numel())
+        e = self._as("action", self._solve, op, s, self.action_tol, None, index)
         pe = self._masked("exterior_boundary", e)
         S_m = sum(((a + b).conj() * (a + b)).real.reshape(a.shape[0], -1).sum(1) for a, b in zip(v, pe))
         if idx is not None:
