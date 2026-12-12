@@ -195,8 +195,12 @@ Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then N
   - `test_fermions_snf_function` once exited with a segmentation fault after "Ran 6 tests OK"
     (job 66871716; not seen in the five other suites of the day): a crash at interpreter exit,
     to watch;
-  - the rest of the documentation findings (section 1, RHMC deviation quoted two ways, module
-    map, stale `ferm_wt` paths and hashes, banners on the plan files).
+  - of the documentation findings, done on 12 December too (section 1, the RHMC deviation, module
+    map and test list, stale paths, branch names and hashes, banners on the plan files), only four
+    output paths are left whose `ferm_runs` tag could not be checked (`ferm_wt/obs_e`, `obs_eb`,
+    `orexd_e`, `orexd_ec`, doc 5i and 5j); the structure of doc/fermions.md (no table of
+    contents, the 5j title, "Not done" lists in many places) waits for the reorganisation after
+    the merge.
 
 - [ ] **`Defect.protocol_patch_mask(0)` in pure gauge** holds 68 of the 104 c-dependent links,
   against its docstring; likely an off-by-one in the time slice (the box takes t_d and t_d+1, the
