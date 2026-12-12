@@ -22,8 +22,10 @@ MAIN = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MAIN)
 
 from neoqcd.fermions.io import load_state, read_observables  # noqa: E402
+from neoqcd.fermions.lattice import Geometry  # noqa: E402
 
-COMMON = ["--D", "2", "--T", "4", "--L", "4", "--N", "3", "--beta", "2.0", "--batch", "2",
+# --reference: the solver defaults of before 12 December (the new defaults: test_fermions_driver_defaults)
+COMMON = ["--reference", "--D", "2", "--T", "4", "--L", "4", "--N", "3", "--beta", "2.0", "--batch", "2",
           "--tau", "0.5", "--n-steps", "3", "--n-gauge-substeps", "2", "--device", "cpu",
           "--seed", "7", "--start", "hot", "--quiet"]
 WILSON = COMMON + ["--fermions", "wilson", "--kappa", "0.12"]
@@ -145,12 +147,18 @@ class MainHMCTest(unittest.TestCase):
                       ["--fast", "--max-outer", "5"], ["--inner-tol", "1e-5"], ["--precision", "mixed"]):
             with self.subTest(extra=extra), self.assertRaises(SystemExit):
                 MAIN.parse_args(WILSON + extra)
-        with self.assertRaises(SystemExit):  # Wilson only
-            MAIN.parse_args(COMMON + ["--fermions", "staggered", "--mass", "0.3", "--on-unconverged", "warn"])
+        # the reference staggered term has the check too (StaggeredPseudofermion.on_unconverged); quenched
+        # and the rooted RHMC (multishift solves always raise) refuse the option
+        args = MAIN.parse_args(COMMON + ["--fermions", "staggered", "--mass", "0.3", "--on-unconverged", "warn"])
+        self.assertEqual(args.on_unconverged, "warn")
+        self.assertEqual(MAIN.build_hamiltonian(args, Geometry(2, 4, 4, 3))[1].on_unconverged, "warn")
+        for extra in (["--fermions", "none"], ["--fermions", "staggered", "--mass", "0.3", "--staggered-flavours", "1"]):
+            with self.subTest(extra=extra), self.assertRaisesRegex(SystemExit, "--on-unconverged"):
+                MAIN.parse_args(COMMON + extra + ["--on-unconverged", "warn"])
         args = MAIN.parse_args(WILSON + ["--fast", "--precision", "mixed", "--inner-tol", "1e-5", "--max-outer", "7"])
         self.assertEqual((args.inner_tol, args.max_outer, args.check_every, args.colour_product, args.on_unconverged),
                          (1e-5, 7, 10, "auto", "raise"))
-        self.assertIsNone(MAIN.parse_args(COMMON + ["--fermions", "staggered", "--mass", "0.3"]).on_unconverged)
+        self.assertEqual(MAIN.parse_args(COMMON + ["--fermions", "staggered", "--mass", "0.3"]).on_unconverged, "raise")
         with self.assertRaises(SystemExit):
             MAIN.parse_args(COMMON + ["--fermions", "wilson"])  # no kappa
         with self.assertRaises(SystemExit):

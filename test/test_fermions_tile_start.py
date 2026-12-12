@@ -134,7 +134,8 @@ class TileTest(unittest.TestCase):
 
 
 class MaxMinutesTest(unittest.TestCase):
-    LATTICE = ["--D", "2", "--T", "8", "--L", "8", "--N", "3", "--beta", "5.0", "--fermions", "wilson",
+    # --reference: the solver defaults of before 12 December (the new defaults: test_fermions_driver_defaults)
+    LATTICE = ["--reference", "--D", "2", "--T", "8", "--L", "8", "--N", "3", "--beta", "5.0", "--fermions", "wilson",
                "--kappa", "0.2", "--tau", "0.5", "--n-steps", "2", "--n-gauge-substeps", "2", "--device", "cpu",
                "--quiet", "--batch", "2", "--seed", "11"]
 

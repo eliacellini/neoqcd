@@ -936,7 +936,8 @@ class MainHMCFastTest(unittest.TestCase):
         spec.loader.exec_module(main)
         from neoqcd.fermions.io import read_observables
 
-        common = ["--D", "2", "--T", "4", "--L", "4", "--N", "3", "--beta", "2.0", "--batch", "2", "--tau", "0.5",
+        common = ["--reference",  # the solver defaults of before 12 December
+                  "--D", "2", "--T", "4", "--L", "4", "--N", "3", "--beta", "2.0", "--batch", "2", "--tau", "0.5",
                   "--n-steps", "3", "--n-gauge-substeps", "2", "--device", "cpu", "--seed", "7", "--start", "hot",
                   "--quiet", "--fermions", "wilson", "--kappa", "0.12", "--n-traj", "3", "--solver-tol", "1e-12"]
         with tempfile.TemporaryDirectory() as tmp:
@@ -971,7 +972,8 @@ class MainHMCFastTest(unittest.TestCase):
         spec.loader.exec_module(main)
         from neoqcd.fermions.io import read_observables
 
-        common = ["--D", "2", "--T", "4", "--L", "4", "--N", "3", "--beta", "2.0", "--batch", "2", "--tau", "0.5",
+        common = ["--reference",  # the solver defaults of before 12 December
+                  "--D", "2", "--T", "4", "--L", "4", "--N", "3", "--beta", "2.0", "--batch", "2", "--tau", "0.5",
                   "--n-steps", "3", "--n-gauge-substeps", "2", "--device", "cpu", "--seed", "8", "--start", "hot",
                   "--quiet", "--fermions", "wilson", "--kappa", "0.2", "--n-traj", "3", "--solver-tol", "1e-12",
                   "--time-sign", "1"]

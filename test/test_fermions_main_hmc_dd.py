@@ -26,7 +26,8 @@ from neoqcd.fermions.ddhmc import DDHMC, BlockDecomposition, DDHMCHamiltonian  #
 from neoqcd.fermions.io import load_state, read_observables  # noqa: E402
 from neoqcd.fermions.lattice import Geometry  # noqa: E402
 
-LATTICE = ["--D", "2", "--T", "8", "--L", "8", "--N", "3"]
+# --reference: the solver defaults of before 12 December (the new defaults: test_fermions_driver_defaults)
+LATTICE = ["--reference", "--D", "2", "--T", "8", "--L", "8", "--N", "3"]
 RUN = ["--beta", "5.0", "--batch", "2", "--tau", "1.0", "--n-steps", "2", "--n-gauge-substeps", "2",
        "--device", "cpu", "--seed", "11", "--start", "hot", "--quiet"]
 COMMON = LATTICE + RUN + ["--fermions", "wilson", "--kappa", "0.2"]  # plain HMC

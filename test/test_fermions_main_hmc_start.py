@@ -26,8 +26,9 @@ from neoqcd.fermions.lattice import Geometry  # noqa: E402
 from neoqcd.fermions.pseudofermion import TwoFlavourHamiltonian  # noqa: E402
 
 LATTICE = ["--D", "2", "--T", "8", "--L", "8", "--N", "3"]
+# --reference: the solver defaults of before 12 December (the new defaults: test_fermions_driver_defaults)
 PHYSICS = ["--beta", "5.0", "--fermions", "wilson", "--kappa", "0.2", "--tau", "0.5", "--n-steps", "2",
-           "--n-gauge-substeps", "2", "--device", "cpu", "--quiet"]
+           "--n-gauge-substeps", "2", "--device", "cpu", "--quiet", "--reference"]
 SOURCE = LATTICE + PHYSICS + ["--batch", "4", "--seed", "3", "--start", "hot", "--n-traj", "2"]
 DETERMINISTIC = ("traj", "replica", "therm", "plaquette", "dH", "accepted", "exp_mdH", "solves", "cg_iter",
                  "cg_iter_replica", "max_residual", "shift_0", "shift_1")

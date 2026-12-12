@@ -21,14 +21,32 @@ traj = therm + n_traj. Summaries use the therm = 0 rows only.
 trajectories (field empty otherwise); the cheap per-trajectory data (plaquette, dH, cost) are
 always written.
 
---fast (default off) uses neoqcd.fermions.fast.FastTwoFlavourWilson (Wilson) or
+Defaults (since 12 December 2026; doc/fermions.md 5b "Defaults"). Plain Wilson HMC (--fermions
+wilson, c_sw = 0, no --kappa-heavy, no --dd-blocks) runs by default on the validated fast path:
+--fast --kernel cuda --md-kernels all --cg-kernel iter12_c3 --precision mixed --solver rucg
+--force-guess zero --force-tol 1e-5 (doc/fermions_solver_profile.md 9.7-9.10). Each option given on
+the command line wins, and each has its way back (--no-fast, --kernel off, --md-kernels none,
+--cg-kernel step, --precision double, --solver cg, --force-guess last, which also drops the default
+--force-tol). --reference restores the defaults of before 12 December for every option not given
+(the reference torch path: no --fast, last guess, force tolerance = --solver-tol), so a reference
+run is one flag away. Staggered, quenched, clover, Hasenbusch and DD-HMC runs keep the old defaults,
+and so do plain Wilson runs on odd extents (the --fast operator is even-odd; with a log line).
+The compiled kernels are a default only on a CUDA device where they load (probed when the
+arguments are parsed): on the CPU, or where the CUDA hop library is unavailable, the default is
+--kernel off (the --fast torch operator) with --md-kernels none and --cg-kernel step; where only
+the MD or the CG library is missing, the parts that load. One line in the log says what the
+defaults resolved to (a WARNING on stderr when a GPU run goes without kernels). The resolved
+values, never "auto", are what run_meta.json ("parameters", "run"."defaults") and the resume key
+hold; a resume that resolves otherwise is refused (module doc, Resume).
+
+--fast uses neoqcd.fermions.fast.FastTwoFlavourWilson (Wilson) or
 neoqcd.fermions.fast_terms.FastStaggeredPseudofermion (staggered): the same action, heat bath and
 force through the half-lattice even-odd operator and lean_cg;
 --precision mixed (with --fast) solves with complex64 inner CG and complex128 residuals to the
 same tolerances (--inner-tol, --max-outer; --max-iter is then the total inner budget per solve);
 --colour-product picks the SU(N) x spinor product (auto: broadcast_sum on CUDA, matmul on CPU);
 --check-every is the host convergence check interval of lean_cg;
---kernel auto|cuda|cpu|loop|off (default off: the --fast operator as above) runs the Wilson term
+--kernel auto|cuda|cpu|loop|off (off: the --fast operator as above; default: Defaults) runs the Wilson term
 through neoqcd.fermions.fused.FusedTwoFlavourWilson (same physics, fused hop kernel): "cuda" the
 compiled CUDA kernel, "cpu" its host build (testing), "loop" the pure-torch variant, "auto" the
 CUDA kernel when it builds, the --fast operator otherwise. It needs --fast and --fermions wilson;
@@ -41,7 +59,7 @@ is also one WARNING line on stderr with the reason, --quiet or not. Kernel and l
 the resume key (checkpoints without them count as --kernel off). --precision, --colour-product,
 --check-every, --inner-tol and --max-outer are rejected without --fast (the last two also
 without --precision mixed). All are recorded in run_meta.json ("parameters" and "run").
---md-kernels none (default) | all | a comma list of gauge_force, update, fermion_force, cg (needs
+--md-kernels none | all (default with --kernel cuda: Defaults) | a comma list of gauge_force, update, fermion_force, cg (needs
 --kernel cuda, cpu or auto; not with --dd-blocks) runs the rest of the trajectory through the
 fused kernels of neoqcd.fermions.fused_hmc on the target of the hop ("cuda", or "cpu" = the host
 build): the gauge force with the defect weights (and the momentum kick in the same pass),
@@ -58,16 +76,17 @@ With --fermions staggered (reference or --fast; no --kernel: there is no stagger
 the device's ("cuda", or "cpu" = the host build) and an unavailable library is an error; the
 staggered solves and fermion force stay the torch code (fused_hmc.fuse_gauge_force, FusedHMC).
 
-Force solves (Wilson --fast, plain HMC: not with --kappa-heavy or --dd-blocks; opt-in, defaults
-as before): --force-guess last (default: the last solution) | zero, and --force-tol T (default:
---solver-tol). With zero the force is a fixed function of the links: the trajectory is reversible
+Force solves (Wilson --fast, plain HMC: not with --kappa-heavy or --dd-blocks; defaults zero and
+1e-5 since 12 December, see Defaults): --force-guess last (the last solution; the default with
+--reference) | zero, and --force-tol T (with --reference or --force-guess last: --solver-tol). With
+zero the force is a fixed function of the links: the trajectory is reversible
 to rounding at any force tolerance, so a loose --force-tol keeps HMC exact and only shifts dH
 (doc/fermions_solver_profile.md, sections 5.3-5.4); zero also freezes converged configurations in
 the batched CG (`fast.lean_cg(freeze=True)`), so each chain's trajectory is that of the chain run
 alone, to rounding. The action (Metropolis) solves keep --action-tol and the last solution as their
 guess. Both options are in the resume key when given (older keys unchanged) and in run_meta.json
-("run"."force_solves"). --solver rucg (with --precision mixed, same restrictions; default cg = the
-defect correction) runs every solve as complex64 CG with complex128 reliable updates
+("run"."force_solves"). --solver rucg (with --precision mixed, same restrictions; the default
+there, see Defaults; cg = the defect correction) runs every solve as complex64 CG with complex128 reliable updates
 (neoqcd.fermions.krylov.reliable_cg; doc/fermions_solver_profile.md, section 9); in the resume key
 and in "force_solves" when given.
 
@@ -142,7 +161,8 @@ settings are part of the resume key (extra.rhmc; absent for unrooted runs); run_
 and the bound on the bias (RootedStaggeredPseudofermion.approximation_info); "logdet" stays
 log det M_ee (not multiplied by gamma).
 
-Convergence (Wilson, and staggered with --fast): every solve is checked on its true relative residual
+Convergence (Wilson, and staggered, reference or --fast; not the rooted RHMC, whose multishift
+solves always raise): every solve is checked on its true relative residual
 (neoqcd.fermions.pseudofermion, convergence policy); --on-unconverged raise (default) | warn |
 ignore. `max_residual` is the largest true relative residual of the solves of the trajectory
 (over replicas and solves; empty without fermion solves).
@@ -172,6 +192,9 @@ So are the CG settings of every path (`solve_key`, entry "solves" since 5 Decemb
 the action tolerance in use and --no-reuse-guess (older checkpoints: from their run_meta.json, else
 the defaults, with one log line). A refused resume names every differing setting. The integrator
 (--tau, --n-steps, the substeps, --integrator) is not in the key: it may change between segments.
+A run started before the defaults changed (12 December) holds its solver options in its checkpoint;
+resumed with the new defaults it is refused, and the message gives the options that reproduce the
+checkpoint's (--reference for a reference run, else the explicit --fast ... list).
 
 Time limit: --max-minutes M (default none) stops the run before a trajectory that would end more
 than M minutes after the start of the process, the estimate being the longest trajectory of this
@@ -223,6 +246,7 @@ from neoqcd.fermions.fast import (  # noqa: E402
 from neoqcd.fermions.fast_terms import FastHasenbuschHamiltonian, FastStaggeredHamiltonian  # noqa: E402
 from neoqcd.fermions import fused as fused_mod  # noqa: E402
 from neoqcd.fermions import fused_hmc as fused_hmc_mod  # noqa: E402
+from neoqcd.fermions import fused_cg as fused_cg_mod  # noqa: E402
 from neoqcd.fermions.fused_cg import CG_KERNELS  # noqa: E402
 from neoqcd.fermions.fused_hasenbusch import FusedMDHasenbuschHamiltonian  # noqa: E402
 from neoqcd.fermions.ddhmc import DDHMC, BlockDecomposition, DDHMCHamiltonian  # noqa: E402
@@ -303,9 +327,14 @@ def parse_args(argv=None) -> argparse.Namespace:
                    help="Start every CG from zero: a deterministic CG start (reversible to the solver "
                         "tolerance; with --fast the batched CG still couples the chains at that level). "
                         "Implied by the RHMC (rooted staggered), whose multishift CG always starts from zero.")
+    p.add_argument("--reference", action="store_true",
+                   help="The defaults of before 12 December for every solver option not given (the reference "
+                        "torch path; module doc, Defaults).")
     p.add_argument("--fast", action="store_true",
                    help="Wilson or staggered: half-lattice operator and lean CG (neoqcd.fermions.fast, "
-                        "fast_terms); same physics.")
+                        "fast_terms); same physics. Default for plain Wilson HMC (module doc, Defaults).")
+    p.add_argument("--no-fast", dest="fast", action="store_false",
+                   help="The reference operator and CG (and the reference defaults of the fast-only options).")
     p.add_argument("--kappa-heavy", type=float, default=None,
                    help="Wilson: Hasenbusch mass preconditioning with this heavier-quark kappa' < kappa.")
     p.add_argument("--hasenbusch-layout", choices=("nested", "shared"), default=None,
@@ -322,23 +351,27 @@ def parse_args(argv=None) -> argparse.Namespace:
                         "luscher = appendix C of the paper; none is not ergodic).")
     p.add_argument("--n-block-substeps", type=int, default=None,
                    help="With --dd-blocks: block-force steps per Schur-force position update (default 1).")
-    p.add_argument("--precision", choices=("double", "mixed"), default="double",
-                   help="With --fast: 'mixed' uses complex64 inner CG with complex128 residuals.")
+    p.add_argument("--precision", choices=("double", "mixed"), default=None,
+                   help="With --fast: 'mixed' uses complex64 inner CG with complex128 residuals (default for plain "
+                        "Wilson HMC; double with --reference).")
     p.add_argument("--colour-product", choices=("auto", "matmul", "broadcast", "broadcast_sum"), default=None,
                    help="With --fast: SU(N) x spinor product; auto (default) = broadcast_sum on CUDA, matmul on CPU.")
-    p.add_argument("--kernel", choices=("auto", "cuda", "cpu", "loop", "off"), default="off",
+    p.add_argument("--kernel", choices=("auto", "cuda", "cpu", "loop", "off"), default=None,
                    help="With --fast, Wilson (Hasenbusch included): fused hop kernel (neoqcd.fermions.fused); "
-                        "off (default) = the --fast operator.")
+                        "off = the --fast operator. Default: cuda for plain Wilson HMC on a GPU where it loads, "
+                        "else off (module doc, Defaults).")
     p.add_argument("--link-layout", choices=fused_mod.LINK_LAYOUTS, default=None,
                    help=f"With --kernel: link layout of the compiled kernel (default {fused_mod.DEFAULT_LINK_LAYOUT}).")
     p.add_argument("--md-kernels", default=None,
                    help="With --kernel cuda|cpu|auto: fused kernels for the rest of the trajectory "
-                        "(neoqcd.fermions.fused_hmc): none (default), all, or a comma list of "
-                        f"{', '.join(fused_hmc_mod.MD_COMPONENTS)}. With --fermions staggered (no --kernel): "
-                        f"{', '.join(fused_hmc_mod.GAUGE_MD_COMPONENTS)} (= all), on the device's target.")
+                        "(neoqcd.fermions.fused_hmc): none, all (default with --kernel cuda where the library "
+                        f"loads), or a comma list of {', '.join(fused_hmc_mod.MD_COMPONENTS)}. With --fermions "
+                        f"staggered (no --kernel): {', '.join(fused_hmc_mod.GAUGE_MD_COMPONENTS)} (= all), on the "
+                        "device's target.")
     p.add_argument("--cg-kernel", choices=CG_KERNELS, default=None,
-                   help="With --md-kernels including cg (plain Wilson): step (default) = FusedCGStep; iter, fused, "
-                        "iter12, fused12, ... = one library call per CG iteration (neoqcd.fermions.fused_cg).")
+                   help="With --md-kernels including cg (plain Wilson): step = FusedCGStep; iter, fused, iter12, "
+                        "fused12, iter12_c3, ... = one library call per CG iteration (neoqcd.fermions.fused_cg). "
+                        "Default iter12_c3 with --kernel cuda where the library loads, else step.")
     p.add_argument("--check-every", type=int, default=None,
                    help="With --fast: host convergence check of the CG every k iterations (default 10).")
     p.add_argument("--inner-tol", type=float, default=None,
@@ -346,13 +379,14 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--max-outer", type=int, default=None,
                    help="With --precision mixed: maximum outer (defect-correction) steps per solve (default 30).")
     p.add_argument("--solver", choices=SOLVERS, default=None,
-                   help="With --fast --precision mixed, Wilson plain HMC: cg (default: defect correction) or rucg "
-                        "(complex64 CG with complex128 reliable updates, neoqcd.fermions.krylov.reliable_cg).")
+                   help="With --fast --precision mixed, Wilson plain HMC: cg (defect correction) or rucg (complex64 "
+                        "CG with complex128 reliable updates, neoqcd.fermions.krylov.reliable_cg; the default "
+                        "with mixed precision, cg with --reference).")
     add_force_solve_args(p)
     add_rhmc_args(p)
     p.add_argument("--on-unconverged", choices=("raise", "warn", "ignore"), default=None,
-                   help="Wilson: a solve above 10 max(tol, 1e3 eps) in true relative residual raises (default), "
-                        "warns once per kind, or is ignored.")
+                   help="Wilson and staggered (not the rooted RHMC): a solve above 10 max(tol, 1e3 eps) in true "
+                        "relative residual raises (default), warns once per kind, or is ignored.")
     p.add_argument("--start", choices=("cold", "hot"), default=None, help="Initial links (default cold).")
     p.add_argument("--start-config", type=str, default=None,
                    help="Start from the gauge field of another run's checkpoint: its directory or the checkpoint "
@@ -381,6 +415,7 @@ def parse_args(argv=None) -> argparse.Namespace:
                    help="Refuse --exact-logdet if the dense even-odd matrix is larger than this.")
     p.add_argument("--gamma-S", type=float, default=2.0, help="S parameter of the Gamma method.")
     p.add_argument("--quiet", action="store_true")
+    p.set_defaults(fast=None)  # None = not given (`apply_defaults`)
     args = p.parse_args(argv)
     validate_args(args)
     return args
@@ -389,19 +424,22 @@ def parse_args(argv=None) -> argparse.Namespace:
 def add_force_solve_args(p):
     """--force-guess and --force-tol (module doc, Force solves); shared with main_snf_fermions.py."""
     p.add_argument("--force-guess", choices=FORCE_GUESSES, default=None,
-                   help="With --fast, Wilson: initial guess of the force solves, last (default: the last solution) "
-                        "or zero (reversible to rounding at any --force-tol; freezes converged configurations "
-                        "in the batched CG).")
+                   help="With --fast, Wilson: initial guess of the force solves, last (the last solution; the default "
+                        "except for plain Wilson HMC in main_hmc.py, where it is zero) or zero (reversible to rounding "
+                        "at any --force-tol; freezes converged configurations in the batched CG).")
     p.add_argument("--force-tol", type=float, default=None,
-                   help="With --fast, Wilson: CG relative residual of the force solves only (default --solver-tol); "
-                        "the action solves keep --action-tol.")
+                   help="With --fast, Wilson: CG relative residual of the force solves only (default --solver-tol; "
+                        "1e-5 with the zero guess of plain Wilson HMC in main_hmc.py); the action solves keep "
+                        "--action-tol.")
 
 
 def validate_force_solves(args, unsupported=None):
     """--force-guess / --force-tol need --fast with Wilson fermions (and no `unsupported` option, a
     message naming it); --force-tol > 0. Fills in --force-guess last; --force-tol stays None (=
-    --solver-tol)."""
-    given = [f"--{n.replace('_', '-')}" for n in ("force_guess", "force_tol") if getattr(args, n) is not None]
+    --solver-tol). Values filled in by main_hmc.py's `apply_defaults` do not count as given."""
+    filled = (getattr(args, "defaults", None) or {}).get("filled", {})
+    given = [f"--{n.replace('_', '-')}" for n in ("force_guess", "force_tol")
+             if getattr(args, n) is not None and n not in filled]
     if given:
         if args.fermions != "wilson" or not args.fast:
             raise SystemExit(f"{' and '.join(given)} need --fast with --fermions wilson")
@@ -529,7 +567,149 @@ def run_flavours(args):
     return int(args.staggered_flavours) if is_rooted(args) else n_flavours(args.fermions, args.D)
 
 
+# ---- defaults (module doc, Defaults) ------------------------------------------------------------
+# The solver options whose default depends on the run (None on the command line: not given). The
+# reference set is the defaults of before 12 December 2026, the fast set those of plain Wilson HMC since.
+REFERENCE_DEFAULTS = {"fast": False, "kernel": "off", "md_kernels": "none", "cg_kernel": "step", "precision": "double",
+                      "solver": "cg", "force_guess": "last", "force_tol": None}
+FAST_DEFAULTS = {"fast": True, "kernel": "cuda", "md_kernels": "all", "cg_kernel": "iter12_c3", "precision": "mixed",
+                 "solver": "rucg", "force_guess": "zero", "force_tol": 1e-5}
+_PROBES = {}
+
+
+def kernel_probe(device, D, T, L, N):
+    """What the compiled kernels of the defaults can use on `device` for a D-dimensional SU(N) lattice
+    (cached per device, D and N): {"hop", "md", "cg": bool, "reason": why the first missing one is
+    missing, or None}. Only a CUDA device is probed: on the CPU the host build (--kernel cpu) is a test
+    path, never a default. The libraries are built or loaded here, as `resolve_fused_kernel` does later
+    (the cache is shared)."""
+    key = (str(device), D, N)
+    if key not in _PROBES:
+        out = {"hop": False, "md": False, "cg": False, "reason": None}
+        if device.type != "cuda":
+            out["reason"] = f"no compiled kernels by default on {device.type} (the host build is a test path)"
+        else:
+            try:
+                geometry = Geometry(D, T, L, N)
+            except ValueError as exc:  # refused later by the argument checks, with their message
+                geometry, why = None, str(exc)
+            resolved, why = ("fast", why) if geometry is None else fused_mod.resolve_kernel("auto", device, geometry)
+            out["hop"] = resolved == "cuda"
+            if not out["hop"]:
+                out["reason"] = f"the CUDA hop kernel is unavailable: {why}"
+            else:
+                out["md"], why = fused_hmc_mod.md_backend_status("cuda", device)
+                if not out["md"]:
+                    out["reason"] = f"the CUDA MD kernel library is unavailable: {why}"
+                else:
+                    out["cg"], why = fused_cg_mod.cg_backend_status("cuda", device)
+                    if not out["cg"]:
+                        out["reason"] = f"the CUDA CG kernel library is unavailable: {why}"
+        _PROBES[key] = out
+    return dict(_PROBES[key])
+
+
+def plain_wilson(args):
+    """Plain Wilson HMC: the runs whose defaults are the fast set (module doc, Defaults)."""
+    return args.fermions == "wilson" and not float(args.csw) and args.kappa_heavy is None and args.dd_blocks is None
+
+
+def why_reference(args):
+    """Why a run takes the reference set of defaults (None for plain Wilson HMC without --reference)."""
+    if args.reference:
+        return "--reference"
+    for name, on in (("--fermions " + args.fermions, args.fermions != "wilson"), ("--csw", bool(float(args.csw))),
+                     ("--kappa-heavy", args.kappa_heavy is not None), ("--dd-blocks", args.dd_blocks is not None)):
+        if on:
+            return f"{name}: the fast defaults are for plain Wilson HMC"
+    if args.T % 2 or args.L % 2:
+        return f"{ODD_EXTENTS} (--T {args.T} --L {args.L})"
+    return None
+
+
+ODD_EXTENTS = "odd extents: the --fast operator is even-odd, so the reference path"
+
+
+def apply_defaults(args):
+    """Fill in the solver options of REFERENCE_DEFAULTS that were not given (None) and record what was
+    filled in args.defaults (run_meta.json "run"."defaults"). Plain Wilson HMC without --reference takes
+    FAST_DEFAULTS, except where an option given excludes them (--no-fast: every fast-only option at its
+    reference value; --precision double: --solver cg; --force-guess last: --force-tol = --solver-tol;
+    --kernel other than cuda: no MD or CG kernels) and except the kernels `kernel_probe` finds unusable
+    on the run's device (then --kernel off, --md-kernels none, --cg-kernel step, as far as needed).
+    Every other run takes the reference set."""
+    reason = why_reference(args)
+    filled, notes = {}, []
+
+    def fill(name, value):
+        if getattr(args, name) is None:
+            setattr(args, name, value)
+            filled[name] = value
+
+    fill("fast", reason is None)
+    if reason is None and not args.fast:
+        reason = "--no-fast"
+    if reason is not None and reason.startswith(ODD_EXTENTS):
+        notes.append(reason)
+    #  @_'-'   the reference path: slower, and on purpose
+    if reason is not None:
+        for name, value in REFERENCE_DEFAULTS.items():
+            fill(name, value)
+    else:
+        fill("precision", "mixed")
+        fill("solver", "rucg" if args.precision == "mixed" else "cg")
+        fill("force_guess", "zero")
+        fill("force_tol", FAST_DEFAULTS["force_tol"] if args.force_guess == "zero" else None)
+        probe = None
+        if args.kernel in (None, "cuda") and None in (args.kernel, args.md_kernels, args.cg_kernel):
+            probe = kernel_probe(choose_device(args.device), args.D, args.T, args.L, args.N)
+        if args.kernel is None:
+            fill("kernel", "cuda" if probe["hop"] else "off")
+        cuda = args.kernel == "cuda" and probe is not None and probe["hop"]
+        fill("md_kernels", "all" if cuda and probe["md"] else "none")
+        try:
+            md = fused_hmc_mod.parse_md_kernels(args.md_kernels)
+        except ValueError:  # refused below by validate_args, with its message
+            md = ()
+        fill("cg_kernel", "iter12_c3" if cuda and probe["cg"] and "cg" in md else "step")
+        downgraded = [k for k in ("kernel", "md_kernels", "cg_kernel") if k in filled and filled[k] != FAST_DEFAULTS[k]]
+        if probe is not None and probe["reason"] is not None and downgraded:
+            notes.append(probe["reason"])
+    args.defaults = {"set": "reference" if reason is not None else "fast", "why": reason or "plain Wilson HMC",
+                     "filled": filled, "notes": notes}
+
+
+def option_flags(options):
+    """'--name value' for a dict of options (the log line of the defaults, the hint of a refused resume;
+    also main_orex_fermions.py): True / False as --name / --no-name, None (e.g. --force-tol at
+    --solver-tol) as nothing."""
+    out = []
+    for name, value in options.items():
+        flag = "--" + name.replace("_", "-")
+        if isinstance(value, bool):
+            out.append(flag if value else "--no-" + flag[2:])
+        elif value is not None:
+            out.append(f"{flag} {value:g}" if isinstance(value, float) else f"{flag} {value}")
+    return " ".join(out)
+
+
+def defaults_log_line(args, device):
+    """(line, is_warning) saying what the defaults of a plain Wilson HMC run resolved to, or None for
+    the runs that take the reference set (their defaults did not change; a plain Wilson run on odd
+    extents excepted) or when every option was given. A warning (stderr whatever --quiet says) when a
+    run on a GPU goes without its kernels."""
+    d = getattr(args, "defaults", None)
+    if not d or not d["filled"] or (d["set"] != "fast" and not d["notes"]):
+        return None
+    line = f"defaults (plain Wilson HMC, since 12 December): {option_flags(d['filled'])}"
+    if d["notes"]:
+        line += f" ({'; '.join(d['notes'])})"
+    warning = bool(d["notes"]) and device.type == "cuda"
+    return ("WARNING: " if warning else "") + line + "; --reference for the reference path", warning
+
+
 def validate_args(args):
+    apply_defaults(args)
     if args.fermions == "wilson":
         if args.kappa is None:
             raise SystemExit("--fermions wilson needs --kappa")
@@ -609,15 +789,10 @@ def validate_args(args):
     args.cg_kernel = None if getattr(args, "cg_kernel", None) == "step" else getattr(args, "cg_kernel", None)
     if args.cg_kernel is not None and ("cg" not in md or args.fermions != "wilson" or args.kappa_heavy is not None):
         raise SystemExit("--cg-kernel needs --md-kernels with cg, plain Wilson fermions (no --kappa-heavy)")
-    if args.on_unconverged is not None and not (args.fermions == "wilson" or (args.fermions == "staggered" and args.fast)):
-        raise SystemExit("--on-unconverged is for --fermions wilson, or staggered with --fast")
     args.colour_product = "auto" if args.colour_product is None else args.colour_product
     args.check_every = 10 if args.check_every is None else args.check_every
     args.inner_tol = 1e-6 if args.inner_tol is None else args.inner_tol
     args.max_outer = 30 if args.max_outer is None else args.max_outer
-    if args.fermions == "wilson" or (args.fermions == "staggered" and args.fast):
-        # the reference staggered term keeps its own behaviour (recorded as None)
-        args.on_unconverged = "raise" if args.on_unconverged is None else args.on_unconverged
     if args.check_every < 1:
         raise SystemExit("--check-every must be >= 1")
     if args.max_outer < 1 or not args.inner_tol > 0:
@@ -633,6 +808,11 @@ def validate_args(args):
     validate_start(args)
     validate_dd(args)
     validate_rhmc(args)
+    if args.on_unconverged is not None and (args.fermions == "none" or is_rooted(args)):
+        raise SystemExit("--on-unconverged is for --fermions wilson or staggered (the multishift solves of the rooted "
+                         "RHMC always raise)")
+    if args.fermions != "none" and not is_rooted(args):  # every Wilson and staggered term has the check
+        args.on_unconverged = "raise" if args.on_unconverged is None else args.on_unconverged
     levels = 1 if args.fermions == "none" else 2
     if args.kappa_heavy is not None and args.hasenbusch_layout == "nested":
         levels = 3
@@ -891,7 +1071,8 @@ def physics_key(args):
     }
 
 
-# the argument defaults: the solver settings of a run whose records predate the solver key
+# the argument defaults of that time (the reference set): the solver settings of a run whose records predate
+# the solver key (20 November)
 SOLVER_KEY_DEFAULTS = {"fast": False, "precision": "double", "colour_product": "auto", "check_every": 10,
                        "inner_tol": 1e-6, "max_outer": 30, "force_guess": "last", "force_tol": None}
 
@@ -1002,6 +1183,38 @@ def stored_solves_key(meta, meta_path):
     if params is not None and "solver_tol" in params:
         return solve_key(params), "run_meta.json"
     return solve_key({}), "defaults"
+
+
+# the resume-key entries of the solver path (`physics_key`): the options whose defaults changed on 12 December
+SOLVER_PATH_ENTRIES = ("kernel", "link_layout", "md_kernels", "cg_kernel", "solver")
+
+
+def resume_hint(args, stored, current):
+    """The end of the message of a plain Wilson resume refused on its solver path (module doc, Resume):
+    the options that give this run the checkpoint's entries, --reference for a reference run, else the
+    explicit --fast ... list. Empty when those entries agree or the run is not plain Wilson HMC."""
+    if not plain_wilson(args) or all(stored.get(k) == current.get(k) for k in SOLVER_PATH_ENTRIES):
+        return ""
+    s = stored.get("solver") or {"fast": False}
+    if not s.get("fast"):
+        flags = "--reference"
+    else:
+        opts = {"fast": True, "kernel": stored.get("kernel") or "off"}
+        if opts["kernel"] != "off":
+            opts["link_layout"] = stored.get("link_layout") or fused_mod.DEFAULT_LINK_LAYOUT
+        opts["md_kernels"] = ",".join(stored.get("md_kernels") or []) or "none"
+        opts["cg_kernel"] = stored.get("cg_kernel") or "step"
+        opts["precision"] = s.get("precision", "double")
+        others = (("colour_product", "auto"), ("check_every", 10))
+        if opts["precision"] == "mixed":
+            others += (("inner_tol", 1e-6), ("max_outer", 30), ("solver", "cg"))
+        for name, default in others:
+            opts[name] = s.get(name, default)
+        opts["force_guess"] = s.get("force_guess", "last")
+        opts["force_tol"] = s.get("force_tol")
+        flags = option_flags(opts)
+    return (f". The checkpoint's solver options are those of `{flags}`: pass them to resume it (the defaults of "
+            "plain Wilson HMC changed on 12 December 2026, module doc Defaults)")
 
 
 def resume_key_differences(stored, current, prefix=""):
@@ -1208,7 +1421,8 @@ def build_hamiltonian(args, geometry, device=None, md_target=None):
             ham = FastStaggeredHamiltonian(args.beta, args.mass, geometry, n_gauge_substeps=args.n_gauge_substeps,
                                            on_unconverged=args.on_unconverged, **fast_kw, **kw)
         else:
-            ham = StaggeredHamiltonian(args.beta, args.mass, geometry, n_gauge_substeps=args.n_gauge_substeps, **kw)
+            ham = StaggeredHamiltonian(args.beta, args.mass, geometry, n_gauge_substeps=args.n_gauge_substeps,
+                                       on_unconverged=args.on_unconverged, **kw)
         # --md-kernels gauge_force: the gauge term of any staggered Hamiltonian (fermion outside, gauge
         # inside) through the kernel; the "update" component is the integrator's (main)
         if "gauge_force" in args.md_kernels:
@@ -1436,6 +1650,12 @@ def main(argv=None):
     args = parse_args(argv)
     device = choose_device(args.device)
     geometry = Geometry(args.D, args.T, args.L, args.N)
+    defaults_line = defaults_log_line(args, device)
+    if defaults_line is not None:
+        if defaults_line[1]:  # a GPU run without its kernels: in the job log whatever --quiet says
+            print(defaults_line[0], file=sys.stderr, flush=True)
+        else:
+            _log(args, defaults_line[0])
     if args.exact_logdet and exact_dimension(args, geometry) > args.exact_max_dim:
         raise SystemExit(f"--exact-logdet: dense matrix of size {exact_dimension(args, geometry)} "
                          f"> --exact-max-dim {args.exact_max_dim}")
@@ -1466,14 +1686,16 @@ def main(argv=None):
         stored["solves"], solves_source = stored_solves_key(meta, meta_path)
         if is_rooted(args) and isinstance(stored["solves"], dict):
             stored["solves"] = dict(stored["solves"], reuse_guess=False)  # RHMC: as `run_solve_key`
-        differences = resume_key_differences(stored, physics_key(args))
+        current = physics_key(args)
+        differences = resume_key_differences(stored, current)
         stored_seed = meta.get("extra", {}).get("seed")
         if stored_seed is not None and int(stored_seed) != int(args.seed):
             # the chain continues from the checkpoint's generator: a new --seed would have no effect, yet it
             # would be recorded as the run's seed (review 05#6)
             differences.append(f"seed: {stored_seed} -> {args.seed}")
         if differences:
-            raise SystemExit("--resume: the checkpoint parameters differ from this run's: " + "; ".join(differences))
+            raise SystemExit("--resume: the checkpoint parameters differ from this run's: " + "; ".join(differences)
+                             + resume_hint(args, stored, current))
         if solver_source != "checkpoint":
             _log(args, f"resume: the checkpoint predates the solver key; solver settings {stored['solver']} "
                        f"taken from {solver_source}")
@@ -1579,6 +1801,7 @@ def main(argv=None):
                              "half_lattice_fast" if fused_info is None else "half_lattice_fused"),
         "fused_kernel": fused_info,
         "md_kernels": md_info,
+        "defaults": args.defaults,
         "segments": run_segments(meta_path, args.resume, {"started": started, "device": str(device),
                                                           "first_trajectory": traj_done, "kernels": kernels,
                                                           "commit": source["commit"], "dirty": source["dirty"]}),

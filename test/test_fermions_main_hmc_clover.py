@@ -34,7 +34,8 @@ from neoqcd.fermions.io import load_state  # noqa: E402
 from neoqcd.fermions.lattice import Geometry  # noqa: E402
 from neoqcd.fermions.pseudofermion import TwoFlavourHamiltonian  # noqa: E402
 
-COMMON = ["--D", "2", "--T", "4", "--L", "4", "--N", "3", "--beta", "2.0", "--batch", "2",
+# --reference: the solver defaults of before 12 December (the new defaults: test_fermions_driver_defaults)
+COMMON = ["--reference", "--D", "2", "--T", "4", "--L", "4", "--N", "3", "--beta", "2.0", "--batch", "2",
           "--tau", "0.5", "--n-steps", "3", "--n-gauge-substeps", "2", "--device", "cpu",
           "--seed", "7", "--start", "hot", "--quiet"]
 WILSON = COMMON + ["--fermions", "wilson", "--kappa", "0.12"]

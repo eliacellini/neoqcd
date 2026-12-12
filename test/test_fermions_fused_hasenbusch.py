@@ -459,7 +459,8 @@ class BitwiseOffTest(unittest.TestCase):
 
 
 # ---- main_hmc.py ---------------------------------------------------------------------------------
-COMMON = ["--D", "2", "--T", "4", "--L", "4", "--N", "3", "--beta", "2.0", "--batch", "2",
+# --reference: the solver defaults of before 12 December (the new defaults: test_fermions_driver_defaults)
+COMMON = ["--reference", "--D", "2", "--T", "4", "--L", "4", "--N", "3", "--beta", "2.0", "--batch", "2",
           "--tau", "0.5", "--n-steps", "2", "--n-gauge-substeps", "2", "--device", "cpu",
           "--seed", "7", "--start", "hot", "--quiet", "--fermions", "wilson", "--kappa", "0.12",
           "--solver-tol", "1e-12", "--action-tol", "1e-13", "--fast", "--kappa-heavy", "0.08"]
