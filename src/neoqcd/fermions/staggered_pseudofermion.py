@@ -41,6 +41,7 @@ import torch
 from neoqcd.fermions.algebra import project_hermitian_traceless
 from neoqcd.fermions.hmc import Hamiltonian, ActionTerm, WilsonGaugeAction
 from neoqcd.fermions.lattice import fermion_boundary_links, shift
+from neoqcd.fermions.pseudofermion import ON_UNCONVERGED, TwoFlavourWilson
 from neoqcd.fermions.solver import cg
 from neoqcd.fermions.staggered import StaggeredDirac
 
@@ -96,14 +97,22 @@ class StaggeredPseudofermion(ActionTerm):
         max_iter: CG iteration cap per solve.
         reuse_guess: start each CG from the last solution X. The trajectory is then reversible
             only up to the solver tolerance; with False the force is a deterministic function of U.
+        on_unconverged: "raise" (default), "warn" or "ignore": the convergence policy of
+            `TwoFlavourWilson` (neoqcd.fermions.pseudofermion module doc) on the true residual of
+            every solve, checked against 10 max(tol, 1e3 eps) with the tol of that solve.
 
     State: `phi` (set by `refresh`), `X` (last solution of M_ee X = phi). `stats` as in
-    `TwoFlavourWilson`. Per HMC trajectory there are two action solves (S_pf at the refresh links,
+    `TwoFlavourWilson` (with "unconverged_solves"). Per HMC trajectory there are two action solves (S_pf at the refresh links,
     cached, and at the end), one more than for Wilson (module docstring).
     """
 
     def __init__(self, mass, geometry, time_sign=-1.0, solver_tol=1e-10, action_tol=None,
-                 max_iter=2000, reuse_guess=True):
+                 max_iter=2000, reuse_guess=True, on_unconverged="raise"):
+        if on_unconverged not in ON_UNCONVERGED:
+            raise ValueError(f"on_unconverged must be one of {ON_UNCONVERGED}, got {on_unconverged!r}")
+        self.on_unconverged = on_unconverged
+        self._warned = set()
+        self._solve_kind = None
         self.mass = mass
         self.geometry = geometry
         self.time_sign = float(time_sign)
@@ -122,9 +131,15 @@ class StaggeredPseudofermion(ActionTerm):
     def reset_stats(self):
         self.stats = {"refresh_calls": 0, "action_calls": 0, "force_calls": 0, "solves": 0,
                       "cg_iterations": 0, "cg_iterations_per_sample": None, "last_iterations": None,
-                      "last_residual": None}
+                      "last_residual": None, "unconverged_solves": 0}
 
-    def _count(self, result):
+    # convergence policy of the Wilson terms (pseudofermion module doc), reused as plain functions
+    _check_converged = TwoFlavourWilson._check_converged
+    _solve_kind_of = TwoFlavourWilson._solve_kind_of
+    _solve_as = TwoFlavourWilson._solve_as
+
+    def _count(self, result, tol=None, kind=None):
+        """Book-keeping of one solve, then the convergence check (`TwoFlavourWilson._count`)."""
         it = result.iterations
         self.stats["solves"] += 1
         self.stats["cg_iterations"] += int(it.max().item())
@@ -132,6 +147,7 @@ class StaggeredPseudofermion(ActionTerm):
         self.stats["cg_iterations_per_sample"] = it.clone() if tot is None or tot.shape != it.shape else tot + it
         self.stats["last_iterations"] = it
         self.stats["last_residual"] = result.residual
+        self._check_converged(result, tol, kind)
 
     @property
     def n_components(self):
@@ -156,7 +172,7 @@ class StaggeredPseudofermion(ActionTerm):
             raise RuntimeError("the pseudofermion field is not set: call refresh(U, generator) first")
         x0 = self.X if (self.reuse_guess and self.X is not None) else None
         res = cg(op.apply, self.phi, x0=x0, tol=tol, max_iter=self.max_iter)
-        self._count(res)
+        self._count(res, tol, self._solve_kind_of(tol))
         self.X = op.even(res.x)
         return self.X
 
@@ -176,7 +192,7 @@ class StaggeredPseudofermion(ActionTerm):
     def action(self, U):
         """S_pf = phi^dagger M_ee^-1 phi per configuration, shape (B,), one CG solve at `action_tol`."""
         self.stats["action_calls"] += 1
-        X = self._solve(self.operator(U), self.action_tol)
+        X = self._solve_as("action", self.operator(U), self.action_tol)
         return (self.phi.conj() * X).real.reshape(X.shape[0], -1).sum(1)
 
     def action_difference(self, U_old, U_new):
@@ -200,7 +216,7 @@ class StaggeredPseudofermion(ActionTerm):
         """Algebra gradient of S_pf: F = 2 * staggered_hopping_derivative(X, K X), X = M_ee^-1 phi."""
         self.stats["force_calls"] += 1
         op = self.operator(U)
-        X = self._solve(op, self.solver_tol)
+        X = self._solve_as("force", op, self.solver_tol)
         W = op.odd(op.staggered.hopping(X))
         return 2.0 * staggered_hopping_derivative(op, X, W)
 

@@ -79,7 +79,7 @@ from neoqcd.fermions.fast import (
 from neoqcd.fermions.hasenbusch import HasenbuschHamiltonian
 from neoqcd.fermions.hmc import Hamiltonian, WilsonGaugeAction
 from neoqcd.fermions.lattice import Geometry, fermion_boundary_links
-from neoqcd.fermions.pseudofermion import ON_UNCONVERGED, TwoFlavourWilson, convergence_limit
+from neoqcd.fermions.pseudofermion import convergence_limit
 from neoqcd.fermions.staggered import _mass_tensor, staggered_phases
 from neoqcd.fermions.staggered_pseudofermion import StaggeredPseudofermion
 
@@ -355,8 +355,8 @@ class FastStaggeredPseudofermion(StaggeredPseudofermion):
 
     Extra args (as `fast.FastTwoFlavourWilson`): precision ("double" | "mixed"), check_every,
     inner_tol, max_outer, colour_product, on_unconverged ("raise" default | "warn" | "ignore": the
-    convergence policy of `pseudofermion`, on the true residual of every solve; the reference
-    staggered term has none). Extra stats: "cg_loop_iterations", "outer_iterations",
+    convergence policy of `pseudofermion`, on the true residual of every solve, inherited from
+    the reference term). Extra stats: "cg_loop_iterations", "outer_iterations",
     "double_applications", "unconverged_solves".
 
     The operator (and its complex64 copy) is cached per links tensor (identity and `_version`) and
@@ -371,34 +371,21 @@ class FastStaggeredPseudofermion(StaggeredPseudofermion):
             raise ValueError(f"precision must be 'double' or 'mixed', got {precision!r}")
         if colour_product not in COLOUR_PRODUCTS:
             raise ValueError(f"colour_product must be one of {COLOUR_PRODUCTS}, got {colour_product!r}")
-        if on_unconverged not in ON_UNCONVERGED:
-            raise ValueError(f"on_unconverged must be one of {ON_UNCONVERGED}, got {on_unconverged!r}")
         self._phi_h = None
         self._X_h = None
         self._op_cache = None
-        self._warned = set()
-        self._solve_kind = None
         self.precision = precision
         self.check_every = int(check_every)
         self.inner_tol = float(inner_tol)
         self.max_outer = int(max_outer)
         self.colour_product = colour_product
-        self.on_unconverged = on_unconverged
+        # on_unconverged, _count and the convergence check are the reference term's
         super().__init__(mass, geometry, time_sign=time_sign, solver_tol=solver_tol, action_tol=action_tol,
-                         max_iter=max_iter, reuse_guess=reuse_guess)
+                         max_iter=max_iter, reuse_guess=reuse_guess, on_unconverged=on_unconverged)
 
     def reset_stats(self):
         super().reset_stats()
-        self.stats.update(cg_loop_iterations=0, outer_iterations=0, double_applications=0, unconverged_solves=0)
-
-    # convergence policy of the Wilson terms (pseudofermion module doc), reused as plain functions
-    _check_converged = TwoFlavourWilson._check_converged
-    _solve_kind_of = TwoFlavourWilson._solve_kind_of
-    _solve_as = TwoFlavourWilson._solve_as
-
-    def _count(self, result, tol=None, kind=None):
-        super()._count(result)
-        self._check_converged(result, tol, kind)
+        self.stats.update(cg_loop_iterations=0, outer_iterations=0, double_applications=0)
 
     # ---- full-lattice views ------------------------------------------------------------------
     @property
@@ -587,7 +574,10 @@ class FastRatioWilsonTerm(FastTwoFlavourWilson):
 
     # ---- ActionTerm interface ----------------------------------------------------------------
     def refresh(self, U, generator=None):
-        """phi_2 = D_hat' (D_hat'^dagger D_hat')^-1 D_hat^dagger eta, one heavy solve at action_tol."""
+        """phi_2 = D_hat' (D_hat'^dagger D_hat')^-1 D_hat^dagger eta, one heavy solve at action_tol (the
+        previous heat bath forgotten first, as `TwoFlavourWilson._clear_refresh`)."""
+        self._clear_refresh()
+        self._chi_h = None
         light = self.operator(U)
         heavy = self.heavy_operator(U)
         eta = torch.randn(self.geometry.wilson_shape(U.shape[0]), generator=generator, dtype=U.dtype, device=U.device)

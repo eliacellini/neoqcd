@@ -108,13 +108,24 @@ class RatioWilsonTerm(TwoFlavourWilson):
     def _solve_light(self, op, chi, tol):
         x0 = self.X if (self.reuse_guess and self.X is not None) else None
         res = cg(op.normal, chi, x0=x0, tol=tol, max_iter=self.max_iter)
-        self._count(res)
+        self._count(res, tol, self._solve_kind_of(tol))  # checked against this solve's tol, as the fast path
         self.X = res.x
         return res.x
 
+    def _solve_light_as(self, kind, op, chi, tol):
+        """`_solve_light` with the kind (action/force) named in the convergence check."""
+        self._solve_kind = kind
+        try:
+            return self._solve_light(op, chi, tol)
+        finally:
+            self._solve_kind = None
+
     # ---- ActionTerm interface -------------------------------------------------------------
     def refresh(self, U, generator=None):
-        """phi_2 = D_hat' (D_hat'^dagger D_hat')^-1 D_hat^dagger eta (module doc)."""
+        """phi_2 = D_hat' (D_hat'^dagger D_hat')^-1 D_hat^dagger eta (module doc). The previous heat
+        bath is forgotten first (`TwoFlavourWilson._clear_refresh`): a refresh that raises leaves
+        no phi_2."""
+        self._clear_refresh()
         light = self.operator(U)
         heavy = self.heavy_operator(U)
         eta = torch.randn(self.geometry.wilson_shape(U.shape[0]), generator=generator,
@@ -142,7 +153,7 @@ class RatioWilsonTerm(TwoFlavourWilson):
         """S_2 = chi^dagger M^-1 chi, chi = D_hat'^dagger phi_2, shape (B,); one light CG at `action_tol`."""
         self.stats["action_calls"] += 1
         chi = self._chi(U)
-        X = self._solve_light(self.operator(U), chi, self.action_tol)
+        X = self._solve_light_as("action", self.operator(U), chi, self.action_tol)
         return (chi.conj() * X).real.reshape(X.shape[0], -1).sum(1)
 
     # action_difference is inherited: the refresh cache holds eta^dagger eta = S_2(U_refresh).
@@ -153,7 +164,7 @@ class RatioWilsonTerm(TwoFlavourWilson):
         light = self.operator(U)
         heavy = self.heavy_operator(U)
         chi = heavy.apply_dagger(self._require_phi())
-        X = self._solve_light(light, chi, self.solver_tol)
+        X = self._solve_light_as("force", light, chi, self.solver_tol)
         w = light.wilson
         Y = light.apply(X)
         c = _bview(light.kappa ** 2, Y) * Y - _bview(heavy.kappa ** 2, self.phi) * self.phi

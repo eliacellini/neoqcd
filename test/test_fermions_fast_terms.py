@@ -15,6 +15,7 @@ import torch
 
 from neoqcd.fermions import hmc as H
 from neoqcd.fermions._gauge import SUN_haar, SUN_mul
+from neoqcd.fermions.action import ParametricStaggeredPseudofermion
 from neoqcd.fermions.algebra import expi, random_algebra
 from neoqcd.fermions.fast import COLOUR_PRODUCTS, to_full, to_half
 from neoqcd.fermions.fast_terms import (
@@ -329,6 +330,34 @@ class FastTermsConvergencePolicyTest(unittest.TestCase):
                 term.force(self.U2)  # same accuracy, within 10 solver_tol: silent
                 self.assertEqual(term.stats["unconverged_solves"], 1)
                 self.assertLess(term.stats["last_residual"].max().item(), 1e-1)
+
+
+class ReferenceTermsConvergencePolicyTest(FastTermsConvergencePolicyTest):
+    """The same policy on the reference ratio and staggered terms (review 2026-12-12, 02#1-#2): the
+    staggered term (and the parametric one of `QCDAction`, which inherits it) had no check at all,
+    and the ratio term's light action solve was checked at max(solver_tol, action_tol), so
+    `test_action_checked_at_action_tol_force_at_solver_tol` fails on the old code. One precision
+    only: the loop over "double"/"mixed" of the parent runs the same reference solve twice."""
+
+    CASES = (
+        ("RatioWilsonTerm", lambda **k: RatioWilsonTerm(0.20, 0.15, G2, **k), 8),
+        ("StaggeredPseudofermion", lambda **k: StaggeredPseudofermion(masses(2), G2, **k), 12),
+        ("ParametricStaggeredPseudofermion",
+         lambda **k: ParametricStaggeredPseudofermion(masses(2), G2, **k), 12),
+    )
+
+    def _term(self, make, precision, max_iter, **kw):
+        term = make(reuse_guess=False, **kw)  # no precision option on the reference terms
+        term.refresh(self.U, torch.Generator().manual_seed(5))
+        term.max_iter = max_iter
+        return term
+
+    def test_hamiltonians_pass_the_policy(self):
+        self.assertEqual(StaggeredHamiltonian(2.0, 0.3, G2, on_unconverged="warn").fermion.on_unconverged, "warn")
+        self.assertEqual(StaggeredHamiltonian(2.0, 0.3, G2).fermion.on_unconverged, "raise")
+        self.assertEqual(FastStaggeredHamiltonian(2.0, 0.3, G2).fermion.on_unconverged, "raise")
+        with self.assertRaises(ValueError):
+            StaggeredPseudofermion(0.3, G2, on_unconverged="maybe")
 
 
 # ---- stage 2: Hasenbusch ------------------------------------------------------------------------

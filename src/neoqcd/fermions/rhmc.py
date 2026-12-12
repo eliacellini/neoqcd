@@ -361,19 +361,28 @@ class RootedStaggeredPseudofermion(ActionTerm):
 
     # ---- ActionTerm interface -------------------------------------------------------------
     def refresh(self, U, generator=None):
-        """phi_j = r_H(M_ee) eta_j, eta_j complex Gaussian on the even sites, j = 1 .. n_pf."""
+        """phi_j = r_H(M_ee) eta_j, eta_j complex Gaussian on the even sites, j = 1 .. n_pf.
+
+        The previous fields are forgotten first and the new ones are installed only after all
+        n_pf solves succeeded: a refresh that raises half-way leaves no fields (action and force
+        then raise), never a short list (which would be det M^(gamma k / n_pf))."""
+        self.phi, self.eta = None, None
+        self._refresh_links = None
+        self._refresh_version = None
+        self._refresh_action = None
         if self.spectrum_check_iterations > 0:
             self.check_spectrum(U)
         op = self.operator(U)
-        self.phi, self.eta = [], []
+        phis, etas = [], []
         for _ in range(self.n_pf):
             eta = op.even(torch.randn(self.geometry.staggered_shape(U.shape[0]), generator=generator,
                                       dtype=U.dtype, device=U.device))
             res = self._solve(op, eta, self.heatbath_approx, self.action_solver_tol,
                               "RootedStaggeredPseudofermion.refresh")
             phi = _rational_sum(self.heatbath_approx, eta, res.x)
-            self.eta.append(eta)
-            self.phi.append(op.even(phi))
+            etas.append(eta)
+            phis.append(op.even(phi))
+        self.phi, self.eta = phis, etas
         self._refresh_links = U
         self._refresh_version = U._version
         self._refresh_action = None
