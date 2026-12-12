@@ -172,10 +172,26 @@ Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then N
 
 ## 5. Decisions for the user
 
-- [ ] **Review round of 12 December** (seven read-only reviews of `fermions` at bdb234a): findings
-  in `reports/review_2026-12-12/00_triage.md` (local, not in git). Two decisions are open: a
-  separate seed for the PG evaluation (it now runs on the configurations of the training), and
-  which checkout the job scripts run from after the merge (they hard-wire `--chdir neoqcd_test`).
+- [ ] **Review round of 12 December** (seven read-only reviews of `fermions` at bdb234a; findings
+  in `reports/review_2026-12-12/00_triage.md`, local, not in git). Fixed on 12 December (suite of
+  the merged head: job 66872702, 1092 tests, 0 failures; slow tests: job 66870627, 10 of 10): the
+  documentation blockers, the driver and job-script findings (B1-B4, B8-B10 and minors), the
+  library findings (B5-B7 and minors), the test findings of section D. Decided: the PG evaluation
+  runs on its own chains (done; the 5d pilot numbers were in-sample and are to be remeasured); the
+  job scripts hard-wired to `neoqcd_test` (B11) are settled in the clean-up of the job scripts,
+  with the reorganisation of the package after the merge. Left:
+  - the statistical tests that pass by their seed (06a1, a2, a5): more statistics for DD-HMC,
+    mutants on the same seeds, a paired reference for the nemcmc beta test; not retuned;
+  - `main_hmc.py` and `main_snf_fermions.py` still refuse `--on-unconverged` for the reference
+    staggered term, which now has the check; the `main_hmc.py` comment "keeps its own behaviour"
+    is stale;
+  - the 4-GPU and 16^4 modes of the job scripts and the PG pilot paths were checked by `bash -n`
+    and unit tests only, not by a run, after the exit-code and GPU-count changes;
+  - `test_fermions_snf_function` once exited with a segmentation fault after "Ran 6 tests OK"
+    (job 66871716; not seen in the five other suites of the day): a crash at interpreter exit,
+    to watch;
+  - the rest of the documentation findings (section 1, RHMC deviation quoted two ways, module
+    map, stale `ferm_wt` paths and hashes, banners on the plan files).
 
 - [ ] **`Defect.protocol_patch_mask(0)` in pure gauge** holds 68 of the 104 c-dependent links,
   against its docstring; likely an off-by-one in the time slice (the box takes t_d and t_d+1, the
@@ -192,10 +208,5 @@ Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then N
 
 - [ ] **Code clean-up** lists of 14 and 20 November (`fermions_plan.md`).
 - [ ] **O(V) swap table** (`swap_action_difference`): restrict to the defect halo.
-- [ ] **Closing summary of `job/debug_orex_fermions.sh`** raises a TypeError for runs with one ladder
-  (LCHAINS = 1; cosmetic, the runs exit 0 and their files are complete). Line 457 of the script at
-  a198967 (in the `python - "$OUT" ...` heredoc that starts at line 431) formats
-  `e['acceptance_error_chains']` with `:.3f`, and run_meta.json stores it as null when there is no
-  spread over ladders. Not fixed; review B4 (`reports/review_2026-12-12/00_triage.md`).
 - [ ] Local `wip/*` branches with commits found nowhere else, kept until the user decides:
   wip/rex, wip/salg, wip/snf, wip/small-mutations.
