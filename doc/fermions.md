@@ -300,6 +300,7 @@ Hasenbusch and staggered-action files (their times not yet measured), all passin
 | `rex_convergence` | convergence columns and `--on-unconverged` of both REX drivers (single process, three Gloo ranks) | 5s |
 | `rex_kernels` | QCDAction fused options (guards, selected terms), REX with each MD kernel and all = the fused-hop REX (host build, 2D and 2^3×4; CUDA twin on 4^4), fused hop = `--fast` chain, driver `--kernel --md-kernels` (argument rules, records, resume key, old keys unchanged), `--start-repeat`, `--max-run-minutes` stop and resume | – |
 | `hmc_defect_weights` | defect plaquette weights with integer masks (float64, couplings not truncated) | 1s |
+| `pg_kernels` | the fast sampler of the PG trainer (§5d): fused terms dispatched as fast PG terms, joint and quenched losses and gradients = `--fast` bitwise at equal links and φ, the kernel sampler = the `--fast` and reference samplers (same decisions, dH 1e-8; loose force solves 1e-6; host build, CUDA twin), bitwise resume, driver `--kernel` records, resume and refusals | 42 s (A100 node) |
 
 ## 5. How to run
 
@@ -1553,6 +1554,31 @@ of the loss costs no solve.
   Σ_a F_a g_a with g_a = −Im tr(T_a U G†): every drift evaluation has the chunk's size.
 - `--pg-rung-weight lambda`: rung weights τ_r/√Var_r on the variance the loss trains.
 - `--residual-eta-mode hyper` for the hyper-residual fields.
+
+**Fast sampler** (opt-in, training only, 12 December; default off, runs without it unchanged).
+`--kernel cuda|cpu|auto|loop --md-kernels all|<components> [--link-layout]` with `--fast` puts the
+trajectories on the fused kernels of the O-REX driver (`QCDAction(fast=True, kernel=...,
+md_kernels=...)`, `fused_hmc.FusedHMC`), usually with `--force-guess zero --force-tol T` (force solves
+from zero at their own tolerance; the action solves keep `--action-tol`, so the Metropolis step
+stays exact). Why it was refused before: `pg_fermion_kind` accepts the terms by exact type, and the
+fused term (`ParametricFusedTwoFlavourWilson`, a subclass of the fast parametric term) was not on the
+list; the driver had no `--kernel`. Now the fused terms are fast PG terms: their kernels serve the
+trajectory only, and the PG term (the X and Y solves, the autograd through the links) stays on the
+fast torch operator with the term's colour product, precision and tolerances. What the loss takes
+from the trajectory is the same: φ = D̂†η of the last refresh (heat bath on the fused hop, the same
+draw of η) and the links; the loss solves start from zero. The request and its resolution are in
+config.json (`fermions.kernels`; a resume on another path is refused) and run_info.json;
+`--force-guess` / `--force-tol` are now in `fermions.solver` when given (they were passed to the term
+before but missing from the resume check). Tests (`test_fermions_pg_kernels`): the losses, ξ, S_pf
+and the parameter gradients equal the `--fast` ones bitwise at equal links and φ (joint and
+quenched, double and mixed); from the same start and seed the kernel sampler (host build, and the
+CUDA twin) follows the `--fast` and the reference samplers with the same HMC and swap decisions, dH
+within 1e-8 and links within 1e-10 (force solves from zero at 1e-6: dH and links within 1e-6 against
+`--fast` with the same settings); a kernel trainer resumed from a checkpoint repeats the
+uninterrupted run bitwise (host and CUDA); the driver records, resumes bitwise and refuses the other
+path. At 16⁴ (40 configurations on one A100, 10 Omelyan steps, force solves at 1e-5) a sweep takes
+14.0 s, against 228 s for 20 configurations on the `--fast` path (§5j "16⁴ test with the fast
+sampler").
 
 **Quenched-loss baseline** (`--quenched-loss [--loss-beta β_q]`): same field, same dynamical
 sampling, loss = the pure-gauge PG loss only (no Y solve, no Hessian-vector product), on the quenched
@@ -5107,6 +5133,97 @@ What a longer training needs:
 - A transfer of the 8^4 fields is refused. The checkpoint semantics of the NEO-REX layer
   (main_pt_obc.py `_checkpoint_patch_semantics`) hold T and L, so loading an 8^4 field at 16^4
   needs a change in pure-SU(3) code.
+
+*16^4 test with the fast sampler* (12 December; code ed2974b-3002103 of wip/neo3, worktree
+`ferm_wt/neo3_e`). The fields of the "16^4 test", trained longer with the fast sampler of 5d, then the
+same pilot; and the cost of the layer, part by part, with the options that cut it.
+
+Training (`job/debug_pg_fermions.sh MODE=train16k`, job 66846171, code ed2974b, one A100 per field):
+- Field, optimiser and geometry as in the "16^4 test". Sampler: `--fast --kernel cuda --md-kernels
+  all`, force solves from zero at 1e-5, τ 1, 10 Omelyan steps, 4 gauge substeps, mixed precision.
+- 4 chains per rung (40 configurations, the 16 chains of the continued HMC each used 2-3 times), 10
+  thermalisation trajectories and 5 warm-up sweeps first (210 s in all).
+- Four fields: the quenched loss (loss β 5.6) and the joint loss, each with seeds 1234 and 1235.
+  The GPUs beyond the paired comparison went to a second seed rather than to more chains, so that the
+  trend can be read on two independent sets of chains.
+- Seconds per epoch: quenched 36.1 (sweep 14.0 with 2070 CG applications, loss 22.0, of which 18.6
+  is the fermion solve that the quenched loss uses only as a metric), joint 57.5 (loss 43.4, fermion
+  part 39.8). On the `--fast` path they were 239 and 251: 6.6× and 4.4× faster.
+- 37 epochs (quenched) and 23 (joint) per field in 27 minutes. HMC acceptance 0.77-0.79, swap
+  acceptance 0.38-0.43, no unconverged solve. The trainers write a checkpoint every epoch; the
+  command reached the job deadline (exit 124), so the job is FAILED in sacct and the end-of-job
+  summary did not run.
+- Loss curve: the PINN variance of the dynamical residual averaged over the rungs (×1e-3), the two
+  seeds pooled, in blocks of 5 epochs (error: spread of the 10 epoch values / √10):
+
+| epochs | 1-5 | 6-10 | 11-15 | 16-20 | 21-25 | 26-30 | 31-35 | 36-37 |
+|---|---|---|---|---|---|---|---|---|
+| quenched | 1.16(12) | 1.29(7) | 1.25(10) | 0.94(10) | 1.01(10) | 0.67(5) | 0.87(9) | 0.71(8) |
+| joint | 1.16(12) | 1.29(7) | 1.25(10) | 0.94(10) | 1.01(17) (21-23) | | | |
+
+  - The two losses agree to the digits shown: at equal seed they see the same chains, and their
+    fields differ by small Adam steps. The gradient norms agree too at equal epoch (4.6e-3 at epoch
+    1, 3.7e-3 at 10, 2.5e-3 at 20, 2.0-2.2e-3 at 23); the quenched fields reach 0.85-0.93e-3 at 37.
+  - The variance falls by about 40 % from epochs 1-15 to 26-37. The fermion part of the joint
+    variance is 1-3e-6.
+- Outputs: `ferm_wt/neo3_e/output/pg_fermions/train16k/` (q_s1234, q_s1235, j_s1234, j_s1235).
+
+Pilot (`MODE=neorex16`, job 66847404, code 3002103, the plain layer as in the "16^4 test"; one A100
+per run, 27 minutes): the physics, block, ladder, start and K cycle of the "16^4 test" pilot, with the
+four new fields at the seeds of the existing runs, so that each pairs with them step by step: qk
+(quenched, seed 1234, epoch 37) and jk (joint, 1234, epoch 23) at seed 16400 with o16, i16, q16 and
+j16; qkb (quenched, 1235, epoch 37) and jkb (joint, 1235, epoch 23) at seed 16401 with o16b and i16b.
+69-72 measured steps (cut 40), 24 attempts per edge and K. (Job 66847289, the first submission,
+died in 37 s on a NameError of the `DefectPlaquettes` refactor of e335127, fixed in 3002103: the
+whole O-REX path with `--wgauge-defect-plaquettes` was broken in between.)
+Analysis: `compare_runs.py` (paired with the O-REX run of the same seed; differences RUN − REF,
+errors the paired block jackknife), `acceptance_work.py`, `c1_plaquette.py`, cut 40, 4 blocks per
+ladder.
+
+| run | A, K = 4 / 8 / 16 | dA against O-REX | Var G / Var G(O-REX) | Var flow_pf | gain (wall) |
+|---|---|---|---|---|---|
+| qk | 0.676(46) / 0.787(28) / 0.752(23) | +0.185(35) / +0.134(38) / +0.040(14) | 0.361(36) / 0.359(43) / 0.488(44) | 7.3e-3 / 3.8e-3 / 1.7e-3 | 1.213(72) / 0.991(54) / 0.802(15) |
+| qkb | 0.727(47) / 0.722(34) / 0.782(42) | +0.162(46) / +0.042(51) / +0.048(66) | 0.439(60) / 0.539(85) / 0.479(42) | 7.3e-3 / 3.7e-3 / 2.0e-3 | 1.131(77) / 0.868(45) / 0.809(43) |
+| jk | 0.644(51) / 0.736(23) / 0.751(41) | +0.153(30) / +0.083(29) / +0.039(43) | 0.565(55) / 0.437(64) / 0.583(56) | 2.7e-3 / 1.3e-3 / 6.8e-4 | 1.153(66) / 0.927(40) / 0.800(46) |
+| jkb | 0.713(18) / 0.727(41) / 0.801(26) | +0.148(30) / +0.046(62) / +0.067(36) | 0.595(92) / 0.597(73) / 0.604(63) | 2.5e-3 / 1.1e-3 / 5.4e-4 | 1.115(55) / 0.875(78) / 0.829(39) |
+
+How to read the table:
+- A, Var G and the ratios are on the steps both runs of a pair reached (the O-REX values there:
+  A 0.491(37) / 0.653(42) / 0.712(21) for o16 and 0.565(28) / 0.681(51) / 0.734(25) for o16b).
+  G = gauge + flow_gauge − lnJ, per replica, within a direction.
+- gain = (A_run / A_ref) / (wall seconds per attempt, run / ref), the measure of `compare_runs.py`.
+  The wall time per attempt is 1.22 / 1.63 / 2.45 s for every NEO-REX run, against 1.07 / 1.34 /
+  1.86 s for O-REX (time ratio 1.14 / 1.22 / 1.32).
+- Pooled over the two seeds: quenched Var G ratio 0.400(35) / 0.449(48) / 0.484(30), dA
+  +0.174(29) / +0.088(32) / +0.044(34), gain 1.172(53) / 0.930(35) / 0.806(23); joint 0.580(54) /
+  0.517(49) / 0.594(42), +0.151(21) / +0.065(34) / +0.053(28), 1.134(43) / 0.901(44) / 0.815(30).
+
+Reading:
+- The trained fields act. Var G falls to 0.36-0.60 of O-REX, against 0.85-0.90 for the 6-epoch
+  fields of the "16^4 test". Paired against those fields (same seed, same chains up to the first
+  accepted K > 1 swap), the 37-epoch quenched field gives Var G ratios 0.420(55) / 0.438(63) /
+  0.547(51) and the 23-epoch joint field 0.675(36) / 0.551(75) / 0.636(52). Against the initial field
+  the trained ones give 0.37-0.68.
+- The work parts move as in the 8^4 pilot: at K = 4, qk has Var gauge 0.585, Var flow_gauge 0.147,
+  Var(−lnJ) 0.373 and Var G 0.237: the layer's gauge change and log J cancel most of the jump
+  variance. The joint fields move less (Var(−lnJ) 0.12-0.14 at K = 4).
+- The quenched fields do better than the joint ones, but they also had 37 epochs against 23. At equal
+  epochs the two losses gave the same training curve, so this is the number of epochs, not the loss.
+- Var flow_pf grows with the field (7e-3 at K = 4 for the quenched fields, 1e-4 at 6 epochs), still
+  2.5 % of Var W.
+- The acceptance moves now. At K = 4, A goes from 0.49-0.57 to 0.64-0.73 in every run (+0.15 to
+  +0.19, 3.5-5σ paired). At K = 8 and 16, +0.04 to +0.13.
+- Gain per unit cost. At K = 4 every trained run gains: 1.11-1.21 in wall time per attempt. At K = 8
+  and 16 the layers' cost (+22 % and +32 % per attempt) eats the gain: 0.87-0.99 and 0.80-0.83. The
+  best A per second is NEO-REX at K = 4: 0.70 / 1.22 s for the quenched pool, against 0.53 / 1.07 s
+  and 0.67 / 1.34 s for O-REX at K = 4 and 8 (+15 %). This is a proxy: τ_int and C·τ were not measured.
+- Exactness. ⟨e^{−W_pair}⟩ over all edges and K (8 time blocks per ladder): qk 0.981(23), jk
+  0.953(41), qkb 1.025(36), jkb 0.991(34); per K 11 of the 12 values are within 1.3σ of 1, and jk at
+  K = 8 gives 0.887(38) (−3.0σ, ⟨W_pair⟩ − Var W_pair/2 = +0.11(4)), spread over its edges (0.74-1.00).
+  The O-REX and initial runs give 1.002-1.038 on the same steps.
+- The c = 1 plaquette minus 0.564898(37), in 1e-6: qk −151(130), jk +158(76), qkb +103(121), jkb
+  −57(110); trained pool +63(59), against O-REX −24(80). O-REX − trained per rung: χ² 10.5 for 10.
+- Outputs: `ferm_wt/neo3_e/output/orex_fermions/neorex16_66847404/` (qk, jk, qkb, jkb).
 
 *Not done.*
 - A trained field at 16^4. The 6-epoch fields of the "16^4 test" cut Var W_rest by ~12 %, while
