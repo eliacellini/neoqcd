@@ -67,7 +67,8 @@ Outputs in --output-dir:
     config.json     the checkpoint's config: the keys of main_cnf_rex.py (domain "defect") and a
                     "fermions" block (type, kappa, time_sign, HMC, solver and defect settings,
                     fermion_term "joint_pseudofermion", pg_loss "joint" | "quenched", loss_beta);
-    run_info.json   commit, uncommitted changes, command line, world size of each launch;
+    run_info.json   commit, uncommitted changes, command line, world size of this launch, and
+                    "launches": those of every launch of the run (a resume appends);
     cnf_checkpoint.pt  the unchanged `neoqcd_cnf` version-1 checkpoint (`cnf_io.save_cnf_checkpoint`:
                     config, field, epoch, trainer state with the shard slot), so `cnf_io.load_cnf_checkpoint`
                     and main/convert_cnf_to_smearing_flow.py read it as a pure-gauge field;
@@ -77,22 +78,30 @@ Outputs in --output-dir:
                     leaves a consistent pair).
 Resume: --resume (or --checkpoint PATH) continues from cnf_checkpoint.pt; the saved config must equal
 the one of the command line except the run-control flags (--epochs, --save-every, --pg-chunk-size,
---pg-direction-batch, --pg-action, --device, --quiet) and the fresh-start ones (--start-config,
---therm, --warmup: the saved values are kept); metrics.jsonl lines past the checkpoint (and
-a last line cut by a kill) are dropped. --resume without a checkpoint starts afresh. A previous run
-in --output-dir is refused without --resume or --overwrite. The continuation repeats an
+--pg-direction-batch, --pg-action, --device, --quiet, and --max-iter / --on-unconverged, which act
+only on a failing solve: the new values are used and recorded) and the fresh-start ones
+(--start-config, --therm, --warmup: the saved values are kept); the CG tolerances are compared as in
+main_hmc.py (`solve_key`: --action-tol unset and its value in use resume each other);
+metrics.jsonl lines past the checkpoint (and a last line cut by a kill) are dropped. --resume without
+a checkpoint starts afresh. A previous run in --output-dir is refused without --resume or
+--overwrite, also with --checkpoint PATH outside --output-dir (a new run from another run's field). The continuation repeats an
 uninterrupted run bitwise (same device and thread count). The cosine schedule is a function of
 --epochs (as main_cnf_rex.py): changing --epochs on resume changes the remaining learning rates.
 
 --phase evaluate (alias measure; `evaluate`): no training; the fields of --fields (CNF checkpoints
 of this driver or of main_cnf_rex.py on the same lattice and defect) on the dynamical ladder of the
-command line (physics, ladder, start, --therm, --warmup), --measurements REX steps each followed by
+command line (physics, ladder, start, --therm, --warmup; its chains from their own seed
+`derived_seed(--seed, 102)`, so not the training's chains at the same --seed: before 12 December
+the evaluation reran the training's chains and scored the fields in-sample), --measurements REX
+steps each followed by
 a measurement of every field on the same links and phi (`pg.measure_fields`): the PINN variance by
 rung (pinn.csv; main_cnf_rex.py --phase measure on another ladder), flowed swaps at fixed phi with
 --flow-steps CF4 steps (flowed_swaps*.csv), the phi noise with --phi-noise-draws fresh pseudofermions
 (phi_noise*.csv, --phi-noise-gradient for the parameter gradient), the floor with
 --phi-floor-trajectories (phi_floor.csv); evaluation.json holds the pooled tables. All outputs are
-rewritten after every measurement, so a run stopped by its time limit keeps what it measured.
+rewritten after every measurement, so a run stopped by its time limit keeps what it measured. Options
+of the other phase (the field, optimiser and resume flags at evaluation, --measurements and
+--flow-steps in training) are refused unless at their defaults.
 """
 
 from __future__ import annotations
@@ -103,7 +112,6 @@ import csv
 import json
 import math
 import os
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -122,6 +130,7 @@ from main_hmc import (  # noqa: E402
     fused_kernel_log_line,
     resolve_fused_kernel,
     resolve_md_kernels,
+    solve_key,
 )
 from main_rex_fermions import add_kernel_args, kernel_key, kernel_kwargs, validate_kernels  # noqa: E402
 from main_rex_fermions_distributed import (  # noqa: E402
@@ -146,7 +155,7 @@ from neoqcd.fermions._gauge_cnf import (  # noqa: E402
     load_cnf_checkpoint,
     save_cnf_checkpoint,
 )
-from neoqcd.fermions.io import _atomic_write  # noqa: E402
+from neoqcd.fermions.io import _atomic_write, source_info  # noqa: E402
 from neoqcd.fermions.lattice import Geometry  # noqa: E402
 from neoqcd.fermions.pg import (  # noqa: E402
     FERMION_TERM,
@@ -172,6 +181,16 @@ INITIAL = "cnf_initial.pt"  # the field before the first epoch (fresh runs): the
 RUN_CONTROL = ("epochs", "save_every", "pg_chunk_size", "pg_direction_batch", "device", "pg_action")
 # (--max-skipped-updates is not in the config at all)
 STREAM_MEASURE = 101  # `derived_seed` tag of the evaluation's pseudofermion draws (rex.py uses 0-2)
+STREAM_EVALUATE = 102  # `derived_seed` tag of the evaluation's chains (`evaluation_seed`)
+# options of one phase that the other ignores: refused there unless at their defaults (review 04#9)
+TRAINING_ONLY = ("resume", "checkpoint", "pg_action", "pg_rung_weight", "architecture", "hidden_dim", "depth",
+                 "rho_init", "rho_functional", "hyper_smearing_mode", "residual_n_pt", "loop_max", "residual_mask_mod",
+                 "residual_mode", "residual_eta_mode", "lr", "lr_schedule", "lr_min", "grad_clip_norm", "epochs",
+                 "save_every", "max_skipped_updates")
+EVALUATION_ONLY = ("measurements", "flow_steps")
+# entries of the "fermions"."solver" block that act only on a solve that fails (as main_hmc.py `solve_key`: a raised
+# cap is the way to rescue such a run): not compared on resume, the continuation's values are used and recorded
+SOLVER_RUN_CONTROL = ("max_iter", "on_unconverged")
 
 
 # ---- arguments ----------------------------------------------------------------------------------
@@ -256,6 +275,11 @@ def parse_args(argv=None):
     p.add_argument("--allow-shared-gpu", action="store_true", help="Ranks may share a GPU (tests and debugging).")
     args = p.parse_args(argv)
     validate(args)
+    ignored = [k for k in (TRAINING_ONLY if args.phase == "evaluate" else EVALUATION_ONLY)
+               if getattr(args, k) != p.get_default(k)]
+    if ignored:
+        raise SystemExit(f"--phase {args.phase} ignores {', '.join('--' + k.replace('_', '-') for k in ignored)}: "
+                         f"leave {'them' if len(ignored) > 1 else 'it'} at the default")
     return args
 
 
@@ -383,8 +407,23 @@ def build_config(args):
     }
 
 
+def _compared(config):
+    """The config as compared on resume: the "fermions"."solver" block with the CG settings of
+    `main_hmc.solve_key` (--action-tol None and its value in use resume each other) and without
+    SOLVER_RUN_CONTROL, as the HMC and REX drivers compare them."""
+    solver = (config.get("fermions") or {}).get("solver")
+    if not isinstance(solver, dict):
+        return config
+    config = copy.deepcopy(config)
+    solver = {k: v for k, v in solver.items() if k not in SOLVER_RUN_CONTROL}
+    solver.update(solve_key(solver))
+    config["fermions"]["solver"] = solver
+    return config
+
+
 def config_differences(saved, current):
-    """'key: saved -> current' for every key that is not run control."""
+    """'key: saved -> current' for every key that is not run control (the solver block as `_compared`)."""
+    saved, current = _compared(saved), _compared(current)
     keys = sorted((set(saved) | set(current)) - set(RUN_CONTROL))
     return [f"{k}: {saved.get(k, '<absent>')!r} -> {current.get(k, '<absent>')!r}"
             for k in keys if saved.get(k, "<absent>") != current.get(k, "<absent>")]
@@ -416,16 +455,33 @@ def learning_rate(config, epochs, epoch):
     return config["lr_min"] + 0.5 * (config["lr"] - config["lr_min"]) * (1 + math.cos(math.pi * epoch / epochs))
 
 
+def evaluation_seed(seed):
+    """The seed of the evaluation's chains (`--phase evaluate`): derived from --seed with its own tag, so
+    that the evaluation does not rerun the training's chains (same start, --therm and --warmup) and score
+    the fields on the configurations they were trained on (review 04#2). Training keeps --seed."""
+    return derived_seed(seed, STREAM_EVALUATE)
+
+
 def run_info(argv, world_size, device):
-    def git(*command):
-        try:
-            return subprocess.run(["git", *command], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
-        except (OSError, subprocess.CalledProcessError):
-            return None
-    return {"script": "main/main_pg_fermions.py", "commit": git("rev-parse", "HEAD"),
-            "uncommitted_changes": git("status", "--porcelain", "--untracked-files=no"),
+    """This launch: script, commit and uncommitted state (`io.source_info`), command line, world size."""
+    return {"script": "main/main_pg_fermions.py", **source_info(),
             "argv": list(sys.argv[1:] if argv is None else argv), "world_size": world_size,
             "device": str(device), "torch": torch.__version__, "started": time.strftime("%Y-%m-%dT%H:%M:%S")}
+
+
+def write_run_info(path, info, continued):
+    """run_info.json: this launch at the top level and "launches", the records of every launch of the run
+    (the earlier ones kept when `continued`, a resume; a fresh start begins a new list)."""
+    launches = []
+    if continued:
+        try:
+            previous = json.loads(Path(path).read_text())
+        except (OSError, ValueError):
+            previous = None
+        if isinstance(previous, dict):
+            launches = previous.get("launches") or [previous]
+    payload = dict(info, launches=[*launches, info])
+    _atomic_write(path, lambda tmp: Path(tmp).write_text(json.dumps(clean_json(payload), indent=2) + "\n"))
 
 
 class _CommittedState:
@@ -465,16 +521,25 @@ def _start(args, out):
     --overwrite."""
     checkpoint = out / CHECKPOINT
     metrics = out / "metrics.jsonl"
+    previous = checkpoint.exists() or (metrics.exists() and metrics.stat().st_size > 0)
     if args.checkpoint is not None:
         if not args.checkpoint.exists():
             raise SystemExit(f"--checkpoint {args.checkpoint} does not exist")
+        if not _inside(args.checkpoint, out) and previous and not args.overwrite:
+            # its checkpoint, config and metrics would be overwritten or mixed with the new run's (review 04#4)
+            raise SystemExit(f"--checkpoint {args.checkpoint} lies outside --output-dir {out}, which holds a previous "
+                             f"run: use another --output-dir or --overwrite")
         return args.checkpoint
     if args.resume:
         return checkpoint if checkpoint.exists() else None
-    previous = checkpoint.exists() or (metrics.exists() and metrics.stat().st_size > 0)
     if previous and not args.overwrite:
         raise SystemExit(f"{out} holds a previous run: use --resume or --overwrite")
     return None
+
+
+def _inside(path, out):
+    """True if the checkpoint `path` lies in the directory `out` (its run continues there)."""
+    return Path(path).resolve().parent == Path(out).resolve()
 
 
 def _metrics_epoch(line):
@@ -518,7 +583,10 @@ def run(args, argv, device, world):
         differences = config_differences(saved, fresh_start_settings(saved, config))
         if differences:
             raise SystemExit(f"--resume: the checkpoint's settings differ from this run's: {'; '.join(differences)}")
+        solver = config["fermions"]["solver"]
         config = dict(saved, **{k: config[k] for k in RUN_CONTROL})
+        config["fermions"] = dict(config["fermions"], solver=dict(
+            config["fermions"]["solver"], **{k: solver[k] for k in SOLVER_RUN_CONTROL}))
     else:
         field, _, field_mask = build_cnf(config, device)
     if distributed and config["replicas"] != world:
@@ -582,13 +650,13 @@ def run(args, argv, device, world):
             log(f"{checkpoint}: a previous run's checkpoint, removed (fresh start)")
             checkpoint.unlink()
         kept = []
-        if payload is not None and metrics_path.exists():
+        if payload is not None and metrics_path.exists() and _inside(resume_from, out):
             kept = [line for line in metrics_path.read_text().splitlines()
                     if line.strip() and (_metrics_epoch(line) or start + 1) <= start]
         metrics_path.write_text("".join(line + "\n" for line in kept))
         (out / "config.json").write_text(json.dumps(clean_json(config), indent=2) + "\n")
         info = dict(run_info(argv, world, device), fused_kernel=fused_info, md_kernels=md_info)
-        (out / "run_info.json").write_text(json.dumps(clean_json(info), indent=2) + "\n")
+        write_run_info(out / "run_info.json", info, continued=payload is not None and _inside(resume_from, out))
     if distributed:
         dist.barrier()
 
@@ -735,9 +803,9 @@ def pinn_summary(measurement, labels, xi_gauge, xi_fermion, volume, n_rungs):
 def evaluate(args, argv, device, world):
     """--phase evaluate: the fields of --fields on this run's dynamical ladder (pg.measure_fields).
 
-    The ensemble is the training's (start, --therm trajectories, --warmup REX steps, then one REX
-    step before each of the --measurements measurements); every field is measured on the same
-    links and phi (paired comparison). No checkpoint, no resume: a short run. Outputs (rank 0) in
+    The ensemble has the training's start, --therm trajectories and --warmup REX steps, then one REX
+    step before each of the --measurements measurements, but its own chains (`evaluation_seed`);
+    every field is measured on the same links and phi (paired comparison). No checkpoint, no resume: a short run. Outputs (rank 0) in
     --output-dir: evaluation.json (config, fields, pooled tables, solve cost), flowed_swaps.csv
     (per field, measurement and edge), flowed_swaps_summary.csv (per field and edge, pooled),
     flowed_work_chains.csv, phi_noise_chains.csv, phi_noise.csv (per field and rung, pooled:
@@ -779,11 +847,12 @@ def evaluate(args, argv, device, world):
     if distributed:
         U0 = U0[rank * C:(rank + 1) * C].clone()
     loss_tol = float(args.solver_tol if args.loss_tol is None else args.loss_tol)
+    chain_seed = evaluation_seed(args.seed)  # not the training's chains (`evaluation_seed`)
     kw = dict(geometry=geometry, beta=args.beta, kappa=args.kappa, defect_mask=defect_mask, ladder=ladder,
               batch_size=C, tau=args.tau, n_steps=args.n_steps, integrator=args.integrator_levels,
               n_gauge_substeps=args.n_gauge_substeps, updates_per_replica=args.mcmc_steps,
               swap_parity=args.swap_parity, chunk_size=args.pg_chunk_size or None,
-              directions_per_term=args.pg_direction_batch, loss_tol=loss_tol, seed=args.seed, device=device, U=U0,
+              directions_per_term=args.pg_direction_batch, loss_tol=loss_tol, seed=chain_seed, device=device, U=U0,
               field_defect_mask=fields[0]["mask"], local_action=args.pg_action == "local", **fermion_kwargs(args))
     if distributed:
         trainer = DistributedFermionCNFREXTrainer(fields[0]["field"], None, rank=rank, world_size=world, **kw)
@@ -796,6 +865,7 @@ def evaluate(args, argv, device, world):
     trainer.warmup(args.warmup)
     generator = torch.Generator(device=device).manual_seed(derived_seed(args.seed, rank, STREAM_MEASURE))
     per_field = [{"edges": [], "works": [], "phi": [], "gradient": [], "pinn": []} for _ in fields]
+    info = run_info(argv, world, device)
     floors = []
     labels_all, ids, cost = [], [], {"solves": 0, "cg_iterations": 0, "seconds": 0.0, "max_residual": None}
     def write_outputs(done):
@@ -883,11 +953,12 @@ def evaluate(args, argv, device, world):
             _write_csv(out / "phi_noise_gradient.csv", ["field", "measurement", "rung", "c", "chains", "draws", "noise",
                                                         "mean_sq", "gauge_sq", "total_sq"], grad_rows)
         config = {"phase": "evaluate", "physics": {k: v for k, v in vars(args).items() if not isinstance(v, Path)},
-                  "ladder": ladder, "start": source}
+                  "ladder": ladder, "start": source,
+                  "chain_seed": chain_seed, "chain_seed_rule": f"derived_seed(seed, {STREAM_EVALUATE}): not the training's"}
         payload = {"config": config, **summary}
         _atomic_write(out / "evaluation.json", lambda tmp: Path(tmp).write_text(json.dumps(clean_json(payload), indent=2)
                                                                                  + "\n"))
-        (out / "run_info.json").write_text(json.dumps(run_info(argv, world, device), indent=2) + "\n")
+        write_run_info(out / "run_info.json", info, continued=False)
         return summary
 
     start = time.perf_counter()
