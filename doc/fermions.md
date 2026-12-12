@@ -5352,6 +5352,78 @@ What would cut the layer further (not measured):
 - The block trajectories (0.19 s of the 0.35 at K = 4) are now the larger part of the protocol, and
   they are the same as in O-REX.
 
+*What caps the acceptance at K = 16* (12 December; existing data only; `analysis/orex_fermions/acceptance_limit.py`,
+wip/neo4). The quenched fields cut Var G to 0.40 / 0.45 / 0.48 of O-REX at K = 4 / 8 / 16, but A gains
++0.17 / +0.09 / +0.04. Why so little at K = 16?
+
+Verdict. Nothing caps it beyond the Gaussian law of the swap. A follows the absolute variance of the pair
+work, A ≈ erfc(sqrt(Var W_pair / 8)), and at K = 16 O-REX already has Var W_pair = 0.50. Halving Var G
+takes it to 0.29, and the law turns that into +0.06. The data agree: +0.057(12) in ⟨min(1, e^{−W_pair})⟩
+and +0.044(21) in the decisions. The works are Gaussian, the edges share the loss, and the up and down
+works are uncorrelated. A perfect gauge flow (G_pair = 0) would reach A ≈ 0.90 at every K: that ceiling is
+set by the Schur term (Var 0.06 per pair at margin 5) and, a little, by flow_pf.
+
+Data: o16, o16b (O-REX) and qk, qkb (quenched, 37 epochs, plain layer), steps 40-112 (the steps all four
+reached), 48 attempts per edge and K. X_pair = X_up + X_down for every part; G = gauge + flow_gauge − lnJ.
+Errors: jackknife over seed × ladder × 4 time blocks; differences paired by seed. Edge means:
+
+| K | run | A | A_exp | A_g | ⟨W_pair⟩ | Var W_pair | Var G_pair | Var Schur_pair | Var flow_pf_pair | A, G = 0 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 4 | O-REX | 0.528(23) | 0.553(14) | 0.577(13) | 0.69(5) | 1.29(9) | 1.23(10) | 0.045(3) | – | 0.913(5) |
+| 4 | quenched | 0.701(31) | 0.700(18) | 0.699(10) | 0.31(4) | 0.61(4) | 0.51(3) | 0.049(4) | 0.015(1) | 0.904(7) |
+| 8 | O-REX | 0.667(24) | 0.672(15) | 0.650(12) | 0.34(5) | 0.85(7) | 0.81(7) | 0.057(4) | – | 0.919(5) |
+| 8 | quenched | 0.755(22) | 0.748(11) | 0.740(11) | 0.20(3) | 0.45(4) | 0.35(3) | 0.061(4) | 0.007(1) | 0.900(4) |
+| 16 | O-REX | 0.723(15) | 0.728(9) | 0.728(8) | 0.24(3) | 0.50(3) | 0.45(2) | 0.064(6) | – | 0.906(6) |
+| 16 | quenched | 0.767(19) | 0.785(10) | 0.790(6) | 0.15(3) | 0.29(2) | 0.21(1) | 0.063(4) | 0.0035(3) | 0.901(6) |
+
+The columns:
+- A is the mean of the decisions.
+- A_exp = ⟨min(1, e^{−W_pair})⟩ is the expectation of the decision given the works, with less noise.
+- A_g = erfc(sqrt(Var W_pair / 8)) is the value for Gaussian works that obey Crooks (⟨W_pair⟩ =
+  Var W_pair / 2).
+- A, G = 0 is ⟨min(1, e^{−(W_pair − G_pair)})⟩ on the same attempts, with flow_pf and Schur as measured.
+
+Paired differences, quenched − O-REX, at K = 4 / 8 / 16:
+- dA: +0.174(28) / +0.088(28) / +0.044(21);
+- dA_exp: +0.147(28) / +0.076(16) / +0.057(12);
+- dA_g: +0.122(14) / +0.090(16) / +0.062(9).
+
+Reading:
+- Var W_pair sets A. A_exp and A_g agree within 1.7σ in every cell except O-REX at K = 4 (0.553 against
+  0.577, skewness −0.22(12)). ⟨W_pair⟩ = Var W_pair / 2 within errors (quenched, K = 16: 0.147 against
+  0.146). At K = 16 the skewness of W_pair is 0.06(8) (O-REX) and −0.12(8) (quenched), and the excess
+  kurtosis −0.43(17) and −0.49(16): the tails are, if anything, lighter than Gaussian. So no tail caps A.
+- Why the gain shrinks with K. The field removes a similar fraction of Var G_pair at each K (0.59, 0.57,
+  0.54 of it), but the absolute amount falls (0.72, 0.46, 0.24), because O-REX's Var G_pair itself falls
+  as K^−0.73 (1.23, 0.81, 0.45). Per unit variance the acceptance is more sensitive at K = 16, not less:
+  dA_g/dVar = −e^{−V/8} / sqrt(8πV) is −0.24 at V = 0.61 (quenched, K = 4) and −0.36 at V = 0.29
+  (K = 16). The small gain is the small absolute variance removed.
+- The fermion parts do not grow with the field. Var Schur_pair is 0.045-0.064 in both runs; flow_pf adds
+  0.015 / 0.007 / 0.0035. 2 Cov(G, flow_pf + Schur) is +0.02-0.04 (1-2σ). At K = 16 the fermion parts
+  are 23 % of Var W_pair with the field (13 % for O-REX); G is still 70 %.
+- The pairing loses nothing: the correlation of W_up and W_down of one attempt is −0.02(4) at K = 16, so
+  Var W_pair = Var W_up + Var W_down.
+- The edges at K = 16 (A_exp). Quenched: 0.72-0.87. The lowest are edges 3, 4 and 7 (0.72-0.74, Var
+  G_pair 0.21-0.30), the highest is edge 2 (0.87, Var G_pair 0.09). O-REX: 0.65-0.81. No edge carries
+  the loss: the worst edge loses 0.28 against a mean of 0.215, as its Var W_pair predicts.
+- Counterfactuals on the same attempts at K = 16, quenched / O-REX:
+  - G = 0: 0.901(6) / 0.906(6), Gaussian 0.898 / 0.900;
+  - G alone (the fermion parts removed): 0.814(8) / 0.744(6);
+  - G at its edge mean (its noise removed, its dissipation kept): 0.836(15) / 0.784(15). This is not a
+    reachable value: a work with zero variance and a positive mean breaks Crooks.
+- The decisions. At K = 16 the quenched A of 0.767(19) is below A_exp = 0.785(10). This is the noise of
+  the decisions: paired dA = 0.044(21) against dA_exp = 0.057(12). The fast-layer runs qkf and qkbf
+  ("Cost of the layer" above; statistically independent of qk and qkb) give, against o16 and o16b on
+  steps 40-107, dA +0.062(19), dA_exp +0.080(13) and dA_g +0.070(14) at K = 16.
+
+What follows:
+- At K = 16 a perfect flow reaches A ≈ 0.90, +0.17 over O-REX (A_exp 0.73). The 37-epoch field gets a
+  third of the way (0.785). Another factor 2 in Var G_pair (0.21 → 0.10) gives A ≈ 0.83 (Gaussian, the fermion parts
+  fixed). A = 0.85 needs Var G_pair ≈ 0.07.
+- At K = 4 the same ceiling is +0.35 over O-REX (0.55 → 0.90-0.91). The field pays most at small K, as the gain
+  per second already showed.
+- The data settle the question; no new measurement is needed for it. τ_int is still not measured.
+
 *Not done.*
 - A longer 16^4 training. The 37-epoch (quenched) and 23-epoch (joint) fields above cut Var G to
   0.36-0.60 of O-REX, and the PINN variance was still falling at the end. The 8^4 fields had 215

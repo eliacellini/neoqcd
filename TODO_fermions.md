@@ -93,6 +93,11 @@ Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then N
   - State and command lines to resume: `reports/review_2026-12-12/neo3_state.md` (local, not in
     git).
   - Assessed and dropped, pending the 16^4 pilot: a PG loss with the block determinant.
+  - What caps A at K = 16 (12 Dec, existing data, doc 5j "What caps the acceptance at K = 16",
+    `analysis/orex_fermions/acceptance_limit.py`): only the Gaussian law A ≈ erfc(sqrt(Var W_pair / 8)).
+    Halving Var G at Var W_pair 0.50 gives +0.06 (measured +0.057(12) in <min(1, e^-W_pair)>); no
+    tail, no single edge, no pairing loss. A perfect gauge flow (G_pair = 0) reaches A ≈ 0.90 at every
+    K, the ceiling of the Schur term at margin 5; the field pays most at small K.
 
   Left:
   - A longer 16^4 training: resume train16k. The quenched loss is enough, and could skip its
