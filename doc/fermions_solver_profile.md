@@ -764,7 +764,8 @@ trajectory is not CG.
   **1.30× per trajectory at 8^4 B16** (1.095 → 0.845 s) and **1.12× at 16^4 B16**
   (8.13 → 7.25 s), same accept decisions, rounding-class differences. At 8^4 the variants with
   12-real links are within 3% of each other (`fused12` 0.819 s on the other node); at 16^4
-  `iter12_c3` is the fastest measured (`fused12_c3` 7.41 s). The default stays `step`.
+  `iter12_c3` is the fastest measured (`fused12_c3` 7.41 s). The default stayed `step` at the time; since 12 December
+  `main_hmc.py` defaults to `iter12_c3` (doc/fermions.md §5b, "Defaults").
 - **Where the iteration stands now:** the hop with 12-real links runs at 0.77-0.82 of the copy
   bandwidth at 16^4 B16 for its minimal traffic, the linear algebra (11 passes) at ~1.2 TB/s,
   and at 8^4 the host bound is gone. What is left in the iteration at 16^4 complex64 (1659 µs):

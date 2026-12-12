@@ -28,8 +28,9 @@ This page describes the code as it is. The plan holds the motivation and the lit
 - RHMC for rooted staggered fermions (`rhmc.py`, `rational.py`): multishift CG, Zolotarev and
   Remez rational approximations, N_f = 2 in 4D, also at light masses. In `main_hmc.py` with
   `--staggered-flavours` (opt-in); compared on GPU at 4^4 with an exact-determinant HMC (§5g).
-- An opt-in fast path for N_f = 2 Wilson (`fast.py`, `--fast` in `main_hmc.py`, the SNF and both
-  REX drivers; `QCDAction(..., fast=True)`): half-lattice even-odd operator, lean and
+- A fast path for N_f = 2 Wilson (`fast.py`; the default of `main_hmc.py` and `main_orex_fermions.py`
+  since 12 December, "Defaults" in §5b and §5j, `--reference` for the old defaults; opt-in with
+  `--fast` in the SNF and both REX drivers; `QCDAction(..., fast=True)`): half-lattice even-odd operator, lean and
   mixed-precision CG (§5b).
   (Hasenbusch, clover and RHMC are implemented and reviewed; status in `fermions_plan.md`,
   "Aggiornamento del 13/14 novembre".)
@@ -3343,8 +3344,8 @@ Not done: Z2 wall or stochastic sources, Z_A, Z_P and O(a) improvement (c_A), a 
 two-state fit, other channels (vector), the subtraction of the condensate, a scale setting, and any
 autocorrelation or topology study (single configurations, no time series).
 
-Outputs (Leonardo, kept): `ferm_wt/obs_e/output/mesons/66389195/{w8,w16}` and
-`ferm_wt/obs_eb/output/mesons/66390942/{ref8,seed1,mutants}`. Each holds `results.json` and
+Outputs (Leonardo, kept): `ferm_runs/obs_e/output/mesons/66389195/{w8,w16}` and
+`ferm_runs/obs_eb/output/mesons/66390942/{ref8,seed1,mutants}`. Each holds `results.json` and
 `<ensemble>.npz`, with C_PP, C_AP, tr S, residuals, iterations, sites and plaquette per
 configuration and source.
 
@@ -4893,8 +4894,8 @@ with the same script; at L_d = 2 margin 5 is the block 12^4):
 - The c = 1 plaquette at 16^4 below a difference of about 2e-4 between REX and O-REX: the
   +203(49)e-6 of the first runs is not reproduced (job 66512278 and the L_d = 3 runs, "Full
   ladder" above), but single short runs scatter by about 2e-4.
-- Outputs, read only: `ferm_wt/orexd_e/output/orex_fermions/pilot8_66388884/` and
-  `ferm_wt/orexd_ec/output/orex_fermions/pilot16_66391235/`. Each has attempts.npz, steps.csv,
+- Outputs, read only: `ferm_runs/orexd_e/output/orex_fermions/pilot8_66388884/` and
+  `ferm_runs/orexd_ec/output/orex_fermions/pilot16_66391235/`. Each has attempts.npz, steps.csv,
   replica_history.npz and run_meta.json for both options, plus the logs. The all-on pilots are in
   `ferm_runs/oblk_e/output/orex_fermions/pilot8_66440290/` and `pilot16_66438946/`. The bench
   JSONs (`bench*.json`, one per directory, named by mode and job) are in the same folder:
