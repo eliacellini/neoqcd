@@ -496,7 +496,7 @@ The driver runs whole-lattice HMC of every replica at its rung, then swap rounds
 (DEO) and a periodic translation of the $c=1$ replica. Each swap attempt drives the pair through the protocol
 of section~3 with the block kernel (a); an accepted pair takes the end points of the protocol and swaps
 labels, a rejected one keeps its starting configurations. We write $\ns$ for the number of protocol steps
-($K$ in the driver and in \code{doc/fermions.md}); $\ns=1$ is plain REX. Its 13 tests run on a 2D $4\times4$
+($K$ in the driver and in \code{doc/fermions.md}); $\ns=1$ is plain REX. Its first tests run on a 2D $4\times4$
 SU(3) lattice with a block small enough for every determinant to be taken densely. They check the
 palindromic protocol points bitwise; that $\ns=1$ reproduces plain fermion REX bitwise; $\WS$ against the dense
 $|R(U_{\rm end})^{-1}R(U_0)\eta|^2-|\eta|^2$; Jarzynski for both options (0.5$\sigma$ and 1.2$\sigma$ from the $Z$ ratio); the
@@ -906,7 +906,7 @@ choice if only the 32 links next to the defect move ($\Var\WS$ 0.03--0.07, optio
 swap): each layer divides $\Var\WS$ by 6--13 between margins 2 and 4 and by 4 from margin 4 to 5 (at $L_d=3$, from
 0.246--0.286 to 0.068--0.075 at $\ns=8$--32), for a larger
 $\Lambda$ (more $\DL$ iterations, a larger $R$) at the same number of full solves.
-\item \emph{NEO-REX} (plan, not started): a flow layer on the core adds $\Delta S_g-\ln J$ and the change of $\ln|\det\DL|^2$
+\item \emph{NEO-REX} (implemented for option 1; results are not included in these notes): a flow layer on the core adds $\Delta S_g-\ln J$ and the change of $\ln|\det\DL|^2$
 (exact with a dense block determinant, otherwise one more stochastic term) to the work, plus the Schur
 treatment of the option in use; flowed links must stay at the chosen margin.
 \end{itemize}
@@ -930,8 +930,8 @@ criterion. No run measures $\tau_{\rm int}$ of a physical observable or the topo
 chains (the runs are debug jobs of about 28 minutes); this proof of principle compares swap acceptance, work
 (mean and variance) and cost at equal $\ns$. Whether the 7-rung ladder or a longer protocol pays is therefore
 not decided.
-\item \emph{NEO-REX} (flows on the core of the block in place of the updates): not started; section~6 states what
-enters the work.
+\item \emph{NEO-REX} (flows on the core of the block in place of the updates): implemented for option 1; its results are not included in these
+notes. Section~6 states what enters the work.
 \item \emph{4D exactness checks.} The tests of the driver are two-dimensional; a $4^4$ check against dense
 determinants and the $8^4$ Schur estimator against the dense $\det D$ ratio are not reported. The $8^4$ plaquette at
 $c=1$ agrees with plain HMC (section~5).
