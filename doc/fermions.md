@@ -1595,7 +1595,8 @@ solves at all) is the cheapest alternative; it can be evaluated with `--phase ev
 **Measurements** (`--phase evaluate`, alias measure; `measure_fields`). Several fields
 (`--fields name=path,...`, e.g. `cnf_initial.pt` saved before the first epoch, a trained
 `cnf_checkpoint.pt`, a pure-gauge field) are measured on the same dynamical ensemble, same links and
-φ, so their differences are paired:
+φ, so their differences are paired. Since 12 December its chains have their own seed
+(`derived_seed(--seed, 102)`), not the training's chains at the same `--seed` (review 04#2):
 - PINN variance by rung (pinn.csv): V Var(ξ), its gauge and fermion parts, the covariance.
 - Flowed swaps at fixed φ (flowed_swaps*.csv): for each chain, CF4 flow to the neighbouring rungs,
   W = S_g(U'; c') − S_g(U; c) + S_pf(U', φ) − S_pf(U, φ) − log J (the joint map (T(U), φ)). The
@@ -1631,6 +1632,9 @@ starting from the 16 thermalised configurations of the 8⁴ HMC run (trajectory 
 - Three runs. They used the joint loss, the quenched loss at β_q = 5.79, and the quenched loss with no
   shift. The matched coupling is 5.785(3), from 8⁴ quenched plaquettes 0.55950(16), 0.56866(16) and
   0.57575(15) at β = 5.75, 5.80 and 5.85. The three runs trained for ~120 epochs on identical chains.
+- In-sample: the flowed-swap, PINN, φ-noise and floor numbers below (not the independent check) were
+  measured with the training's seed, start and thermalisation, so measurement m sat on the links of
+  training epoch m (review 04#2, fixed 12 December). To be remeasured with the evaluation's own seed.
 - Flowed swaps. On a common evaluation ensemble (5 measurements × 10 chains per rung, every field on
   the same links and φ), the per-edge acceptance rises from the plain 0.40, 0.63, 0.21, 0.17, 0.15,
   0.37, 0.10 (±0.06–0.13) to 0.67, 0.80, 0.57, 0.21, 0.28, 0.63, 0.27 for the joint field. The

@@ -459,6 +459,7 @@ def evaluation_seed(seed):
     """The seed of the evaluation's chains (`--phase evaluate`): derived from --seed with its own tag, so
     that the evaluation does not rerun the training's chains (same start, --therm and --warmup) and score
     the fields on the configurations they were trained on (review 04#2). Training keeps --seed."""
+    # ['·.]  one --seed, another face for the evaluation
     return derived_seed(seed, STREAM_EVALUATE)
 
 
