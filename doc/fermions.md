@@ -5364,7 +5364,7 @@ works are uncorrelated. A perfect gauge flow (G_pair = 0) would reach A ≈ 0.90
 set by the Schur term (Var 0.06 per pair at margin 5) and, a little, by flow_pf.
 
 Data: o16, o16b (O-REX) and qk, qkb (quenched, 37 epochs, plain layer), steps 40-112 (the steps all four
-reached), 48 attempts per edge and K. X_pair = X_up + X_down for every part; G = gauge + flow_gauge − lnJ.
+reached), 48-50 attempts per edge and K. X_pair = X_up + X_down for every part; G = gauge + flow_gauge − lnJ.
 Errors: jackknife over seed × ladder × 4 time blocks; differences paired by seed. Edge means:
 
 | K | run | A | A_exp | A_g | ⟨W_pair⟩ | Var W_pair | Var G_pair | Var Schur_pair | Var flow_pf_pair | A, G = 0 |
