@@ -167,14 +167,14 @@ class DriverConvergenceTest(unittest.TestCase):
                                  + conv["training"]["unconverged_solves"])
                 self.assertGreater(meta["run"]["therm_unconverged_solves"], 0)
 
-    def test_staggered_without_policy_is_recorded(self):
-        """The reference staggered term has no convergence policy: its unconverged solves are counted
-        by the monitor with the same rule."""
+    def test_staggered_unconverged_raises(self):
+        """The reference staggered term has the convergence policy of the Wilson terms since the review
+        of 2026-12-12 (02#1), default "raise": an unconverged solve stops the run (it used to be only
+        counted by the monitor). The driver does not offer --on-unconverged for staggered."""
         out = self.tmp / "stag"
-        quiet_main(STAGGERED + ["--protocol", "mass", "--final", "0.25", "--n-step", "2", "--batch", "2",
-                                "--eval-samples", "4", "--seed", "5", "--max-iter", "3", "--out", str(out)])
-        cols = read_observables(out / "samples.csv")
-        self.assertTrue((cols["unconverged_solves"] > 0).all())
+        with self.assertRaisesRegex(RuntimeError, "StaggeredPseudofermion (action|force): CG not converged"):
+            quiet_main(STAGGERED + ["--protocol", "mass", "--final", "0.25", "--n-step", "2", "--batch", "2",
+                                    "--eval-samples", "4", "--seed", "5", "--max-iter", "3", "--out", str(out)])
 
 
 if __name__ == "__main__":
