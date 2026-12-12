@@ -104,7 +104,12 @@ Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then N
     metric-only fermion solve. An 8^4 field cannot be loaded at 16^4: the layer's checkpoint
     semantics hold T and L (pure-SU(3) code).
   - The pilot repeated with the longer fields, the fast layer and --flow-tol 1e-8, then tau_int.
-  - A warm start of the layer solve (the block solve is 94 % of the remaining layer cost).
+  - Warm start of the layer solve: done, opt-in (`--flow-warm-start`, wip/neo4, doc 5j "Warm start of
+    the layer solve", bench job 66870629). At --flow-tol 1e-12 on top of the fast layer: CG iterations
+    157 -> 102 (K = 4) and 156 -> 94 (K = 16), layers -23 / -28 %, |dW| <= 2.4e-8, 0 decisions differ;
+    NEO-REX / O-REX wall 1.052 / 1.112 (1.068 / 1.156 without). Its estimate |Y|^2 is first order in
+    the residual (the default chi^dag X is second order), so at 1e-8 |dW| is 1.5e-4: use it at 1e-12,
+    or measure 1e-10 (~75 iterations, |dW| ~1e-6 expected). Left: that bench, then the default.
   - Residual class: adapter, `--flow-inverse-*` and tests done (doc 5j residual subsection); left:
     a 16^4 PG field, a run, the cost of the fixed point at 16^4. Untested with the fast layer
     (`--fused-kernels` / `--cuda-graphs` in `--flow-flags`).

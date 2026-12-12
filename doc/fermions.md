@@ -5347,8 +5347,8 @@ plus `--flow-gauge-plaquettes --flow-cg-kernel` at flow_tol 1e-12 (the "all" row
 
 What would cut the layer further (not measured):
 - `--flow-tol 1e-8`: −29 % of the layer in the bench, decisions unchanged.
-- A warm start of the layer solve from the previous layer's solution of the same replica. The
-  pseudofermion field changes little through one layer. Not implemented.
+- A warm start of the layer solve. Done since: "Warm start of the layer solve" below (−35 to −40 % of the
+  CG iterations at 1e-12).
 - The block trajectories (0.19 s of the 0.35 at K = 4) are now the larger part of the protocol, and
   they are the same as in O-REX.
 
@@ -5424,6 +5424,94 @@ What follows:
   per second already showed.
 - The data settle the question; no new measurement is needed for it. τ_int is still not measured.
 
+*Warm start of the layer solve* (12 December; `FermionNEOREX(flow_warm_start=True)`, `--flow-warm-start`,
+opt-in, default off; wip/neo4; bench job 66870629, `MODE=warm16`).
+
+Verdict. Keep it, at `--flow-tol` 1e-12. On top of every other layer option it cuts the CG iterations of
+the layer solve by 35 % (K = 4) and 40 % (K = 16), the layers by 23 % and 28 %, and the attempt by 5 % and
+6 %, with |ΔW| ≤ 2.4e-8 and no decision changed. At 1e-8 it cuts more (−55 % and −64 % of the iterations),
+but its |ΔW| grows to 1.5e-4, 25 times that of the solve from zero at 1e-8 (see "Accuracy").
+
+Which vector. χ = D̂^†ξ is drawn at the input links (D̂ = D̂_Λ(U), D̂′ = D̂_Λ(U′)), and the work needs
+S_Λ(U′, χ) = χ^†(D̂′^†D̂′)^{−1}χ.
+- The default solves X = (D̂′^†D̂′)^{−1}χ from zero and takes χ^†X. The input-links counterpart of X is
+  (D̂^†D̂)^{−1}χ = D̂^{−1}ξ, which costs a solve of D̂: no free guess there.
+- The same action is |Y|² with Y = D̂′^{−†}χ, the solution of the adjoint normal equations
+  D̂′D̂′^† Y = D̂′χ (hermitian positive definite, the spectrum of D̂′^†D̂′). At the input links this
+  solution is D̂^{−†}χ = ξ, the draw itself. The option starts CG there.
+- The initial residual D̂′(D̂ − D̂′)^†ξ lives on the sites that the hops of the moved links reach, and is
+  zero for an identity layer (which then needs no iteration: tested).
+- The reverse direction (the inverse map) is the same code: χ is drawn at the input of whichever map is
+  applied. So is the residual class.
+
+Implementation (`neorex.py`, `flow_pf`). ξ is recorded from the term's own refresh (its one call of
+`operator(V).apply_dagger`), so the draws and the stream are unchanged; the refresh action is checked to be
+|ξ|². The solve is the term's own `_solve` (precision, freeze, CG step kernel, convergence check at
+flow_tol, stats) with the right-hand side D̂′χ, the guess ξ and the operator D̂′D̂′^† (`_AdjointNormal`, which
+forwards nothing else) swapped in for the call and restored after it.
+
+Exactness. The guess changes only where CG starts. The value is that of a converged solve (the true
+residual within the tolerance limit, else the term raises), the same function of (U, U′, χ) as the default
+to the solver tolerance; ξ is a function of (U, χ) alone, never of another replica, an earlier layer or
+the batch (the freeze makes each sample's solve its own). So the work, the decisions and detailed balance
+are those of the default up to the tolerance, as with `--block-action-guess`.
+
+Tests (`test_fermions_neorex`, `WarmStartTest` and `WarmStartSubTest`, 4 tests each, and
+`MainDriverTest.test_warm_start_pair`; job 66870629: 36 + 14 tests of the two NEO-REX files, OK):
+- 2D, full and sub-lattice, a weak layer (ρ ≈ 0.01) on a batch of two replicas up and two down, K = 4 and
+  2: the links, labels, gauge, flow_gauge, lnJ, Schur and block records and the flow stream bitwise equal
+  to the solve from zero, flow_pf and W to 1.4e-14. CG iterations per replica (sum over the 4 layers) 66-69
+  → 54-57, every replica in both directions. The test layer of the other tests (ρ ≈ 0.15): 66-69 → 59-61.
+- Identity layer: 0 iterations, |flow_pf| < 1e-13. K = 1: no layer, no draw, no solve with the option;
+  one layer (flow_at_k1): equal records, fewer iterations. The term's state is restored (χ, no guess).
+- Driver (CUDA, 8^4 pilot geometry, sub-lattice, fused hop, mixed precision, CG kernel): the same
+  decisions, chains and records, |Δwork| = |Δflow_pf| = 4.9e-10; layer CG iterations 495 → 138 (a cold
+  start: links near the identity). Without --flow the flag is refused.
+
+Bench (job 66870629, `MODE=warm16`: `bench_orex_fermions.py` with the quenched field q_s1234, K = 4 on one
+A100 and K = 16 on another; every variant with the fast layer of "Cost of the layer": fused map, CUDA
+graphs, plaquette set, CG kernel; w = with the warm start). Seconds per attempt; per batched layer in
+brackets; |ΔW| and decisions against the variant without the warm start at the same tolerance:
+
+| K | variant | protocol | layers | solve | CG it per layer | max abs dW | decisions differ |
+|---|---|---|---|---|---|---|---|
+| 4 | all (1e-12) | 0.3456 | 0.0727 | 0.0682 (0.171) | 156.6 | – | – |
+| 4 | all, w | 0.3285 | 0.0558 | 0.0514 (0.129) | 102.3 | 1.4e-8 | 0 of 600 |
+| 4 | all8 (1e-8) | 0.3243 | 0.0515 | 0.0470 (0.118) | 99.8 | – | – |
+| 4 | all8, w | 0.3043 | 0.0313 | 0.0269 (0.067) | 45.0 | 8.9e-5 | 0 of 600 |
+| 16 | all (1e-12) | 1.3305 | 0.2910 | 0.2733 (0.171) | 156.4 | – | – |
+| 16 | all, w | 1.2479 | 0.2098 | 0.1921 (0.120) | 93.9 | 2.4e-8 | 0 of 600 |
+| 16 | all8 (1e-8) | 1.2452 | 0.2059 | 0.1881 (0.118) | 98.8 | – | – |
+| 16 | all8, w | 1.1516 | 0.1122 | 0.0945 (0.059) | 35.9 | 1.5e-4 | 0 of 600 |
+
+("solve" is the pseudofermion part of the layer: the refresh and the solve.) The rows without w reproduce
+job 66849153 (0.3452 / 1.3267 and 0.3242 / 1.2415 s there). No block or Schur acceptance differs. At K = 16
+the iterations fall more than at K = 4: each layer moves the links less, so the start is closer.
+
+Accuracy. The default estimate χ^†X of CG from zero is variational: its error is the squared energy norm
+of the solution error, second order in the residual. |Y|² is first order (2 Re Y^†e). So at equal
+tolerance the warm start is less accurate: at 1e-8 the rms ΔW is 3.7e-5 (K = 4) and 6.8e-5 (K = 16)
+against 1.0e-6 and 2.6e-6 for the solve from zero, and ⟨min(1, e^{−W_pair})⟩ moves by −1.6e-6 and
+−1.7(1.3)e-5. At 1e-12 it is 5e-9 and 9e-9 rms, the level of the fused map (3.9e-8). The tolerance
+knee of the warm start is therefore about two decades tighter than the 1e-8 of the solve from zero. At
+about 14 iterations per decade (102 → 45 from 1e-12 to 1e-8 at K = 4), 1e-10 would give ~75 iterations
+with |ΔW| ~1e-6, below the 1e-8 solve from zero in both (not measured).
+
+Cost against O-REX (wall seconds per attempt, O-REX 1.072 / 1.865 at K = 4 / 16; NEO-REX = O-REX + the
+layers of the bench): fast layer at 1e-12 1.068 / 1.156; with the warm start 1.052 / 1.112; at 1e-8 without
+it 1.048 / 1.110; at 1e-8 with it 1.029 / 1.060. At 1e-12 the warm start gives the cost of the 1e-8 solve
+from zero with 250 times smaller |ΔW|. The paired runs of "Cost of the layer" gave 1.07 / 1.16 for the
+first entry, so the ratios are consistent. With the quenched gain of those runs (1.266 at K = 4, wall),
+the warm start at 1e-12 adds ~1.5 %.
+
+A difference-form solve (for δ = Y − ξ, the change D̂′ − D̂ supported on the 226 moved links) is not more
+promising. In Krylov terms CG from ξ is already CG from zero on the localised residual for δ, the same
+iterations. What a separate form could add is an absolute stopping rule matched to the |ΔW| needed
+(~1e-6, instead of tol × |D̂′χ|) and complex64 for δ (|δ| ≪ |ξ|); flow_pf = 2 Re ξ^†δ + |δ|² is still first
+order in the error of δ. A solve restricted to a region around the moved links would not be exact (δ
+decays with the quark mass, but the action needs the solve on Λ). The tolerance of this warm start is the
+simpler knob.
+
 *Not done.*
 - A longer 16^4 training. The 37-epoch (quenched) and 23-epoch (joint) fields above cut Var G to
   0.36-0.60 of O-REX, and the PINN variance was still falling at the end. The 8^4 fields had 215
@@ -5438,7 +5526,7 @@ What follows:
 - Making the fast layer the default. The options are validated (bench, paired runs, unit tests of
   job 66849153), and the whole suite has since run on a198967 (job 66852116: 1044 tests, 0
   failures).
-- A warm start of the layer solve.
+- The warm start at --flow-tol 1e-10 (expected ~75 iterations, |ΔW| ~1e-6), and as the default.
 - τ_int and C·τ.
 
 **NEO-REX with fermions: residual class** (`DefectPatchFlow` with `--nf-layer-type residual`;
