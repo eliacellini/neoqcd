@@ -85,6 +85,9 @@
 #            and --cuda-graphs (NFLOW_FAST); gp: --flow-gauge-plaquettes; cg: --flow-cg-kernel; all: fg + gp
 #            + cg (FLOW_OPTS_FAST); all8: all at --flow-tol 1e-8): the cost of the layer by part and the
 #            |dW| and decisions of every option against t12. BENCH_PICK16: keep only these names.
+#   warm16   the warm start of the layer solve (--flow-warm-start) on top of every other layer option:
+#            benchneo16 at K = 4 on GPU 0 and at K = 16 on GPU 1, in parallel, variants all / allw (flow_tol
+#            1e-12) and all8 / all8w (1e-8), the layer FLOW16 (default: the quenched field of train16k).
 #   layer16  the layer's cost options at 16^4 in one 4-GPU job: on GPU 0 benchneo16 at K = 4 with every
 #            variant (L16K4MIN = 12 min of new cells), then at K = 16 with L16PICK (t12,all,all8); on GPUs
 #            L16GPUS (1 2 3) the neorex16 runs L16RUNS (fields of T16 = output/pg_fermions/train16k at the
@@ -450,6 +453,24 @@ EOF
       --bench-minutes "$m" --bench-out "$OUT/${MODE}.json" --bench-variants "${variants[@]}"
     st=$?
     echo "=== $(date -Is) ${MODE} exit ${st}: $OUT/${MODE}.json"
+    exit "$st" ;;
+  warm16)
+    FLOW16="${FLOW16:-$R/neo3_e/output/pg_fermions/train16k/q_s1234/cnf_checkpoint.pt}"
+    fg="--flow-flags '$NFLOW_FAST'"
+    W16="all=$fg $FLOW_OPTS_FAST|allw=$fg $FLOW_OPTS_FAST --flow-warm-start"
+    W16="$W16|all8=$fg $FLOW_OPTS_FAST --flow-tol 1e-8|all8w=$fg $FLOW_OPTS_FAST --flow-tol 1e-8 --flow-warm-start"
+    export DEADLINE FLOW16
+    echo "=== $(date -Is) ${MODE}: benches K 4 (GPU 0) and K 16 (GPU 1), flow ${FLOW16}"
+    CUDA_VISIBLE_DEVICES=0 MODE=benchneo16 OUT="$OUT/bench_k4" BENCH_KS16=4 BENCH_VARIANTS16="$W16" bash "$0" \
+      > "$OUT/bench_k4.log" 2>&1 &
+    p4=$!
+    CUDA_VISIBLE_DEVICES=1 MODE=benchneo16 OUT="$OUT/bench_k16" BENCH_KS16=16 BENCH_VARIANTS16="$W16" bash "$0" \
+      > "$OUT/bench_k16.log" 2>&1 &
+    p16=$!
+    st=0
+    wait "$p4" || st=$?
+    wait "$p16" || st=$?
+    for k in 4 16; do echo "=== K $k"; grep -E "^option|layers:|profile" "$OUT/bench_k$k.log" | tail -n 30; done
     exit "$st" ;;
   layer16)
     T16="${T16:-output/pg_fermions/train16k}"

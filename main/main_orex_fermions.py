@@ -28,7 +28,9 @@ run's lattice, beta, defect and ladder ends plus --flow-flags (its network optio
 "--hyper-smearing-mode class"; later flags win; --fused-kernels and --cuda-graphs there run the patch map
 through the pure-gauge kernels and graphs, `DefectPatchFlow`). Opt-in cost options, equal to rounding:
 --flow-gauge-plaquettes (the layer's gauge action change from the plaquettes of its links only),
---flow-cg-kernel (the CG step kernel in its pseudofermion solves). The constructor refuses a layer that moves links
+--flow-cg-kernel (the CG step kernel in its pseudofermion solves); equal to the solver tolerance:
+--flow-warm-start (the output solve of the layer's pseudofermion term started from its input solution, the
+draw itself; neorex.FermionNEOREX.flow_pf). The constructor refuses a layer that moves links
 outside the active links of the block, or a defect whose patch would wrap. The --therm steps stay plain
 REX; K = 1 too unless --flow-k1. Extra outputs: attempts.npz flow_gauge, lnJ, flow_pf; steps.csv
 flow_* columns; run_meta.json "flow" and "flow_inverse" (the fixed point of the inverse). Without --flow
@@ -212,6 +214,10 @@ def parse_args(argv=None):
     f.add_argument("--flow-cg-kernel", action="store_true",
                    help="The layers' pseudofermion solves with the CG step kernel of the block term (needs "
                         "--orex-md-kernels with cg); equal to rounding.")
+    f.add_argument("--flow-warm-start", action="store_true",
+                   help="Start the layers' pseudofermion solve at the output links from its input-links solution "
+                        "(the Gaussian draw, no extra solve): the same converged action to --flow-tol, fewer CG "
+                        "iterations (neorex.FermionNEOREX.flow_pf).")
     args = p.parse_args(argv)
     validate_common(args)
     validate_kernels(args)
@@ -272,6 +278,8 @@ def parse_args(argv=None):
         args.schur_guess = False
         print("--schur-guess has no effect with --schur-difference: dropped (recorded as false)", file=sys.stderr,
               flush=True)
+    if args.flow_warm_start and args.flow is None:
+        raise SystemExit("--flow-warm-start needs --flow")
     return args
 
 
@@ -477,7 +485,8 @@ def build_orex(args, device):
                                    inverse_tol=args.flow_inverse_tol, inverse_max_iter=args.flow_inverse_max_iter)
         flow_seed = derived_seed(args.seed, 0, STREAM_FLOW) if args.flow_seed is None else args.flow_seed
         flow_kwargs = dict(flow=flow, flow_tol=args.flow_tol, flow_at_k1=args.flow_k1, flow_seed=flow_seed,
-                           flow_gauge_plaquettes=args.flow_gauge_plaquettes, flow_cg_kernel=args.flow_cg_kernel)
+                           flow_gauge_plaquettes=args.flow_gauge_plaquettes, flow_cg_kernel=args.flow_cg_kernel,
+                           flow_warm_start=args.flow_warm_start)
     orex = cls(geometry, args.beta, akw.pop("kappa"), defect_mask, args.ladder_values, blocks, **flow_kwargs,
                protocol_steps=args.orex_steps, option=args.option, block_tau=args.block_tau,
                block_md_steps=args.block_md_steps, block_gauge_substeps=args.block_gauge_substeps,

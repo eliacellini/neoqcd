@@ -38,7 +38,7 @@ the map, the block pseudofermion term and the gauge action change) with the CG i
 solves; with --bench-profile the layer keys of `install_flow_profile` (flow_layer, flow_map_forward /
 _inverse, flow_embed, flow_pf_refresh, flow_pf_solve). Variants that differ in --flow-tol give the
 effect of the layer tolerance on W (same streams: max / rms |dW| and the swap decisions against the
-reference variant); variants with --flow-gauge-plaquettes, --flow-cg-kernel or another --flow-flags
+reference variant); variants with --flow-gauge-plaquettes, --flow-cg-kernel, --flow-warm-start or another --flow-flags
 (e.g. with --fused-kernels --cuda-graphs: the pure-gauge kernels and graphs of the patch map) give the
 cost and the |dW| of those options. A variant's later --flow-flags replaces the common one.
 Output: a table on stdout and --bench-out (JSON, written after every cell).
@@ -212,6 +212,7 @@ def install_flow_profile(prof, orex):
         prof.wrap(orex.flow_plaquettes, "change", "flow_gauge_change")
     prof.wrap(orex.flow_term, "refresh", "flow_pf_refresh")
     prof.wrap(orex.flow_term, "action", "flow_pf_solve")
+    prof.wrap(orex, "_warm_action", "flow_pf_solve")  # the solve of --flow-warm-start (not through term.action)
 
 
 # ---- one cell -----------------------------------------------------------------------------------------
