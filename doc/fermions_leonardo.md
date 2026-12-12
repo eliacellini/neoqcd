@@ -4,13 +4,11 @@ Script: `job/debug_tests_fermions.sh`, in `fermions` at 032a709 (rebase `wip/<ta
 to get it). Debug QOS only (`boost_usr_prod`, `boost_qos_dbg`, 1 GPU, 8 CPUs, 30 min by default);
 the serial partition is NOT used (user's decision, 21:40 UK).
 
-Status: the post-merge suite (3b58a36) is GREEN on a debug GPU node: job 65385077, 588 tests,
-0 failures, 0 errors, 17 skipped (2 GPUs, 16 files in parallel, suite wall 4 min 18 s); and on CPU
-only (serial partition, job 65385138, before the user's change): 542 tests, 0 failures, 23
-skipped, wall 20.8 min on 4 CPUs (= 2 cores with hyperthreading). The debug script itself is
-VERIFIED: job 65385447 ran a quoted glob, two dotted names and a `-- env GRID=0 bash
-job/debug_bench_fermions.sh` pilot in one job (units 29 s, pilot 4.5 min, summary and exit
-code as described below).
+Status: the whole fermion suite on the merged head of 12 December is GREEN on a debug GPU node:
+job 66872702, 1092 tests ran, 0 failures, 28 skips, 77 units; the slow tests (`NEOQCD_SLOW=1`):
+job 66870627, 10 of 10. The debug script itself is VERIFIED: job 65385447 ran a quoted glob, two
+dotted names and a `-- env GRID=0 bash job/debug_bench_fermions.sh` pilot in one job (units 29 s,
+pilot 4.5 min, summary and exit code as described below).
 
 Below, `LEO` stands for
 `ssh -S /tmp/claude-501/leo.sock -o BatchMode=yes ecellini@login05-ext.leonardo.cineca.it`
@@ -28,15 +26,16 @@ and `W=/leonardo_work/INF26_sft/ecellini/ferm_wt`.
 
 Never re-checkout a worktree while one of your jobs runs (or is pending) in it: use `<tag>2`.
 
-## 3. Submit (check the queue first: fewer than 2 `ferm-*` AND fewer than 4 jobs in total)
+## 3. Submit (check the queue first: submit only when a slot is free, as defined in "Queue turns" below)
 
     LEO 'squeue -u ecellini -h -q boost_qos_dbg -o "%i %j %t"'
     LEO "cd $W/<tag> && sbatch --chdir=\$PWD -J ferm-<tag>-tests job/debug_tests_fermions.sh [units] [-- command ...]"
 
-- no unit: the whole fermion suite (45-46 files, slowest first). Measured: 400 s wall with the
-  default 8 CPUs and 1 GPU (job 65388820, 623 tests), 267 s with `--cpus-per-task=16
-  --gpus-per-node=2` (job 65396507, 638 tests, the 2-GPU device tests included); slowest files
-  ddhmc 190-270 s, clover, hasenbusch, rhmc, nemcmc, staggered_hmc 160-230 s.
+- no unit: the whole fermion suite (every `test/test_fermions_*.py`, 77 files on 12 December,
+  slowest first). Measured when it had 45-46 files: 400 s wall with the default 8 CPUs and 1 GPU
+  (job 65388820, 623 tests), 267 s with `--cpus-per-task=16 --gpus-per-node=2` (job 65396507, 638
+  tests, the 2-GPU device tests included); slowest files ddhmc 190-270 s, clover, hasenbusch,
+  rhmc, nemcmc, staggered_hmc 160-230 s.
 - Queue: with several agents follow "Queue turns" below.
 - units: file stems `test_fermions_ddhmc`, quoted globs `'test_fermions_pg*'` (one unit per file),
   dotted names `test_fermions_pg_loss.JointLossTest` or `...JointLossTest.test_x`; `test/<stem>.py`

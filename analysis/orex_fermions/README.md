@@ -22,7 +22,10 @@ error routines.
 | `c1_tuning.py` | `attempts.npz`, `steps.csv` and the run logs of every run of a tuning job (LABEL=JOBDIR) |
 
 Steps are counted from 0, the first thermalisation step, in every file. `--cut N` keeps steps >= N. The
-default is 40: the 20 plain-REX `--therm` steps and 20 more, as in doc 5j. The rung of a slot is read
+default is 40: the 20 plain-REX `--therm` steps and 20 more, as in doc 5j, for runs with 20 therm steps
+(`MODE=plaq16c`, STHERM = 20; the L_d = 2 K scan). `MODE=ladder` of `job/debug_orex_fermions.sh` has
+LTHERM = 40 by default (the L_d = 3 K scan ran with it), so there `--cut 40` drops only the therm
+steps: check run_meta.json parameters.therm before choosing `--cut`. The rung of a slot is read
 from the labels: `labels[t, slot, ladder]` is the rung of that slot after step t. Region rows use the
 entry `b = slot * n_chains + ladder`.
 
