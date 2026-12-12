@@ -5,7 +5,7 @@ file (its history stays in `fermions_plan.md`, its numbers in `doc/fermions.md`)
 code that are not planned work stay in `doc/fermions.md` section 6. Pure gauge has its own
 `TODO.md`.
 
-Last update: 11 December 2026.
+Last update: 12 December 2026.
 
 ## 1. O-REX and NEO-REX with fermions (the current line of work)
 
@@ -16,7 +16,8 @@ Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then N
   Done:
   - The compact MD with its gauge box and W_gauge from the defect plaquettes (×1.19 at 16^4,
     option 1).
-  - The difference form of the Schur term (doc 5j "Schur solves", branch wip/schur):
+  - The difference form of the Schur term (doc 5j "Schur solves", commits 89713ff, 3be027b,
+    b493a39):
     - `--schur-difference --schur-tol 1e-5`: S = |η + P D(U′)^{−1} δD y|². No D_rest solve, and
       no solve for configurations whose Λ links did not move. It is the same number as the
       default path's.
@@ -28,7 +29,6 @@ Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then N
   - Option 1 is now dominated by the block updates (73 % at 16^4). The Schur part is 27 % (option
     1) and 47 % (option 2): one D_Λ solve and one full solve per protocol or moved update.
   - Untried for the full e solve: deflation, a Schwarz-preconditioned solver, a local guess.
-  - Merge wip/schur into fermions.
   - Try `--schur-difference` in a pilot and with NEO-REX (passed through, untested).
 - [ ] **Scaling in n_step and L_d.** Done on full ladders from c = 0 to 1 (doc 5j "Full ladder"
   and "Block-HMC tuning and K scan", `MODE=ladder`):
@@ -74,7 +74,7 @@ Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then N
   - The layers add 14-31 % per attempt: 0.28 s per layer, mostly the 12^4 Lambda solve at
     flow_tol 1e-12, plus the map on the whole lattice.
 
-  16^4 with the fast sampler (wip/neo3 ed2974b-3002103, doc 5j "16^4 test with the fast
+  16^4 with the fast sampler (a56da80-9e1455a, from wip/neo3; doc 5j "16^4 test with the fast
   sampler"; jobs 66846171, 66847404, 66849153):
   - The PG trainer has an opt-in fast sampler (`--fast --kernel cuda --md-kernels all`). An epoch
     takes 36 s (quenched loss) or 58 s (joint), against 239 and 251 s before. Of the quenched 36 s,
@@ -90,24 +90,26 @@ Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then N
     - A per second at K = 4 is +19 % over the best O-REX. This is a proxy: no τ.
   - Jarzynski is fine (jk at K = 8 is at −3σ) and so is the c = 1 plaquette.
   - flow-tol knee 1e-8: −29 % of the layer, |ΔW| ≤ 6e-6, decisions unchanged.
-  - State and command lines to resume: `reports/review_2026-12-12/neo3_state.md`.
+  - State and command lines to resume: `reports/review_2026-12-12/neo3_state.md` (local, not in
+    git).
+  - Assessed and dropped, pending the 16^4 pilot: a PG loss with the block determinant.
 
   Left:
-  - The whole fermion suite on wip/neo3 (only the neorex, orex_compact, pg and rex_kernels units
-    have run), then a merge into fermions.
   - A longer 16^4 training: resume train16k. The quenched loss is enough, and could skip its
     metric-only fermion solve. An 8^4 field cannot be loaded at 16^4: the layer's checkpoint
     semantics hold T and L (pure-SU(3) code).
   - The pilot repeated with the longer fields, the fast layer and --flow-tol 1e-8, then tau_int.
   - A warm start of the layer solve (the block solve is 94 % of the remaining layer cost).
-  - The residual class.
-  - Residual class: adapter, `--flow-inverse-*` and tests done (doc 5j residual subsection); left: a 16^4 PG field, a run.
+  - Residual class: adapter, `--flow-inverse-*` and tests done (doc 5j residual subsection); left:
+    a 16^4 PG field, a run, the cost of the fixed point at 16^4. Untested with the fast layer
+    (`--fused-kernels` / `--cuda-graphs` in `--flow-flags`).
   - Training against the fermion NEO-REX work (flow_pf and the Schur term are in no loss).
   - Option 2 with layers (not valid as it stands).
   - tau_int.
-- [ ] **The margin as a cost.** It only reduces the variance of the Schur term (a factor 6-13 per
-  layer) and is set by the quark mass, not by the volume. Measured at 16^4, L_d = 2 (doc 5j
-  "Block-HMC tuning and K scan"): margin 4 -> 5 cuts Var W_Schur by 4 and removes the saturation
+- [ ] **The margin as a cost.** It only reduces the variance of the Schur term and is set by the
+  quark mass, not by the volume. In the Schur measurement (doc 5h, margins 2 to 4) each added layer
+  divides Var W_Schur by 6-13. In the K scan at 16^4, L_d = 2 (doc 5j "Block-HMC tuning and K
+  scan", tau 1, 3 steps): margin 4 -> 5 cuts Var W_Schur by a factor 4 and removes the saturation
   of the acceptance at K = 6-8; margin 6 brings Var W_Schur to 0.011 at 1.8x the cost per update,
   about the same per unit cost as margin 5 with twice the K. Open: how it grows towards lighter
   quarks (expected about 1/m_pi, untested); ways to need less of it (a better estimator of the
@@ -125,13 +127,17 @@ Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then N
   options 1 and 2; the reduced 7-rung ladder; the n_step scan up to 128 at margins 4, 5, 6 with the
   block-HMC tuning; cost per attempt and per step) and new open points (the 16^4 c = 1 plaquette,
   L_d = 3 and 4, option 2 at large n_step, no tau_int, NEO-REX, 4D checks); the margin item
-  rewritten. To be re-read by the user and sent by the user.
+  rewritten. To be re-read by the user and sent by the user. Out of date on one point: the 16^4
+  c = 1 plaquette was closed as a fluctuation in ab324f9 (job 66512278), after the notes (c51fcbd).
 
 ## 2. Ensembles and observables
 
 - [ ] **16^4 ensemble** (`ferm_runs/orex16_e`, 16 chains, 301 trajectories from a replicated 8^4):
   thermalised in the plaquette, but tr S(y;y) moves by 2.6 sigma between trajectories 175 and
   301, and there is no history of the topological charge. Extend it before quoting numbers.
+  Since: continued by plain HMC to trajectory 503 (job 66489415, `MODE=plaq16`); the plaquette
+  reference is now 0.564898(37), trajectories 150-503 (doc 5h "16^4 ensemble"). The charge
+  history is still missing.
 - [ ] **Pion mass at 16^4:** no plateau (a m_pi <= 0.72); needs a longer time extent or smeared
   sources if a number is wanted. (doc 5i)
 - [ ] **Scale setting:** t0 not measured; the beta interval 5.45 to 5.6 of the plan depends on it.
@@ -139,7 +145,9 @@ Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then N
 ## 3. Solver and speed
 
 - [ ] **Defaults.** `--cg-kernel iter12_c3 --force-tol 1e-5 --solver rucg` give 1.56x (8^4) and
-  1.60x (16^4) with identical accept decisions. Decide whether they become the defaults.
+  1.60x (16^4) with identical accept decisions. Decided on 12 December: the fast options become
+  the defaults. To implement; then update doc 5b "Where it is used" (the fast path is opt-in
+  everywhere) and section 6 "O-REX attempt" (the fast attempt is opt-in).
 - [ ] **Fused staggered operator; clover on the fast path; RHMC with the fused kernels.** None
   exists; staggered and clover run on the reference path only.
 - [ ] **Hasenbusch** on 4^4/8^4 (choice of kappa', layout), not wired into the drivers.
@@ -153,6 +161,11 @@ Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then N
 - [ ] **Distributed REX on GPU:** `FermionREXTarget` is tested on Gloo/CPU only.
 
 ## 5. Decisions for the user
+
+- [ ] **Review round of 12 December** (seven read-only reviews of `fermions` at bdb234a): findings
+  in `reports/review_2026-12-12/00_triage.md` (local, not in git). Two decisions are open: a
+  separate seed for the PG evaluation (it now runs on the configurations of the training), and
+  which checkout the job scripts run from after the merge (they hard-wire `--chdir neoqcd_test`).
 
 - [ ] **`Defect.protocol_patch_mask(0)` in pure gauge** holds 68 of the 104 c-dependent links,
   against its docstring; likely an off-by-one in the time slice (the box takes t_d and t_d+1, the
@@ -170,9 +183,9 @@ Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then N
 - [ ] **Code clean-up** lists of 14 and 20 November (`fermions_plan.md`).
 - [ ] **O(V) swap table** (`swap_action_difference`): restrict to the defect halo.
 - [ ] **Closing summary of `job/debug_orex_fermions.sh`** raises a TypeError for runs with one ladder
-  (LCHAINS = 1; cosmetic, the runs exit 0 and their files are complete). Line 363 of the script
-  (line 22 of the `python - "$OUT" ...` heredoc that starts at line 337; line 328 at 8685b9d)
-  formats `e['acceptance_error_chains']` with `:.3f`, and run_meta.json stores it as null when there
-  is no spread over ladders. Not fixed: the script is being edited elsewhere.
+  (LCHAINS = 1; cosmetic, the runs exit 0 and their files are complete). Line 457 of the script at
+  a198967 (in the `python - "$OUT" ...` heredoc that starts at line 431) formats
+  `e['acceptance_error_chains']` with `:.3f`, and run_meta.json stores it as null when there is no
+  spread over ladders. Not fixed; review B4 (`reports/review_2026-12-12/00_triage.md`).
 - [ ] Local `wip/*` branches with commits found nowhere else, kept until the user decides:
   wip/rex, wip/salg, wip/snf, wip/small-mutations.
