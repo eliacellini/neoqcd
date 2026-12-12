@@ -732,8 +732,9 @@ addresses that.
   `fused_hasenbusch`, "Fused Hasenbusch" below); compiled
   for D ∈ {2, 4} and N ∈ {2, 3} (other geometries use `fast`); complex128
   and complex64. Tested on the CPU (`cpu` and `loop` reproduce `--fast` dH to 1e-8 with the same
-  accept pattern, double and mixed) and operator-level on the A100; the first HMC validation on
-  the GPU (`w4f`, `w8f` against the table below, then `w16`) is still to be run.
+  accept pattern, double and mixed) and operator-level on the A100. HMC on the GPU has since been
+  validated at `w8f`: "Physics check" under "Fused MD kernels" below (job 65396507, which also
+  quotes the earlier w8f values), and the 8^4 long run of the openQCD comparison (0.566053(54)).
 
 **Fused MD kernels** (`fused_hmc.py`, opt-in; `main_hmc.py --fast --kernel cuda|cpu|auto --md-kernels ...`).
 
@@ -2789,7 +2790,8 @@ iterations at κ = 0.153 and tolerance 1e-10; R η also needs one D_rest solve, 
   for 3 Omelyan steps, plus one for the Metropolis step, plus the refresh: about 16 per update.
 - In this measurement the block HMC solves D_Λ ⊕ D_rest as one operator: 8 solves per update,
   137 (4^4) and 87 (6^4) CG iterations each. The D_rest part is wasted work, because D_rest is
-  constant. A production kernel needs D_Λ only (plan step 3: exact block determinant).
+  constant. A production kernel needs D_Λ only (plan step 3: exact block determinant). Block
+  updates on Λ only exist since (`block_lattice.py`, §5j "Block updates on a sub-lattice").
 - Times on one A100 with the fused hop kernel (`KERNEL=cuda`). With the torch operator (job
   66368513) the Schur solves are 13× and the updates 4-5× slower.
   - one Schur solve for 512 (gauge, noise) pairs: 1.4 s;
@@ -2918,7 +2920,8 @@ What 16^4 shows:
   (mixed precision) that is 6.1 s for the refresh and 4.4 s per full solve for 128 pairs (about
   200 CG iterations), i.e. 0.08 s per noise field. The block solves need 113 CG iterations (37, 64,
   92 for b = 4, 6, 8). The block updates of this measurement take 11.5 s for 16 gauge fields
-  because they still apply the full-lattice operator; a production kernel on Λ would not.
+  because they still apply the full-lattice operator; a production kernel on Λ would not (built
+  since: §5j "Block updates on a sub-lattice").
 - Option 2 (Schur accept/reject after every update) with the same block: acceptance 0.90-0.92 per
   update, one full solve per update and noise field (34 ms per field at 16^4).
 - The 8^4 block at margin 3 is the cheaper second choice (block solves 92 iterations): swap
@@ -3009,15 +3012,15 @@ What 16^4 shows:
   The block update takes 2.7 s for 64 gauge fields at τ = 1, against 3.0-3.5 s with the full block
   term.
 
-**Not done.**
-- The NEO-REX driver (the O-REX driver is §5j).
-- The exact-block-determinant kernel (plan step 3), and block updates that apply the operator on Λ
-  only (the measurement's updates still apply it on the whole lattice).
+**Not done.** (Done since: the NEO-REX driver, `main_orex_fermions.py --flow`, §5j "NEO-REX with
+fermions"; block updates that apply the operator on Λ only, §5j "Block updates on a sub-lattice";
+margin 5 at L_d = 2, §5j "Block-HMC tuning and K scan (16^4, L_d = 2)".)
+- The exact-block-determinant kernel (plan step 3).
 - The 8^4 check of the estimator against the dense det D ratio (plan §3).
 - An exact split of det R (n-th roots or Hasenbusch in κ) to use more noise fields in a swap.
 - The topological charge of the 16^4 chains as a history, to show that its distribution has
   equilibrated. Continue the chains with `MODE=resume`, and measure Q on saved checkpoints.
-- Margins above 4, and more than 16 chains at 16^4: the 16^4 errors are 10-20 %.
+- More than 16 chains at 16^4: the 16^4 errors are 10-20 %.
 
 ## 5i. Pion correlators and the PCAC quark mass (`mesons.py`, `main/measure_mesons_fermions.py`)
 
@@ -3252,7 +3255,8 @@ whole-lattice operator.
   kernels, the two Schur options, the measured tolerance knees, the block action guess, the compact
   MD with its gauge box and W_gauge from the defect plaquettes) a K = 4 attempt is 21× (option 1)
   and 12× (option 2) cheaper at 16^4. A K = 4 O-REX step then costs about 1.2× (option 1) and 1.4×
-  (option 2) a plain REX step, against 5.1-5.4× before.
+  (option 2) a plain REX step, against 5.1-5.4× before. With the difference form of the Schur
+  solves added (`--schur-difference`, "Schur solves" below) it costs 1.15× and 1.21×.
 
 The pilots are too short for τ_int(Q²). So there is no C·τ comparison with plain REX, and the
 acceptance alone does not decide.
@@ -4401,7 +4405,8 @@ What 16^4 shows:
     - At c = 1, core − outside must be 0. There the six runs give χ² = 12.2 for 6 values, so these
       errors are about 1.4× too small. Corrected, the core deficit is 1.8σ.
     - By the stated rule this is a fluctuation. A core shift of a few 1e-4 is not excluded.
-  - Open: plain REX (K = 1) is high at c = 1. Not resolved.
+  - Plain REX (K = 1) is high at c = 1. This was left open after the first two jobs; job 66512278
+    (last sub-item) closed it as a fluctuation.
     - Five REX runs give 0.565063(40). That is +3.8σ against the continued HMC and +3.0σ against
       trajectories 150-503.
     - REX − O-REX is +203(49)e-6 (4.2σ) over all 14 runs, and +216(55)e-6 (3.9σ) at L_d = 2.
@@ -4726,7 +4731,9 @@ with the same script; at L_d = 2 margin 5 is the block 12^4):
 - Of an attempt with every option on (16^4, K = 4) only solves are left at 5 % or more: the block
   force solves (46 % of option 1), the block Metropolis action solve (8 %) and the Schur solves.
   The whole-lattice Schur solves (D_rest and the full solve) are 70 % of an option-2 attempt at
-  16^4. No cheaper exact form of them was tried.
+  16^4. A cheaper exact form has since been built, the difference form (`--schur-difference`,
+  "Schur solves" above): with it the Schur part is 27 % (option 1) and 47 % (option 2) of an
+  attempt at 16^4, K = 4.
 - The fermion force of the compact MD is still computed on the whole sub-lattice (its solves need
   the whole Λ); only its active links are kept.
 - `swap_action_difference` (the swap table of plain REX, §6) is not restricted. It uses the same
@@ -5345,13 +5352,16 @@ What would cut the layer further (not measured):
 - A longer 16^4 training. The 37-epoch (quenched) and 23-epoch (joint) fields above cut Var G to
   0.36-0.60 of O-REX, and the PINN variance was still falling at the end. The 8^4 fields had 215
   epochs.
-- The residual class (accepted by `DefectPatchFlow`, never run with fermions).
+- The residual class in a run: it is accepted by `DefectPatchFlow` and exact in the tests (job
+  66844621, "NEO-REX with fermions: residual class" below), but no residual field has been
+  trained on dynamical chains or run in a pilot.
 - Training against this work. The 5d fields are trained with the 5d losses on the dynamical
   chains; neither loss contains flow_pf or the Schur term.
 - Option 2 with layers. A deterministic map followed by a Schur accept/reject is not a valid kernel
   as it stands.
 - Making the fast layer the default. The options are validated (bench, paired runs, unit tests of
-  job 66849153), but the whole fermion suite has not run on 3002103.
+  job 66849153), and the whole suite has since run on a198967 (job 66852116: 1044 tests, 0
+  failures).
 - A warm start of the layer solve.
 - τ_int and C·τ.
 
@@ -5432,9 +5442,10 @@ been run in a pilot.
   action.
 - The fermion loss uses only `field.drift`.
 
-Nothing is missing in the code. Two things are untested: only option parsing has run with this
-architecture and fermions, and no PG training of any kind has run at 16^4. The cost and memory at
-16^4 are not measured, and a real training needs the production QOS (the debug limit is 30
+Nothing is missing in the code. Only option parsing has run with this architecture and fermions.
+PG training at 16^4 has run since, for the smearing class only ("16^4 test", job 66842708, and
+"16^4 test with the fast sampler", job 66846171, above). The cost and memory of a residual field
+at 16^4 are not measured, and a real training needs the production QOS (the debug limit is 30
 minutes). The command, at 16^4 with the defect at t = s = 8 and L_d = 2:
 
     MODE=train START=/leonardo_work/INF26_sft/ecellini/ferm_runs/orex16_e/output/thermalise16/66380032/hmc/checkpoint \
