@@ -395,7 +395,8 @@ def main(argv=None):
                     orex, _, info = drv.build_orex(args, device)
                     batch = round_batch(orex, bench.bench_parity)
                     cell = run_cell(orex, batch, K, bench.bench_reps, bench.bench_warmup, bench.bench_profile, device)
-                except Exception as exc:  # noqa: BLE001 - one failing variant must not stop the others
+                except (Exception, SystemExit) as exc:  # noqa: BLE001 - one failing variant (also a refused
+                    # combination of options: parse_args raises SystemExit) must not stop the others
                     print(f"option {option} K {K} {name:>12s}: FAILED {exc.__class__.__name__}: {exc}", flush=True)
                     results["cells"].append({"option": option, "K": K, "variant": name,
                                              "error": f"{exc.__class__.__name__}: {exc}"})

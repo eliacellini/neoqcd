@@ -11,9 +11,12 @@ defect, --block-size and --margin) and is accepted on the sum of its two works:
     --option 2: W = W_gauge, every block-only update followed by a Schur accept/reject (fresh phi).
 --orex-steps takes a comma list, used in turn (one value per pair of steps with alternating parity),
 so one run measures several K on the same ensemble; K = 1 is the plain REX swap (bitwise the swap of
-main_rex_fermions.py). The --therm steps use K = 1 (plain REX swaps, flagged therm = 1).
-Wilson only. No resume: a run directory holding a previous run is refused unless --overwrite;
---max-run-minutes stops the run early and writes the outputs of the steps done.
+main_rex_fermions.py; equal to it to rounding with --wgauge-defect-plaquettes, which sums the W_gauge
+jumps over another set of plaquettes). The --therm steps use K = 1 (plain REX swaps, flagged therm = 1).
+Wilson only. No resume: a run directory holding a previous run is refused unless --overwrite, which
+deletes that run's outputs (region_plaquette.npz and final_config.* included); --max-run-minutes
+stops the run early and writes the outputs of the steps done. Every output is written atomically (a
+kill during a write leaves the previous version).
 
 NEO-REX (--flow CHECKPOINT, option 1 only; `neoqcd.fermions.neorex`, doc/fermions.md 5j "NEO-REX with
 fermions"): after every jump of a K > 1 protocol the pure-gauge defect patch layer of main_pt_obc.py
@@ -29,7 +32,7 @@ through the pure-gauge kernels and graphs, `DefectPatchFlow`). Opt-in cost optio
 outside the active links of the block, or a defect whose patch would wrap. The --therm steps stay plain
 REX; K = 1 too unless --flow-k1. Extra outputs: attempts.npz flow_gauge, lnJ, flow_pf; steps.csv
 flow_* columns; run_meta.json "flow" and "flow_inverse" (the fixed point of the inverse). Without --flow
-the driver is O-REX, unchanged. Residual class (doc 5j "NEO-REX with fermions: residual class"):
+the driver is O-REX, unchanged, and the --flow-* options are refused unless at their defaults. Residual class (doc 5j "NEO-REX with fermions: residual class"):
 --flow-flags "--nf-layer-type residual --residual-mode class --residual-n-pt 1 --residual-eta-mode hyper"
 (patch buffer 3: 3 <= t <= T - 3, 3 <= s <= L - L_d - 3); --flow-inverse-tol / --flow-inverse-max-iter
 set its fixed-point inverse (default 1e-12, 100), which stops the run if it does not converge.
@@ -39,9 +42,12 @@ Start: --start-config (a main_hmc.py / REX checkpoint at bc = 1, the run's beta 
 
 Outputs (--out, default output/orex_fermions/<auto name>):
     steps.csv          one row per step (STEP_FIELDS): K, swaps, HMC acceptance, solves and CG
-                       iterations of the trajectories (hmc_*), of the Schur term (schur_*: refresh =
-                       two solves of D_bl, action = one full solve; all of full-lattice size) and of the
-                       block pseudofermion (block_*: on Lambda only), protocol replicas and updates,
+                       iterations of the trajectories (hmc_*), of the Schur term (schur_*: by default
+                       refresh = two solves of D_bl and action = one full solve, all of full-lattice
+                       size; with --schur-lambda-sub the D_Lambda solve of a refresh runs on the
+                       sub-lattice; with --schur-difference a refresh is one D_Lambda solve and an
+                       action a full solve of a moved configuration only, none for an unmoved one) and
+                       of the block pseudofermion (block_*: on Lambda only), protocol replicas and updates,
                        seconds (wall, protocol, block updates, Schur solves); the *_solves and *_cg_iter
                        columns count batched solves, *_replica_solves multiply them by the batch;
     attempts.npz       one entry per protocol replica of every swap round: step, therm, n_step, parity,
@@ -83,7 +89,7 @@ from measure_orex_schur_fermions import c_dependent_links  # noqa: E402
 from neoqcd.fermions.defect_block import DefectBlockDecomposition, defect_block_origin, defect_link_mask  # noqa: E402
 from neoqcd.fermions.fused_hmc import parse_md_kernels  # noqa: E402
 from neoqcd.fermions._gauge import plaquette_fields  # noqa: E402
-from neoqcd.fermions.io import ObservableWriter, atomic_json_save, save_state  # noqa: E402
+from neoqcd.fermions.io import ObservableWriter, atomic_json_save, save_state, write_npz  # noqa: E402
 from neoqcd.fermions.lattice import Geometry  # noqa: E402
 from neoqcd.fermions.orex import STREAM_PROTOCOL, STREAM_SCHUR, FermionOREX  # noqa: E402
 from neoqcd.fermions.rex import STREAM_GLOBAL, STREAM_RUN, STREAM_SWAP, derived_seed  # noqa: E402
@@ -259,7 +265,31 @@ def parse_args(argv=None):
         raise SystemExit("--flow-cg-kernel needs --flow and --orex-md-kernels with cg")
     if args.flow_gauge_plaquettes and args.flow is None:
         raise SystemExit("--flow-gauge-plaquettes needs --flow")
+    validate_flow_defaults(args)
+    if args.schur_difference and args.schur_guess:
+        # the difference form never solves from the refresh's solution: --schur-guess would have no effect,
+        # and run_meta.json would record it as in use (the run is bitwise the same without it)
+        args.schur_guess = False
+        print("--schur-guess has no effect with --schur-difference: dropped (recorded as false)", file=sys.stderr,
+              flush=True)
     return args
+
+
+# --flow-* options and their defaults: without --flow (O-REX) a value other than these has no effect
+FLOW_DEFAULTS = {"flow_flags": "--nf-layer-type smearing", "flow_tol": 1e-12, "flow_seed": None, "flow_k1": False}
+
+
+def validate_flow_defaults(args):
+    """Without --flow the --flow-* options (FLOW_DEFAULTS) are refused unless at their defaults; with --flow
+    and no K > 1 (and no --flow-k1) the run is plain REX under the NEO-REX name: a warning."""
+    if args.flow is None:
+        given = [k for k, v in FLOW_DEFAULTS.items() if getattr(args, k, v) != v]
+        if given:
+            raise SystemExit(f"{', '.join('--' + k.replace('_', '-') for k in given)} need --flow (without it the run "
+                             f"is O-REX and they have no effect)")
+    elif max(args.orex_steps) <= 1 and not args.flow_k1:
+        print(f"WARNING: --flow with --orex-steps {args.orex_steps} and no --flow-k1: no layer runs (plain REX swaps)",
+              file=sys.stderr, flush=True)
 
 
 def default_name(args):
@@ -491,6 +521,11 @@ def flow_runner_flags(args):
     return [str(x) for x in base] + shlex.split(args.flow_flags)
 
 
+def optional_outputs(out):
+    """The outputs a run writes only with an option (--region-plaquettes, --save-config)."""
+    return [out / "region_plaquette.npz", out / "final_config.pt", out / "final_config.json"]
+
+
 def main(argv=None):
     t_start = time.time()
     args = parse_args(argv)
@@ -498,11 +533,15 @@ def main(argv=None):
     out = Path(args.out) if args.out else ROOT / "output" / "orex_fermions" / default_name(args)
     out.mkdir(parents=True, exist_ok=True)
     paths = {name: out / name for name in ("steps.csv", "attempts.npz", "replica_history.npz", "run_meta.json")}
-    previous = [p for p in paths.values() if p.exists()]
+    # the optional outputs of a previous run count and go too: left next to this run's they would look like its own
+    previous = [p for p in list(paths.values()) + optional_outputs(out) if p.exists()]
     if previous and not args.overwrite:
         raise SystemExit(f"{out} holds a previous run ({[p.name for p in previous]}): use --overwrite or another --out")
+    start = set() if args.start_config is None else {
+        Path(args.start_config).with_suffix(ext).resolve() for ext in (".pt", ".json")}
     for p in previous:
-        p.unlink()
+        if p.resolve() not in start:  # never the --start-config of this run (read below)
+            p.unlink()
 
     orex, generator, built = build_orex(args, device)
     geometry, block_info, fused_info = orex.geometry, built["block"], built["fused_kernel"]
@@ -552,10 +591,11 @@ def main(argv=None):
 
     def write_outputs(final=False):
         a = _concat(attempts)
-        np.savez(paths["attempts.npz"], **a)
+        write_npz(paths["attempts.npz"], a)  # atomic: no resume, so a kill during a write must keep the last copy
         if region is not None:
-            np.savez(out / "region_plaquette.npz", plaquette=np.asarray(region_rows),
-                     regions=np.array(["core", "margin", "outside"]), sites=region.sum(dim=tuple(range(1, region.dim()))).cpu().numpy())
+            write_npz(out / "region_plaquette.npz", {
+                "plaquette": np.asarray(region_rows), "regions": np.array(["core", "margin", "outside"]),
+                "sites": region.sum(dim=tuple(range(1, region.dim()))).cpu().numpy()})
         save_history(paths["replica_history.npz"], orex, min(args.therm, orex.n_steps_done))
         try:
             summary = summarize(orex, rows, attempts, args.therm)
