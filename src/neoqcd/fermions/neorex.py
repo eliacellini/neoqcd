@@ -373,6 +373,30 @@ class DefectPatchFlow:
         return out
 
 
+class _AdjointNormal:
+    """D_hat D_hat^dag of a half-lattice operator (`fast.HalfLatticeWilson` or its fused subclass), behind
+    the members the term's `_solve` and the solvers read: `normal`, `device`, `to` and the `_low` cache of
+    `FastTwoFlavourWilson._low_precision` (its complex64 copy wraps the operator's own complex64 copy).
+    No other attribute is forwarded, so nothing can silently fall back to D_hat^dag D_hat."""
+
+    def __init__(self, op):
+        self.op = op
+        self._low = None
+
+    @property
+    def device(self):
+        return self.op.device
+
+    def normal(self, x):
+        return self.op.apply(self.op.apply_dagger(x))
+
+    def to(self, dtype):
+        low = getattr(self.op, "_low", None)
+        if low is None or getattr(low, "dtype", None) != dtype:
+            low = self.op.to(dtype)
+        return _AdjointNormal(low)
+
+
 class FermionNEOREX(FermionOREX):
     """NEO-REX (module doc): `orex.FermionOREX` option 1 with the layer `flow` after every jump.
 
@@ -393,6 +417,9 @@ class FermionNEOREX(FermionOREX):
         flow_cg_kernel: the solves of the layers' pseudofermion term with the CG step kernel of the block
             term (orex_md_kernels with "cg", block_lattice "sub"); equal to rounding. Default False: the
             CG of the fused hop without it, as before.
+        flow_warm_start: the output solve of each layer's pseudofermion term started from the input
+            solution, which is known without a solve (`flow_pf`, "Warm start"); equal to the solver
+            tolerance, fewer CG iterations. Default False: the solve from zero, as before.
 
     `flow_enabled` (default True) switches the layer off without rebuilding (the thermalisation steps of
     the driver). Every record of `protocol` gains flow_gauge, lnJ and flow_pf ((B,), zero without a layer)
@@ -403,7 +430,7 @@ class FermionNEOREX(FermionOREX):
 
     def __init__(self, geometry, beta, kappa, defect_mask, ladder, blocks, flow, flow_tol=1e-12, flow_at_k1=False,
                  flow_generator=None, flow_seed=None, flow_gauge_plaquettes=False, flow_cg_kernel=False,
-                 **orex_kwargs):
+                 flow_warm_start=False, **orex_kwargs):
         if int(orex_kwargs.get("option", 1)) != 1:
             raise ValueError("FermionNEOREX: option 1 only (the Schur term once in the work)")
         if not float(flow_tol) > 0:
@@ -429,6 +456,7 @@ class FermionNEOREX(FermionOREX):
         self.flow_generator = flow_generator
         self._flow_seed = derived_seed(2026, STREAM_FLOW) if flow_seed is None else int(flow_seed)
         self.flow_cg_kernel = bool(flow_cg_kernel)
+        self.flow_warm_start = bool(flow_warm_start)
         if self.flow_cg_kernel and "cg" not in self.md_kernels:
             raise ValueError("flow_cg_kernel needs the CG step kernel of the block term (orex_md_kernels with 'cg')")
         self.flow_term = self._lambda_term(kappa, float(orex_kwargs.get("time_sign", -1.0)),
@@ -529,17 +557,87 @@ class FermionNEOREX(FermionOREX):
 
     def flow_pf(self, U, U_new):
         """S_Lambda(U_new, chi) - |xi|^2 with chi = D_Lambda_hat(U)^dag xi drawn now from `flow_generator`
-        (one solve at flow_tol), (B,) float64."""
+        (one solve at flow_tol), (B,) float64.
+
+        Default: S_Lambda(U_new, chi) = chi^dag X with X = (D'^dag D')^-1 chi solved from zero (D' =
+        D_Lambda_hat(U_new), D = D_Lambda_hat(U)). Its input-links counterpart (D^dag D)^-1 chi = D^-1 xi
+        would cost a solve of D, so it is no free guess.
+
+        Warm start (flow_warm_start). The same action written as |Y|^2 with Y = D'^-dag chi, from the
+        normal equations of the adjoint system, D' D'^dag Y = D' chi (hermitian positive definite, the
+        spectrum of D'^dag D'). Its input-links solution is D^-dag chi = xi, the draw itself, so the CG
+        starts from x0 = xi at no cost. The initial residual D' chi - D' D'^dag xi = D' (D - D')^dag xi lives
+        on the sites that the moved links' hops reach, and it is small when the layer moves the links little
+        (it is zero for an identity layer, which then needs no iteration). The solve is the term's own
+        (`_solve` with its precision, freeze, CG step kernel, convergence check at flow_tol and stats),
+        with right-hand side D' chi in place of chi and the operator D' D'^dag (`_AdjointNormal`).
+
+        Exactness. The guess changes only where the CG starts. The value returned is |D'^-dag chi|^2 - |xi|^2
+        of a converged solve (true residual within the tolerance limit, else the term raises), the same
+        function of (U, U_new, chi) as the default to the solver tolerance; xi is a function of (U, chi)
+        (xi = D^-dag chi), never of another replica, an earlier layer or the batch (with the freeze of the
+        term each sample's solve is its own). So the work, the swap decisions and detailed balance are
+        those of the default up to the tolerance, as for the guesses of `--block-action-guess`
+        (doc/fermions.md 5j); the bench and the tests measure |dW| and the decisions. Both directions are
+        the same code (chi is drawn at the input of the map that is applied, forward or inverse), and so
+        are the smearing and residual classes.
+        """
         X = self.sub.gather_links if self.sub is not None else (lambda V: V)
         term = self.flow_term
-        term.refresh(X(U), self.flow_generator)
+        if not self.flow_warm_start:
+            term.refresh(X(U), self.flow_generator)
+            S0 = term._refresh_action
+            S1 = term.action(X(U_new))
+            return (S1 - S0).to(torch.float64)
+        xi = self._refresh_with_draw(term, X(U))
         S0 = term._refresh_action
-        S1 = term.action(X(U_new))
+        S1 = self._warm_action(term, X(U_new), xi)
         return (S1 - S0).to(torch.float64)
+
+    def _refresh_with_draw(self, term, V):
+        """`term.refresh(V, flow_generator)` unchanged (the same draws and stream), returning its Gaussian
+        xi: the vector the refresh hands to `operator(V).apply_dagger` (chi = D_hat(V)^dag xi). The
+        operator is the one the refresh builds (cached per links tensor); its apply_dagger is wrapped for
+        this call only. Raises unless exactly one such call was seen and |xi|^2 is the refresh action."""
+        op = term.operator(V)
+        seen = []
+        apply_dagger = op.apply_dagger
+
+        def record(x):
+            seen.append(x)
+            return apply_dagger(x)
+
+        op.apply_dagger = record
+        try:
+            term.refresh(V, self.flow_generator)
+        finally:
+            del op.apply_dagger
+        if len(seen) != 1 or term.operator(V) is not op:
+            raise RuntimeError(f"flow_warm_start: the refresh of {type(term).__name__} did not draw through "
+                               f"operator(V).apply_dagger once ({len(seen)} calls)")
+        xi = seen[0]
+        norm = (xi.conj() * xi).real.reshape(xi.shape[0], -1).sum(1)
+        if not torch.equal(norm, term._refresh_action):
+            raise RuntimeError("flow_warm_start: the recorded draw is not the one of the refresh action")
+        return xi
+
+    def _warm_action(self, term, V, xi):
+        """S_Lambda(V, chi) = |Y|^2, Y = D_hat(V)^-dag chi by CG on D D^dag Y = D chi from x0 = xi (`flow_pf`):
+        the term's solve with its right-hand side, guess and operator swapped for this call and restored."""
+        term.stats["action_calls"] += 1
+        op = term.operator(V)
+        saved = (term._phi_h, term._X_h, term.reuse_guess)
+        term._phi_h, term._X_h, term.reuse_guess = op.apply(term._phi_h), xi, True
+        try:
+            Y = term._solve_as("action", _AdjointNormal(op), term.action_tol)
+        finally:
+            term._phi_h, term._X_h, term.reuse_guess = saved
+        return (Y.conj() * Y).real.reshape(Y.shape[0], -1).sum(1)
 
     def describe_flow(self):
         out = {"moved_links": int(self.moved_links.sum()), "flow_tol": self.flow_tol, "flow_at_k1": self.flow_at_k1,
                "flow_seed": self._flow_seed, "stream": STREAM_FLOW, "flow_cg_kernel": self.flow_cg_kernel,
+               "flow_warm_start": self.flow_warm_start,
                "flow_gauge_plaquettes": None if self.flow_plaquettes is None else self.flow_plaquettes.n_plaquettes}
         if hasattr(self.flow, "describe"):
             out["flow"] = self.flow.describe()

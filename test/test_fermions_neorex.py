@@ -468,6 +468,95 @@ class DistributionTest(unittest.TestCase):
         self.assertGreater(np.abs(lnJ).mean(), 1e-3, "\n".join(lines))
 
 
+# ---- 3b. the warm start of the layer solve (flow_warm_start) -------------------------------------------------------
+class WarmStartTest(unittest.TestCase):
+    """flow_warm_start against the solve from zero, the same streams: the links, labels and every other record
+    bitwise, flow_pf and the work to the solver tolerance, fewer CG iterations for every replica (up and down);
+    an identity layer needs no iteration; K = 1 plain REX untouched; K = 1 with the layer."""
+    LATTICE = "full"
+
+    def setUp(self):
+        self.U0 = T.smooth(4, 61)
+        self.cs = torch.tensor([0.0, 0.5, 1.0, 0.5], dtype=torch.float64)  # two up, two down
+        self.ct = torch.tensor([0.5, 1.0, 0.5, 0.0], dtype=torch.float64)
+
+    def _pair(self, flow, K, **kw):
+        out = []
+        #   [:·:]   the same seeds for both: one draw, two solves
+        for warm in (False, True):
+            neo = make_neo(flow, K=K, lattice=self.LATTICE, flow_warm_start=warm, **kw)
+            U1, rec = neo.protocol(self.U0, self.cs, self.ct, K)
+            out.append((neo, U1, rec))
+        return out
+
+    def _check_equal(self, ref, warm, label):
+        (nr, Ur, rr), (nw, Uw, rw) = ref, warm
+        self.assertTrue(torch.equal(Ur, Uw), label)
+        for key in ("gauge", "flow_gauge", "lnJ", "schur", "block_accepted"):
+            self.assertTrue(torch.equal(torch.as_tensor(rr[key]), torch.as_tensor(rw[key])), f"{label}: {key}")
+        self.assertTrue(torch.equal(nr.flow_generator.get_state(), nw.flow_generator.get_state()), label)
+        d_pf = (rr["flow_pf"] - rw["flow_pf"]).abs().max().item()
+        d_w = (rr["work"] - rw["work"]).abs().max().item()
+        self.assertLess(d_pf, 1e-8, label)
+        self.assertLess(d_w, 1e-8, label)
+        self.assertEqual(nr.flow_term.stats["solves"], nw.flow_term.stats["solves"], label)
+        it_r = nr.flow_term.stats["cg_iterations_per_sample"]
+        it_w = nw.flow_term.stats["cg_iterations_per_sample"]
+        return d_pf, it_r, it_w
+
+    def test_equal_works_fewer_iterations(self):
+        # a layer that moves the links little, as a trained one does over one of K steps
+        lines = []
+        for K in (4, 2):
+            ref, warm = self._pair(StoutTestFlow(ACTIVE, a=0.02), K)
+            d_pf, it_r, it_w = self._check_equal(ref, warm, f"K = {K}")
+            msg = f"K = {K}: iterations {it_r.tolist()} -> {it_w.tolist()}"
+            self.assertTrue(bool((it_w <= it_r).all()) and int(it_w.sum()) < int(it_r.sum()), msg)
+            self.assertGreater(ref[2]["flow_pf"].abs().min().item(), 1e-8)
+            lines.append(f"K = {K}: CG iterations per replica (up, up, down, down) {it_r.tolist()} -> {it_w.tolist()}, "
+                         f"max |d flow_pf| {d_pf:.1e}")
+        # the test layer of the other tests (rho ~ 0.1-0.2): still equal to the tolerance, iterations printed
+        ref, warm = self._pair(StoutTestFlow(ACTIVE), 4)
+        d_pf, it_r, it_w = self._check_equal(ref, warm, "strong layer")
+        lines.append(f"strong layer, K = 4: {it_r.tolist()} -> {it_w.tolist()}, max |d flow_pf| {d_pf:.1e}")
+        print(f"\nwarm start ({self.LATTICE}): " + "; ".join(lines))
+
+    def test_identity_layer_needs_no_iteration(self):
+        ref, warm = self._pair(IdentityFlow(ACTIVE), 4)
+        _, it_r, it_w = self._check_equal(ref, warm, "identity")
+        self.assertTrue(bool((it_r > 0).all()))
+        self.assertEqual(int(it_w.sum()), 0)
+        self.assertLess(warm[2]["flow_pf"].abs().max().item(), 1e-13)
+
+    def test_k1(self):
+        # plain REX at K = 1: no layer, no draw, no solve, with or without the option
+        neo = make_neo(StoutTestFlow(ACTIVE), K=1, lattice=self.LATTICE, flow_warm_start=True)
+        state = neo.flow_generator.get_state()
+        _, rec = neo.protocol(self.U0, self.cs, self.ct, 1)
+        self.assertTrue(bool((rec["flow_pf"] == 0).all()) and neo.flow_term.stats["solves"] == 0)
+        self.assertTrue(torch.equal(neo.flow_generator.get_state(), state))
+        # one layer at K = 1 (flow_at_k1): the same records to the tolerance, fewer iterations
+        ref, warm = self._pair(StoutTestFlow(ACTIVE, a=0.02), 1, flow_at_k1=True)
+        _, it_r, it_w = self._check_equal(ref, warm, "K = 1 with the layer")
+        self.assertEqual(ref[0].flow_term.stats["solves"], 1)
+        self.assertTrue(bool((it_w <= it_r).all()) and int(it_w.sum()) < int(it_r.sum()),
+                        f"{it_r.tolist()} -> {it_w.tolist()}")
+
+    def test_term_state_restored(self):
+        # the term's own state after a warm solve: no right-hand side or guess of the adjoint system left over
+        # (chi back in place: the default action solve from zero afterwards gives the same term)
+        neo = make_neo(StoutTestFlow(ACTIVE, a=0.02), lattice=self.LATTICE, flow_warm_start=True)
+        X = neo.sub.gather_links if neo.sub is not None else (lambda W: W)
+        with torch.no_grad():
+            U1, _ = neo.flow_map(self.U0, self.cs, self.ct)
+            pf = neo.flow_pf(self.U0, U1)
+            term = neo.flow_term
+            self.assertIsNone(term._X_h)
+            self.assertFalse(term.reuse_guess)
+            S1 = term.action(X(U1))
+        self.assertLess(((S1 - term._refresh_action) - pf).abs().max().item(), 1e-8)
+
+
 # ---- 1-3 with the block updates on the sub-lattice (Jarzynski not repeated: the sub path is O-REX's
 # bitwise with the identity layer, and its flow_pf is checked against the dense matrices) -----------------------
 class IdentityLayerSubTest(IdentityLayerTest):
@@ -480,6 +569,10 @@ class FlowStructureSubTest(FlowStructureTest):
 
 
 class PseudofermionSubTest(PseudofermionTest):
+    LATTICE = "sub"
+
+
+class WarmStartSubTest(WarmStartTest):
     LATTICE = "sub"
 
 
@@ -780,6 +873,41 @@ class MainDriverTest(unittest.TestCase):
                 self.assertLess(value, 1e-7, key)
             print("\nfast layer pair: max |difference| " + ", ".join(f"{k} {v:.1e}" for k, v in diffs.items())
                   + f"; {int(a['accepted'].sum())} of {a['accepted'].size} replicas accepted in both")
+
+    def test_warm_start_pair(self):
+        # --flow-warm-start on the production path of the layer solve (sub-lattice, fused hop, mixed precision,
+        # the CG step kernel) against the same run without it: the same decisions and chains, every part of
+        # the work to the solver tolerance, fewer CG iterations of the layer solves
+        main = _load("main_orex_fermions")
+        kern = ["--orex-kernel", "cuda", "--orex-block-lattice", "sub", "--orex-md-kernels", "cg", "--orex-precision",
+                "mixed", "--flow-cg-kernel", "--margin", "2", "--orex-steps", "2,3", "--steps", "6"]
+        with tempfile.TemporaryDirectory() as tmp:
+            cnf = Path(tmp) / "cnf.pt"
+            write_cnf_field(cnf, dict(CONFIG4, T=8, L=8, beta=5.6, time_slice=4, space_slice=3))
+            runs = {}
+            for name, extra in (("ref", []), ("warm", ["--flow-warm-start"])):
+                out = Path(tmp) / name
+                main.main(self.ARGS + ["--flow", str(cnf)] + kern + extra + ["--out", str(out)])
+                rows = (out / "steps.csv").read_text().splitlines()
+                head = rows[0].split(",")
+                it = sum(float(r.split(",")[head.index("flow_cg_iter")] or 0) for r in rows[1:])
+                runs[name] = (np.load(out / "attempts.npz"), json.loads((out / "run_meta.json").read_text()), it)
+            (a, meta_a, it_a), (b, meta_b, it_b) = runs["ref"], runs["warm"]
+            self.assertEqual((meta_a["run"]["flow"]["flow_warm_start"], meta_b["run"]["flow"]["flow_warm_start"]),
+                             (False, True))
+            moved = a["n_step"] > 1
+            self.assertTrue(np.any(moved) and np.all(a["lnJ"][moved] != 0))
+            for key in ("step", "n_step", "pair", "chain", "up", "c_start", "c_target", "accepted", "block_accepted",
+                        "gauge", "lnJ", "flow_gauge"):
+                np.testing.assert_array_equal(a[key], b[key], err_msg=key)
+            diffs = {key: float(np.abs(a[key] - b[key]).max()) for key in ("work", "flow_pf", "schur")}
+            for key, value in diffs.items():
+                self.assertLess(value, 1e-7, key)
+            self.assertLess(it_b, it_a)
+            with self.assertRaises(SystemExit):
+                main.main(self.ARGS + ["--flow-warm-start", "--out", str(Path(tmp) / "noflow")])
+            print("\nwarm start pair: max |difference| " + ", ".join(f"{k} {v:.1e}" for k, v in diffs.items())
+                  + f"; layer CG iterations {it_a:.0f} -> {it_b:.0f}")
 
 
 if __name__ == "__main__":
