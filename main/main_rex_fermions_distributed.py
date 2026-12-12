@@ -586,6 +586,9 @@ def run(args, argv, device, backend):
         comm.all_ok(physics == key and extra.get("rank") == rank,
                     f"--resume: checkpoint of rank {extra.get('rank')} on rank {rank}; parameters that differ "
                     f"from this run's: {'; '.join(key_differences(physics, key)) or 'none'}")
+        comm.all_ok(extra.get("seed") is None or int(extra["seed"]) == int(args.seed),
+                    f"--resume: the checkpoint's --seed is {extra.get('seed')}, this run's {args.seed} (the chain "
+                    f"continues from the checkpoint's generators: give the original seed)")
         comm.all_ok(meta["rng"]["device"].split(":")[0] == device.type,
                     f"--resume: checkpoint RNG is for {meta['rng']['device']}, run on {device}")
         comm.all_ok(int(rex_state["n_steps_done"]) == n_done and int(meta["trajectory"]) == n_done,
@@ -631,7 +634,8 @@ def run(args, argv, device, backend):
     writer = comm.rank0(open_writer, f"opening {csv_path}")
 
     total = args.therm + args.steps
-    info = run_info("main/main_rex_fermions_distributed.py", argv, device, args)
+    info = run_info("main/main_rex_fermions_distributed.py", argv, device, args,
+                    resumed_meta=meta_path if resume else None)
     info.update(lattice=list(geometry.lattice), volume=geometry.volume, start_source=source, backend=backend,
                 world_size=world, n_chains=C, fermions=args.fermions, mass=args.mass,
                 defect_links=int(defect_mask[1].sum().item()), obs_fields=list(OBS_FIELDS))

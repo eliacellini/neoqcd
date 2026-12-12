@@ -12,7 +12,11 @@ JSON copy keeps the sidecar self-describing. `load_state` checks that they agree
 Per-trajectory observables: `ObservableWriter` appends rows to a CSV with a fixed header (one
 row per trajectory and replica), floats written with 17 significant digits (`repr`-exact
 round trip), so resumed and uninterrupted runs can be compared bitwise from the text.
-`read_observables` returns the columns as numpy arrays; `write_npz` stores them as `.npz`.
+`read_observables` returns the columns as numpy arrays; `write_npz` stores them as `.npz`
+(atomically: a kill during the write leaves the previous file).
+
+`source_info` is the commit and uncommitted state of the checkout the code runs from, for the
+run records of the drivers (run_meta.json "run", run_info.json).
 
 No neoqcd.* imports outside the fermion package are needed here.
 """
@@ -21,6 +25,7 @@ import base64
 import csv
 import json
 import os
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -39,7 +44,11 @@ __all__ = [
     "read_observables",
     "write_npz",
     "atomic_json_save",
+    "source_info",
 ]
+
+# the checkout of this package (src/neoqcd/fermions/io.py -> the repository root)
+SOURCE_ROOT = Path(__file__).resolve().parents[3]
 
 STATE_FORMAT_VERSION = 1
 
@@ -225,8 +234,27 @@ def read_observables(path):
     return out
 
 
+def source_info(root=None):
+    """{"commit", "dirty", "uncommitted_changes"} of the git checkout at `root` (default: the one this
+    package is imported from): HEAD, whether tracked files differ from it, and their
+    `git status --porcelain` lines (untracked files not listed). Values are None when git or the
+    repository is unavailable (e.g. an installed copy); never raises."""
+    root = SOURCE_ROOT if root is None else Path(root)
+
+    def git(*command):
+        try:
+            return subprocess.run(["git", *command], cwd=str(root), capture_output=True, text=True,
+                                  check=True, timeout=30).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            return None
+    commit = git("rev-parse", "HEAD")
+    changes = git("status", "--porcelain", "--untracked-files=no") if commit is not None else None
+    return {"commit": commit, "dirty": None if changes is None else bool(changes),
+            "uncommitted_changes": changes}
+
+
 def write_npz(path, columns):
-    """Store a dict of columns (e.g. from `read_observables`) as an uncompressed .npz."""
+    """Store a dict of columns (e.g. from `read_observables`) as an uncompressed .npz, atomically."""
     def write(tmp):
         with open(tmp, "wb") as handle:
             np.savez(handle, **{k: np.asarray(v) for k, v in columns.items()})

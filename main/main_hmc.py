@@ -211,6 +211,7 @@ from neoqcd.fermions.io import (  # noqa: E402
     read_observables,
     restore_generator,
     save_state,
+    source_info,
     write_npz,
 )
 from neoqcd.fermions.fast import (  # noqa: E402
@@ -299,7 +300,9 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--action-tol", type=float, default=None, help="CG relative residual (Metropolis solves).")
     p.add_argument("--max-iter", type=int, default=5000, help="CG iteration cap per solve.")
     p.add_argument("--no-reuse-guess", dest="reuse_guess", action="store_false",
-                   help="Start every CG from zero (exactly reversible trajectories).")
+                   help="Start every CG from zero: a deterministic CG start (reversible to the solver "
+                        "tolerance; with --fast the batched CG still couples the chains at that level). "
+                        "Implied by the RHMC (rooted staggered), whose multishift CG always starts from zero.")
     p.add_argument("--fast", action="store_true",
                    help="Wilson or staggered: half-lattice operator and lean CG (neoqcd.fermions.fast, "
                         "fast_terms); same physics.")
@@ -881,7 +884,7 @@ def physics_key(args):
         "md_kernels": list(args.md_kernels),
         "cg_kernel": getattr(args, "cg_kernel", None),
         "solver": solver_key(vars(args)),
-        "solves": None if args.fermions == "none" else solve_key(vars(args)),
+        "solves": run_solve_key(args),
         "dd": dd_key(args),
         "start": start_key(args),
         "rhmc": rhmc_key(args),
@@ -960,6 +963,18 @@ def solve_key(settings):
     s.update({k: settings[k] for k in SOLVE_KEY_DEFAULTS if settings.get(k) is not None})
     return {"solver_tol": float(s["solver_tol"]), "action_tol": action_tolerance(s["solver_tol"], s["action_tol"]),
             "reuse_guess": bool(s["reuse_guess"])}
+
+
+def run_solve_key(args):
+    """`solve_key` of this run (None for --fermions none). The RHMC (rooted staggered) starts every
+    multishift CG from zero whatever --no-reuse-guess says, so its key has reuse_guess False: a
+    rooted run resumes with or without the flag (review 02#6)."""
+    if args.fermions == "none":
+        return None
+    key = solve_key(vars(args))
+    if is_rooted(args):
+        key["reuse_guess"] = False
+    return key
 
 
 def run_meta_parameters(meta_path):
@@ -1449,7 +1464,14 @@ def main(argv=None):
         stored["cg_kernel"] = meta.get("extra", {}).get("cg_kernel")  # older checkpoints and default: None (step)
         stored["solver"], solver_source = stored_solver_key(meta.get("extra", {}), meta_path)
         stored["solves"], solves_source = stored_solves_key(meta, meta_path)
+        if is_rooted(args) and isinstance(stored["solves"], dict):
+            stored["solves"] = dict(stored["solves"], reuse_guess=False)  # RHMC: as `run_solve_key`
         differences = resume_key_differences(stored, physics_key(args))
+        stored_seed = meta.get("extra", {}).get("seed")
+        if stored_seed is not None and int(stored_seed) != int(args.seed):
+            # the chain continues from the checkpoint's generator: a new --seed would have no effect, yet it
+            # would be recorded as the run's seed (review 05#6)
+            differences.append(f"seed: {stored_seed} -> {args.seed}")
         if differences:
             raise SystemExit("--resume: the checkpoint parameters differ from this run's: " + "; ".join(differences))
         if solver_source != "checkpoint":
@@ -1544,9 +1566,10 @@ def main(argv=None):
 
     total = args.therm + args.n_traj
     params = {k: v for k, v in vars(args).items()}
+    source = source_info()  # commit and uncommitted state of the checkout (review B10)
     run_info = {
         "script": "main/main_hmc.py", "argv": list(sys.argv[1:] if argv is None else argv),
-        "started": started, "device": str(device),
+        "started": started, "device": str(device), **source,
         "device_name": torch.cuda.get_device_name(device) if device.type == "cuda" else platform.processor(),
         "torch": torch.__version__, "python": platform.python_version(),
         "omp_num_threads": os.environ.get("OMP_NUM_THREADS"), "torch_threads": torch.get_num_threads(),
@@ -1557,7 +1580,8 @@ def main(argv=None):
         "fused_kernel": fused_info,
         "md_kernels": md_info,
         "segments": run_segments(meta_path, args.resume, {"started": started, "device": str(device),
-                                                          "first_trajectory": traj_done, "kernels": kernels}),
+                                                          "first_trajectory": traj_done, "kernels": kernels,
+                                                          "commit": source["commit"], "dirty": source["dirty"]}),
         "precision": args.precision,
         "colour_product": resolve_colour_product(args.colour_product, device) if args.fast else None,
         "hasenbusch": (None if args.kappa_heavy is None else
@@ -1580,7 +1604,7 @@ def main(argv=None):
         extra = {"seed": args.seed, "final": bool(final), "kappa_heavy": args.kappa_heavy,
                  "hasenbusch_layout": args.hasenbusch_layout, "kernel": args.kernel,
                  "link_layout": args.link_layout, "solver": solver_key(vars(args)),
-                 "solves": None if args.fermions == "none" else solve_key(vars(args))}
+                 "solves": run_solve_key(args)}
         if args.md_kernels:  # runs without --md-kernels keep the checkpoint they always had
             extra["md_kernels"] = list(args.md_kernels)
         if getattr(args, "cg_kernel", None):  # runs without --cg-kernel keep the checkpoint they always had

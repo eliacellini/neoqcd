@@ -39,7 +39,7 @@ import torch
 
 from neoqcd.fermions import mesons
 from neoqcd.fermions._gauge import mean_plaquette, plaquette_fields
-from neoqcd.fermions.io import atomic_json_save, load_state
+from neoqcd.fermions.io import atomic_json_save, load_state, source_info, write_npz
 from neoqcd.fermions.lattice import Geometry
 
 
@@ -174,9 +174,11 @@ def measure(name, prefixes, args, results, out_dir):
         entry["analysis"] = mesons.analyse_correlators(
             pp[:, :n_done], ap[:, :n_done], trace=tr[:, :n_done].real,
             meff_window=parse_window(args.meff_window), pcac_window=parse_window(args.pcac_window))
-        np.savez(out_dir / f"{name}.npz", pp=pp[:, :n_done], ap=ap[:, :n_done], trace_re=tr[:, :n_done].real,
-                 trace_im=tr[:, :n_done].imag, residual=residual[:n_done], iterations=iterations[:n_done],
-                 sites=np.array(sites[:n_done]), plaquette=np.array(plaq))
+        # atomic: rewritten after every source, a kill during the write keeps the previous sources
+        write_npz(out_dir / f"{name}.npz", dict(
+            pp=pp[:, :n_done], ap=ap[:, :n_done], trace_re=tr[:, :n_done].real, trace_im=tr[:, :n_done].imag,
+            residual=residual[:n_done], iterations=iterations[:n_done], sites=np.array(sites[:n_done]),
+            plaquette=np.array(plaq)))
         atomic_json_save(results, out_dir / "results.json")
         a = entry["analysis"]
         print(f"=== {name}: source {k} {site} done in {last:.1f} s (mean CG {iterations[k].mean():.0f}, "
@@ -240,7 +242,9 @@ def main(argv=None):
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     results = {"args": {k: v for k, v in vars(args).items() if k != "ensemble"},
-               "ensemble_args": [[n, ps] for n, ps in args.ensemble], "ensembles": {}}
+               "ensemble_args": [[n, ps] for n, ps in args.ensemble], "ensembles": {},
+               "run": {"script": "main/measure_mesons_fermions.py", "argv": list(sys.argv[1:] if argv is None else argv),
+                       "started": time.strftime("%Y-%m-%dT%H:%M:%S"), "torch": torch.__version__, **source_info()}}
     for name, prefixes in args.ensemble:
         entry = measure(name, prefixes, args, results, out_dir)
         report(name, entry)

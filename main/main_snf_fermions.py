@@ -126,6 +126,7 @@ from neoqcd.fermions.io import (  # noqa: E402
     read_observables,
     restore_generator,
     save_state,
+    source_info,
 )
 from neoqcd.fermions.lattice import Geometry  # noqa: E402
 from neoqcd.fermions.pseudofermion import convergence_limit  # noqa: E402
@@ -842,11 +843,27 @@ def clean_json(x):
     return x
 
 
-def run_info(script, argv, device, args=None):
-    """The "run" block of run_meta.json (with the fermion-operator entries of `fast_info` if args)."""
+def previous_segments(meta_path):
+    """The launch records ("run" -> "segments") of an earlier run_meta.json, [] if there is none; one
+    record rebuilt from its "run" block when it predates the segments."""
+    try:
+        run = json.loads(Path(meta_path).read_text()).get("run") or {}
+    except (OSError, ValueError, AttributeError):
+        return []
+    if not isinstance(run, dict) or not run:
+        return []
+    return run.get("segments") or [{k: run.get(k) for k in ("started", "device", "commit", "dirty")}]
+
+
+def run_info(script, argv, device, args=None, resumed_meta=None):
+    """The "run" block of run_meta.json (with the fermion-operator entries of `fast_info` if args):
+    commit and uncommitted state of the checkout (`io.source_info`) and "segments", one record per
+    launch (those of `resumed_meta`, the run_meta.json of the run being resumed, then this one)."""
+    source = source_info()
+    started = datetime.now().isoformat(timespec="seconds")
     info = {
         "script": script, "argv": list(sys.argv[1:] if argv is None else argv),
-        "started": datetime.now().isoformat(timespec="seconds"), "device": str(device),
+        "started": started, "device": str(device), **source,
         "device_name": torch.cuda.get_device_name(device) if device.type == "cuda" else platform.processor(),
         "torch": torch.__version__, "python": platform.python_version(),
         "omp_num_threads": os.environ.get("OMP_NUM_THREADS"), "torch_threads": torch.get_num_threads(),
@@ -854,7 +871,19 @@ def run_info(script, argv, device, args=None):
     }
     if args is not None:
         info.update(fast_info(args, device))
+    previous = [] if resumed_meta is None else previous_segments(resumed_meta)
+    info["segments"] = previous + [{"started": started, "device": str(device), "commit": source["commit"],
+                                    "dirty": source["dirty"]}]
     return info
+
+
+def refuse_other_seed(stored_seed, seed):
+    """A resume continues from the checkpoint's generators, so --seed has no effect on it; a --seed
+    other than the checkpoint's (when recorded) is refused rather than recorded as the run's seed
+    (review 05#6)."""
+    if stored_seed is not None and int(stored_seed) != int(seed):
+        raise SystemExit(f"--resume: the checkpoint's --seed is {stored_seed}, this run's {seed} (the chain continues "
+                         f"from the checkpoint's generators: give the original seed)")
 
 
 def _log(args, *msg):
@@ -1224,6 +1253,7 @@ def main(argv=None):
         U, meta, rng_state = load_state(pool_prefix, device=device)
         check_resume_key(with_solve_key(meta["extra"].get("physics"), meta_path, log=lambda m: _log(args, m)), key,
                          log=lambda m: _log(args, m))
+        refuse_other_seed(meta["extra"].get("seed"), args.seed)
         if meta["rng"]["device"].split(":")[0] != device.type:
             raise SystemExit(f"--resume: checkpoint RNG is for {meta['rng']['device']}, run on {device}")
         restore_generator(generator, rng_state)
@@ -1270,7 +1300,7 @@ def main(argv=None):
 
     n_batches = -(-args.eval_samples // args.batch) if args.eval_samples else 0
     params_json = {k: v for k, v in vars(args).items()}
-    info = run_info("main/main_snf_fermions.py", argv, device, args)
+    info = run_info("main/main_snf_fermions.py", argv, device, args, resumed_meta=meta_path if args.resume else None)
     info.update(lattice=list(geometry.lattice), volume=geometry.volume, start_source=source,
                 fermions=args.fermions, mass=args.mass,
                 initial_couplings={"beta": beta0, fermion_parameter(args)[0]: kappa0, "bc": bc0},

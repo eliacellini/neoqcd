@@ -136,6 +136,7 @@ from main_snf_fermions import (  # noqa: E402
     defect_key,
     fermion_kwargs,
     key_differences,
+    refuse_other_seed,
     run_info,
     staggered_key,
     start_links,
@@ -492,6 +493,7 @@ def main(argv=None):
         if stored != key:
             raise SystemExit("--resume: the checkpoint parameters differ from this run's: "
                              + "; ".join(key_differences(stored, key)))
+        refuse_other_seed(meta["extra"].get("seed"), args.seed)
         if meta["rng"]["device"].split(":")[0] != device.type:
             raise SystemExit(f"--resume: checkpoint RNG is for {meta['rng']['device']}, run on {device}")
         restore_generator(generator, rng_state)
@@ -533,7 +535,7 @@ def main(argv=None):
 
     total = args.therm + args.steps
     params_json = {k: v for k, v in vars(args).items()}
-    info = run_info("main/main_rex_fermions.py", argv, device, args)
+    info = run_info("main/main_rex_fermions.py", argv, device, args, resumed_meta=meta_path if resume else None)
     info.update(lattice=list(geometry.lattice), volume=geometry.volume, start_source=source, B=B,
                 fermions=args.fermions, mass=args.mass,
                 n_rungs=n_rungs, defect_links=int(defect_mask[1].sum().item()), obs_fields=list(OBS_FIELDS),
