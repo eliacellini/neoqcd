@@ -99,7 +99,30 @@
 #            (hmc_ref); the smoke O-REX (options 1 and 2) without flags (orex_o<n>_def) and spelled out
 #            (orex_o<n>_exp). Then the resolved options in run_meta.json and the outputs: def and exp equal
 #            (bitwise: the same options), ref on the reference path; exit 3 if not.
-# Every mode but defaults8 runs main_orex_fermions.py and main_hmc.py with --reference (PHYS, hmc_cont).
+#   valdef8  validation run of the main_hmc.py defaults (doc 5b "Defaults": no HMC chain had run with the CG
+#            kernel iter12_c3), 4 GPUs: the w8f physics (8^4, beta 5.6, kappa 0.153, B = 16, tau 1, 10 x 4
+#            Omelyan) from the thermalised chains of START8A / START8B (the long 8^4 run, trajectory 1900),
+#            seeds VSEED + 1 / + 2 (52641 / 52642): def_a, def_b (GPUs 0-1) without solver flags, ref_a, ref_b
+#            (GPUs 2-3) the identical commands with --reference (paired: same start and seed). Run length:
+#            main_hmc.py --max-minutes (the deadline less VRESERVE (150) s), no timeout. Then the analysis
+#            (numpy, analysis/orex_fermions/_load.py): per setting, plaquette, acceptance, dH, exp(-dH) and
+#            cost, with the Gamma method (the 32 chains as replicas), the error from the 32 chain means and
+#            binned errors (def from trajectory VCUT (100) on, ref from 0); def against 0.566053(54) (doc 5b);
+#            def - ref unpaired and paired (same chain and trajectory: dH, decisions, plaquette); the resolved
+#            options of run_meta.json. Exit 3 if the analysis fails. -> OUT/valdef8_analysis.json
+#   valdef16 validation run of the main_orex_fermions.py defaults (doc 5j "Defaults": no pilot had run the
+#            difference form of the Schur solves), 4 GPUs: the O-REX runs o16 / o16b of neorex16 (jobs
+#            66842708 and 66844411: seeds 16400 / 16401, start START16C, LADDER_FULL x 2 ladders, 20 plain REX
+#            steps, K cycle 4,8,16, option 1, the 12^4 block at margin 5, block HMC tau 1 with 3 steps) once
+#            without --reference and without solver or protocol-option flags (d16, d16b on GPUs 0-1: the
+#            defaults, i.e. --schur-difference --schur-tol 1e-5) and once with their own flags (l16, l16b on
+#            GPUs 2-3: N16COMMON, the LOREX Schur path --schur-guess --schur-tol 1e-6; same-job controls).
+#            Then the resolved Schur options (exit 3 unless d16 has the difference form at 1e-5 and l16 not)
+#            and, numpy only, the attempts step by step against o16 / o16b (VREF16A / VREF16B) and between l16
+#            and d16: works, decisions until the first differing decision of each ladder, the step where the
+#            configurations part. -> OUT/valdef16_steps.json
+# Every mode but defaults8, valdef8 and valdef16 (d16, d16b) runs main_orex_fermions.py and main_hmc.py with
+# --reference (PHYS, hmc_cont).
 # BLOCK_LATTICE (full) is --orex-block-lattice of the pilots; OREX_EXTRA (empty) more O-REX driver
 # options for every run (e.g. "--orex-md-kernels all --schur-lambda-sub"); GPU_B (1) is the GPU of
 # their second run (0 on a one-GPU job: both runs share it).
@@ -107,7 +130,7 @@
 # Exit code: the first non-zero exit code of a run, a flow checkpoint not there, or the summary (every run still
 # goes on). A mode that needs more GPUs than the job has (CUDA_VISIBLE_DEVICES, else nvidia-smi -L) stops before
 # any run with exit 2: ladder min(LGPUS, runs of LRUNS), plaq16/b/c and layer16 4 (sbatch --gpus-per-node=4),
-# pilot8/16 GPU_B + 1, neorex8/16 NGPUS / GPUS. LAT other than 8 or 16 is refused (exit 2).
+# pilot8/16 GPU_B + 1, neorex8/16 NGPUS / GPUS, valdef8/16 4. LAT other than 8 or 16 is refused (exit 2).
 # Usage: sbatch --chdir=<worktree> -J ferm-<tag>-orex job/debug_tests_fermions.sh <units> -- \
 #            env MODE=pilot8 bash job/debug_orex_fermions.sh
 
@@ -312,6 +335,332 @@ for o in (1, 2):
     if adiff or sdiff or len(sa) != len(sb):
         bad.append(f"orex option {o}: def and exp outputs differ ({adiff + sdiff})")
 print("=== DEFAULTS CHECK", "PASS" if not bad else "FAIL: " + "; ".join(bad))
+sys.exit(1 if bad else 0)
+PYEOF
+    ;;
+  valdef8)
+    need_gpus 4
+    VSEED="${VSEED:-52640}" VCUT="${VCUT:-100}" SUMMARY_S="${VRESERVE:-150}"
+    m=$(minutes_left 1)
+    # the w8f physics of doc 5b (the long 8^4 run): no solver option on the command line
+    hmc8=(main/main_hmc.py --device cuda --D 4 --T 8 --L 8 --N 3 --fermions wilson --beta 5.6 --kappa 0.153 --batch 16
+          --tau 1.0 --n-steps 10 --n-gauge-substeps 4 --integrator omelyan --therm 0 --n-traj 1000000 --meas-every 10
+          --checkpoint-every 100 --max-minutes "$m")
+    gpu=0 NAMES=()
+    for v in def ref; do
+      for s in a b; do
+        if [[ "$s" == a ]]; then start="$START8A" seed=$(( VSEED + 1 )); else start="$START8B" seed=$(( VSEED + 2 )); fi
+        x=(); [[ "$v" == ref ]] && x=(--reference)
+        echo "=== $(date -Is) GPU ${gpu} ${v}_${s} (--max-minutes ${m}): start ${start}, seed ${seed}, ${x[*]:-no solver flags}"
+        CUDA_VISIBLE_DEVICES="$gpu" python "${hmc8[@]}" ${x[@]+"${x[@]}"} --start-config "$start" --seed "$seed" \
+          --out "$OUT/${v}_${s}" > "$OUT/${v}_${s}.log" 2>&1 &
+        PIDS[${v}_${s}]=$!
+        NAMES+=("${v}_${s}"); gpu=$(( gpu + 1 ))
+      done
+    done
+    finish "${NAMES[@]}"
+    python - "$OUT" "$VCUT" <<'PYEOF' || failed 3
+import csv, json, math, sys
+from pathlib import Path
+import numpy as np
+sys.path.insert(0, str(Path("analysis/orex_fermions").resolve()))
+from _load import clean, fmt, gamma_method  # noqa: E402  (numpy only: Wolff's Gamma method, the chains as replicas)
+
+out, cut = Path(sys.argv[1]), int(sys.argv[2])
+P_LONG, E_LONG = 0.566053, 0.000054  # doc 5b, the long 8^4 run (64 chains)
+FIELDS = ("plaquette", "accepted", "exp_mdH", "dH", "wall_s", "solves", "cg_iter", "cg_iter_replica", "max_residual")
+KEYS = ("fast", "kernel", "link_layout", "md_kernels", "cg_kernel", "precision", "solver", "force_guess", "force_tol",
+        "solver_tol", "action_tol", "check_every", "inner_tol", "max_outer", "on_unconverged", "seed", "start_config",
+        "batch", "tau", "n_steps", "n_gauge_substeps", "integrator", "max_minutes")
+WANT = {"fast": True, "kernel": "cuda", "md_kernels": ["gauge_force", "update", "fermion_force", "cg"],
+        "cg_kernel": "iter12_c3", "precision": "mixed", "solver": "rucg", "force_guess": "zero", "force_tol": 1e-5}
+
+
+def load(name):
+    """Columns (n, B) of the complete trajectories 0 .. n-1 of OUT/name/observables.csv."""
+    rows = {}
+    with open(out / name / "observables.csv", newline="", encoding="utf-8") as fh:
+        reader = csv.reader(fh)
+        head = next(reader)
+        col = {k: i for i, k in enumerate(head)}
+        for row in reader:
+            if len(row) != len(head):
+                continue
+            try:
+                rows[(int(row[col["traj"]]), int(row[col["replica"]]))] = [
+                    float(row[col[k]]) if row[col[k]] != "" else math.nan for k in FIELDS]
+            except ValueError:
+                continue
+    B = 1 + max(b for _, b in rows)
+    n = 0
+    while all((n, b) in rows for b in range(B)):
+        n += 1
+    d = np.array([[rows[(t, b)] for b in range(B)] for t in range(n)])
+    return {k: d[:, :, i] for i, k in enumerate(FIELDS)}
+
+
+def mean_stats(x):
+    """x (n, C), one column per chain: the Gamma method (chains as replicas, S = 2), the error from the C
+    chain means (each chain one block), errors of bins of b trajectories of every chain, chi^2 of the
+    chain means (chain errors from the common tau_int); "error" = the larger of Gamma and chain means."""
+    g = gamma_method(x)
+    m = x.mean(axis=0)
+    res = {"value": float(x.mean()), "n_per_chain": int(x.shape[0]), "chains": int(x.shape[1]),
+           "gamma_error": g["error"], "tau_int": g["tau_int"], "window": g["window"],
+           "chain_means_error": float(m.std(ddof=1) / math.sqrt(m.size)), "binned_errors": {}}
+    e = x.std(axis=0, ddof=1) * math.sqrt(2 * g["tau_int"] / x.shape[0]) if math.isfinite(g["tau_int"]) else None
+    if e is not None and np.all(e > 0):
+        res["chi2_chain_means"], res["dof"] = float((((m - x.mean()) / e) ** 2).sum()), int(m.size - 1)
+    for b in (10, 25, 50, 100, 200, 400):
+        nb = x.shape[0] // b
+        if nb >= 2:
+            bm = x[:nb * b].reshape(nb, b, x.shape[1]).mean(axis=1).reshape(-1)
+            res["binned_errors"][str(b)] = float(bm.std(ddof=1) / math.sqrt(bm.size))
+    res["error"] = float(max([res["chain_means_error"]] + ([g["error"]] if math.isfinite(g["error"]) else [])))
+    return res
+
+
+def setting(names, c):
+    runs = [load(n) for n in names]
+    n = min(r["plaquette"].shape[0] for r in runs)
+    res = {"runs": list(names), "trajectories": [int(r["plaquette"].shape[0]) for r in runs], "cut": c, "used": n - c}
+    if n - c < 8:
+        return res
+    for k in ("plaquette", "accepted", "exp_mdH", "dH"):
+        res[k] = mean_stats(np.hstack([r[k][c:n] for r in runs]))
+    dh = np.hstack([r["dH"][c:n] for r in runs])
+    res["dH_rms"] = float(np.sqrt((dh ** 2).mean()))
+    res["plaquette_cut_scan"] = {str(cc): mean_stats(np.hstack([r["plaquette"][cc:n] for r in runs]))
+                                 for cc in (0, 200, 500, 1000) if cc != c and n - cc >= 200}
+    res["cost"] = []
+    for name, r in zip(names, runs):
+        sv, it, rep = r["solves"][:, 0], r["cg_iter"][:, 0], r["cg_iter_replica"]
+        res["cost"].append({"run": name, "trajectories": int(sv.size),
+                            "seconds_per_traj": float(r["wall_s"][1:, 0].mean()) if sv.size > 1 else math.nan,
+                            "solves_per_traj": float(sv.mean()), "cg_iter_per_traj": float(it.mean()),
+                            "cg_iter_per_solve": float(it.sum() / sv.sum()),
+                            "cg_iter_replica_per_solve": float(rep.sum() / (sv.sum() * rep.shape[1])),
+                            "max_residual": float(np.nanmax(r["max_residual"]))})
+    return res
+
+
+def paired(dn, rn):
+    """The same chain and trajectory of the default run dn and the --reference run rn (same start and seed)."""
+    D, R = load(dn), load(rn)
+    n = min(D["plaquette"].shape[0], R["plaquette"].shape[0])
+    ddh = D["dH"][:n] - R["dH"][:n]
+    same = D["accepted"][:n] == R["accepted"][:n]
+    dP = D["plaquette"][:n] - R["plaquette"][:n]
+    where = np.argwhere(~same)
+    return {"pair": [dn, rn], "trajectories": int(n), "rows": int(same.size), "decisions_differ": int(where.shape[0]),
+            "first_differing_trajectory_per_chain": [int(np.argmin(same[:, b])) if not same[:, b].all() else None
+                                                     for b in range(same.shape[1])],
+            "differing": [{"traj": int(t), "chain": int(b), "dH_def": float(D["dH"][t, b]), "dH_ref": float(R["dH"][t, b]),
+                           "accepted_def": int(D["accepted"][t, b])} for t, b in where[:20]],
+            "abs_ddH_max_per_traj": np.abs(ddh).max(axis=1).tolist(),
+            "abs_ddH_median_per_traj": np.median(np.abs(ddh), axis=1).tolist(),
+            "abs_dP_max_per_traj": np.abs(dP).max(axis=1).tolist()}, dP
+
+
+res, bad = {"cut": cut, "P_long": [P_LONG, E_LONG]}, []
+for name in ("def_a", "def_b", "ref_a", "ref_b"):
+    meta = json.loads((out / name / "run_meta.json").read_text())
+    p, r = meta["parameters"], meta["run"]
+    fk, mk = r.get("fused_kernel") or {}, r.get("md_kernels") or {}
+    res[f"meta_{name}"] = {"parameters": {k: p.get(k) for k in KEYS}, "defaults": r.get("defaults"),
+                           "force_solves": r.get("force_solves"), "hop": fk.get("resolved"), "md": mk.get("target"),
+                           "kernels": (r.get("segments") or [{}])[-1].get("kernels"), "commit": r.get("commit"),
+                           "dirty": r.get("dirty"), "cg_iter_definition": r.get("cg_iter_definition"),
+                           "trajectories_done": meta.get("trajectories_done"), "time_limit": r.get("time_limit")}
+    print(f"--- {name}: {json.dumps(res[f'meta_{name}'], default=str)}")
+    if name.startswith("def"):
+        miss = {k: p.get(k) for k, v in WANT.items() if p.get(k) != v}
+        if miss:
+            bad.append(f"{name} resolved {miss}")
+    elif p.get("fast") is not False:
+        bad.append(f"{name}: --reference is not the reference path")
+print("=== OPTIONS CHECK", "PASS" if not bad else "FAIL: " + "; ".join(bad))
+
+for label, names, c in (("def", ("def_a", "def_b"), cut), ("ref", ("ref_a", "ref_b"), 0)):
+    s = res[label] = setting(names, c)
+    print(f"=== {label} ({', '.join(names)}): trajectories per run {s['trajectories']}, cut {c}, {s['used']} used per chain")
+    if "plaquette" not in s:
+        continue
+    for k in ("plaquette", "accepted", "exp_mdH", "dH"):
+        g = s[k]
+        line = (f"    {k:9s} {fmt(g['value'], g['error'])}: Gamma {g['gamma_error']:.2e} (tau_int {g['tau_int']:.2f}, "
+                f"window {g['window']}), {g['chains']} chain means {g['chain_means_error']:.2e}")
+        if "chi2_chain_means" in g:
+            line += f" (chi2 {g['chi2_chain_means']:.1f} / {g['dof']})"
+        print(line + f"; binned {', '.join(f'{b}: {e:.2e}' for b, e in g['binned_errors'].items())}")
+    print(f"    rms dH {s['dH_rms']:.4f}; <exp(-dH)> - 1 = {(s['exp_mdH']['value'] - 1) / s['exp_mdH']['error']:+.2f} sigma")
+    for cc, g in s["plaquette_cut_scan"].items():
+        print(f"    plaquette from trajectory {cc}: {fmt(g['value'], g['error'])}")
+    for cst in s["cost"]:
+        print(f"    {cst['run']}: {cst['trajectories']} trajectories, {cst['seconds_per_traj']:.3f} s/traj, "
+              f"{cst['solves_per_traj']:.1f} solves/traj, {cst['cg_iter_per_traj']:.0f} CG it/traj, "
+              f"{cst['cg_iter_per_solve']:.1f} CG it/solve (batch), {cst['cg_iter_replica_per_solve']:.1f} per replica, "
+              f"max residual {cst['max_residual']:.2e}")
+
+d, r = res["def"].get("plaquette"), res["ref"].get("plaquette")
+if d:
+    e = math.hypot(d["error"], E_LONG)
+    res["def_minus_long"] = {"value": d["value"] - P_LONG, "error": e}
+    print(f"=== def - 0.566053(54) = {fmt(d['value'] - P_LONG, e)} ({(d['value'] - P_LONG) / e:+.2f} sigma); "
+          f"resolvable: 2 sigma = {2 * e:.1e}, 3 sigma = {3 * e:.1e}")
+if d and r:
+    e = math.hypot(d["error"], r["error"])
+    res["def_minus_ref_unpaired"] = {"value": d["value"] - r["value"], "error": e}
+    print(f"=== def - ref, unpaired (def from {cut}, ref all): {fmt(d['value'] - r['value'], e)} "
+          f"({(d['value'] - r['value']) / e:+.2f} sigma)")
+pp, dps = [], []
+for s in ("a", "b"):
+    x, dP = paired(f"def_{s}", f"ref_{s}")
+    pp.append(x)
+    dps.append(dP)
+    t = np.array(x["abs_dP_max_per_traj"])
+    print(f"=== paired def_{s} / ref_{s}: {x['trajectories']} trajectories x 16 chains; decisions that differ "
+          f"{x['decisions_differ']} of {x['rows']} (first per chain {x['first_differing_trajectory_per_chain']}); "
+          f"|dH_def - dH_ref| max at trajectory 0 {x['abs_ddH_max_per_traj'][0]:.2e}, median per trajectory "
+          f"{', '.join(f'{v:.1e}' for v in x['abs_ddH_median_per_traj'][:12])}; max |dP| per trajectory "
+          f"{', '.join(f'{v:.1e}' for v in t[:12])}")
+    for row in x["differing"]:
+        print(f"    differs: {row}")
+res["paired"] = pp
+n = min(dp.shape[0] for dp in dps)
+if n:
+    m = np.hstack([dp[:n] for dp in dps]).mean(axis=0)
+    res["paired_dP"] = {"trajectories": int(n), "value": float(m.mean()), "error": float(m.std(ddof=1) / math.sqrt(m.size))}
+    print(f"=== paired plaquette difference def - ref over trajectories 0-{n - 1} (error from the {m.size} chains): "
+          f"{fmt(res['paired_dP']['value'], res['paired_dP']['error'])}")
+(out / "valdef8_analysis.json").write_text(json.dumps(clean(res), indent=1) + "\n")
+print(f"=== analysis written to {out / 'valdef8_analysis.json'}")
+sys.exit(1 if bad else 0)
+PYEOF
+    echo "=== $(date -Is) done: $OUT (exit ${JOB_RC})"
+    exit "$JOB_RC" ;;
+  valdef16)
+    need_gpus 4
+    VREF16A="${VREF16A:-$R/neo2_e/output/orex_fermions/neorex16_66842708/o16}"
+    VREF16B="${VREF16B:-$R/neo2_e/output/orex_fermions/neorex16_66844411/o16b}"
+    m=$(minutes_left 1)
+    # the physics, ladder, start and protocol of o16 / o16b (their run_meta.json), without --reference and without
+    # any solver or protocol-option flag: the HMC, block and Schur options are the driver's defaults
+    v16=("${PHYS0[@]}" --T 16 --L 16 --n-steps 10 --time-slice 8 --space-slice 8 --ladder "$LADDER_FULL" --n-chains 2
+         --therm 20 --start-repeat --swap-parity alternating --orex-steps 4,8,16 --option 1 --block-size 12 --margin 5
+         --block-tau 1.0 --block-md-steps 3 --block-gauge-substeps 4 --start-config "$START16C" --save-every 25)
+    l16=("${N16COMMON[@]}" --n-chains 2 --therm 20 --orex-steps 4,8,16 --save-every 25)  # the neorex16 O-REX runs
+    run 0 d16 "$m" "${v16[@]}" --seed 16400
+    run 1 d16b "$m" "${v16[@]}" --seed 16401
+    run 2 l16 "$m" "${l16[@]}" --seed 16400
+    run 3 l16b "$m" "${l16[@]}" --seed 16401
+    NAMES=(d16 d16b l16 l16b)
+    finish "${NAMES[@]}"
+    python - "$OUT" "$VREF16A:$OUT/d16" "$VREF16B:$OUT/d16b" "$VREF16A:$OUT/l16" "$VREF16B:$OUT/l16b" \
+      "$OUT/l16:$OUT/d16" "$OUT/l16b:$OUT/d16b" <<'PYEOF' || failed 3
+import json, sys
+from pathlib import Path
+import numpy as np
+sys.path.insert(0, str(Path("analysis/orex_fermions").resolve()))
+from _load import clean, load_attempts, load_history, load_meta  # noqa: E402  (numpy only)
+
+out = Path(sys.argv[1])
+KEYS = ("step", "parity", "n_step", "pair", "chain", "up", "c_start", "c_target")
+OPTS = ("reference", "fast", "kernel", "md_kernels", "precision", "force_guess", "force_tol", "orex_kernel",
+        "orex_precision", "orex_block_lattice", "orex_md_kernels", "schur_lambda_sub", "orex_compact_md", "orex_gauge_box",
+        "wgauge_defect_plaquettes", "block_action_guess", "block_tol", "block_force_tol", "schur_difference", "schur_tol",
+        "schur_guess")
+bad, res = [], {"runs": {}, "pairs": []}
+for name in ("d16", "d16b", "l16", "l16b"):
+    meta = load_meta(out / name)
+    p = meta.get("parameters", {})
+    res["runs"][name] = {"options": {k: p.get(k) for k in OPTS}, "defaults": meta.get("run", {}).get("defaults"),
+                         "steps_done": meta.get("steps_done")}
+    print(f"--- {name}: {json.dumps(res['runs'][name], default=str)}")
+    diff = name.startswith("d")
+    if p.get("schur_difference") is not diff or p.get("schur_tol") != (1e-5 if diff else 1e-6) or p.get("schur_guess") is diff:
+        bad.append(name)
+print("=== SCHUR OPTIONS CHECK", "PASS" if not bad else f"FAIL: {bad}")
+
+
+def ordered(a):
+    idx = np.lexsort((a["up"], a["chain"], a["pair"], a["parity"], a["step"]))  # step first, down before up
+    return {k: v[idx] for k, v in a.items()}
+
+
+def quant(x):
+    return {q: float(np.quantile(x, v)) for q, v in (("median", 0.5), ("q90", 0.9), ("max", 1.0))} if x.size else None
+
+
+#  \_(o_o)_/   two runs, one seed: where do they part?
+for spec in sys.argv[2:]:
+    f, r = spec.split(":")
+    A, B = ordered(load_attempts(f)), ordered(load_attempts(r))
+    pf, pr = load_meta(f).get("parameters", {}), load_meta(r).get("parameters", {})
+    common = np.intersect1d(np.unique(A["step"]), np.unique(B["step"]))
+    A = {k: v[np.isin(A["step"], common)] for k, v in A.items()}
+    B = {k: v[np.isin(B["step"], common)] for k, v in B.items()}
+    pair = {"ref": f, "run": r, "steps": [int(common.min()), int(common.max())] if common.size else None,
+            "parameters_that_differ": {k: [pf.get(k), pr.get(k)] for k in sorted(set(pf) | set(pr))
+                                       if pf.get(k) != pr.get(k) and k not in ("out", "max_run_minutes", "defaults")}}
+    print(f"=== {Path(f).name} -> {Path(r).name}: common steps {pair['steps']}; parameters that differ "
+          f"{json.dumps(pair['parameters_that_differ'], default=str)}")
+    if A["step"].size != B["step"].size or any(not np.array_equal(A[k], B[k]) for k in KEYS):
+        pair["matched"] = False
+        print("    attempts do not match row by row: no step-by-step comparison")
+        res["pairs"].append(pair)
+        continue
+    pair["matched"], pair["ladders"] = True, []
+    for c in np.unique(A["chain"]):
+        a = {k: v[A["chain"] == c] for k, v in A.items()}
+        b = {k: v[B["chain"] == c] for k, v in B.items()}
+        n2 = a["step"].size // 2
+        two = {k: a[k][:2 * n2].reshape(n2, 2) for k in ("step", "parity", "pair", "up")}
+        if a["step"].size % 2 or not (np.all(two["up"] == [False, True])
+                                      and all(np.all(two[k][:, 0] == two[k][:, 1]) for k in ("step", "parity", "pair"))):
+            print(f"    ladder {c}: rows are not up/down pairs; skipped")
+            continue
+        wa, wb = a["work"].reshape(n2, 2).sum(axis=1), b["work"].reshape(n2, 2).sum(axis=1)
+        da, db = a["accepted"].reshape(n2, 2)[:, 0], b["accepted"].reshape(n2, 2)[:, 0]
+        k = np.flatnonzero(da != db)
+        first = int(k[0]) if k.size else n2  # attempts compared: those before the first differing decision
+        rows, K = slice(0, 2 * first), a["n_step"][:2 * first]
+        dW = np.abs(a["work"][rows] - b["work"][rows])
+        lad = {"ladder": int(c), "attempts": int(n2), "compared": first, "decisions_differ_in_all": int(k.size),
+               "max_abs_d_gauge": float(np.abs(a["gauge"][rows] - b["gauge"][rows]).max()) if first else None,
+               "max_abs_d_schur_S0": float(np.nanmax(np.abs(a["schur_S0"][rows] - b["schur_S0"][rows]))) if first else None,
+               "max_abs_dW_K1": float(dW[K == 1].max()) if np.any(K == 1) else None,
+               "abs_dW_replica_K": {str(kk): quant(dW[K == kk]) for kk in sorted(set(K.tolist())) if kk > 1},
+               "abs_dW_pair": quant(np.abs(wa[:first] - wb[:first])),
+               "same_block_decisions": bool(np.array_equal(a["block_accepted"][rows], b["block_accepted"][rows]))}
+        if k.size:
+            i = int(k[0])
+            lad["first_differing"] = {"step": int(two["step"][i, 0]), "K": int(a["n_step"][2 * i]), "edge": int(two["pair"][i, 0]),
+                                      "W_pair_ref": float(wa[i]), "W_pair_run": float(wb[i]), "abs_dW_pair": float(abs(wa[i] - wb[i])),
+                                      "accepted_ref": bool(da[i]), "accepted_run": bool(db[i]),
+                                      "exp_minus_W_ref": float(np.exp(-wa[i])), "exp_minus_W_run": float(np.exp(-wb[i]))}
+        pair["ladders"].append(lad)
+        print(f"    ladder {c}: {first} of {n2} attempts before the first differing decision"
+              + (f" {lad['first_differing']}" if k.size else " (none differs)")
+              + f"; max |d gauge| {lad['max_abs_d_gauge']}, max |d eta^dag eta| {lad['max_abs_d_schur_S0']}, "
+              f"max |dW| at K = 1 {lad['max_abs_dW_K1']}; |dW| per replica by K {lad['abs_dW_replica_K']}; "
+              f"|dW_pair| {lad['abs_dW_pair']}; same block decisions {lad['same_block_decisions']}")
+    try:
+        hf, hr = load_history(f), load_history(r)
+        n = min(hf["n_steps"], hr["n_steps"])
+        part = ((hf["labels"][:n] != hr["labels"][:n]) | (np.abs(hf["plaquette"][:n] - hr["plaquette"][:n]) > 1e-12)).any(axis=1)
+        pair["configurations_differ_from_step"] = [int(np.argmax(part[:, c])) if part[:, c].any() else None
+                                                  for c in range(part.shape[1])]
+        keep = np.broadcast_to((~part)[:, None, :], hf["plaquette"][:n].shape)
+        dP = np.abs(hf["plaquette"][:n] - hr["plaquette"][:n])[keep]
+        pair["max_abs_dP_while_identical"] = float(dP.max()) if dP.size else None
+        print(f"    configurations differ from step (per ladder; None = never in {n} steps) "
+              f"{pair['configurations_differ_from_step']}; max |dP| before {pair['max_abs_dP_while_identical']}")
+    except (OSError, KeyError, ValueError) as exc:
+        print(f"    history: {exc}")
+    res["pairs"].append(pair)
+(out / "valdef16_steps.json").write_text(json.dumps(clean(res), indent=1, default=str) + "\n")
+print(f"=== written {out / 'valdef16_steps.json'}")
 sys.exit(1 if bad else 0)
 PYEOF
     ;;
