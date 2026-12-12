@@ -74,14 +74,32 @@ Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then N
   - The layers add 14-31 % per attempt: 0.28 s per layer, mostly the 12^4 Lambda solve at
     flow_tol 1e-12, plus the map on the whole lattice.
 
+  16^4 with the fast sampler (wip/neo3 ed2974b-3002103, doc 5j "16^4 test with the fast
+  sampler"; jobs 66846171, 66847404, 66849153):
+  - The PG trainer has an opt-in fast sampler (`--fast --kernel cuda --md-kernels all`). An epoch
+    takes 36 s (quenched loss) or 58 s (joint), against 239 and 251 s before. Of the quenched 36 s,
+    18.6 s go to a fermion solve that the loss uses only as a metric.
+  - The fields were trained for 37 epochs (quenched) and 23 (joint) in one debug job each. The PINN
+    variance fell by ~40 % and was still falling.
+  - Pilot: Var G drops to 0.36-0.60 of O-REX and A rises by +0.15-0.19 at K = 4.
+    - With the plain layer, the gain in wall time per attempt is 1.17 / 0.93 / 0.81 (quenched
+      pool, K = 4 / 8 / 16).
+    - With the fast layer (fused map + CUDA graphs from --flow-flags, --flow-gauge-plaquettes,
+      --flow-cg-kernel; layers 0.074 / 0.149 / 0.297 s per attempt, ×0.59) it is 1.27 / 1.02 /
+      0.94.
+    - A per second at K = 4 is +19 % over the best O-REX. This is a proxy: no τ.
+  - Jarzynski is fine (jk at K = 8 is at −3σ) and so is the c = 1 plaquette.
+  - flow-tol knee 1e-8: −29 % of the layer, |ΔW| ≤ 6e-6, decisions unchanged.
+  - State and command lines to resume: `reports/review_2026-12-12/neo3_state.md`.
+
   Left:
-  - A longer 16^4 training (decision pending). At this cost the 8^4 length of 215 epochs is
-    ~15 h per field, and the halving of the PINN variance seen at 8^4 is ~1.7 h. The trajectory
-    is 91 % of an epoch: the fused HMC in the PG trainer (a change in pg.py) would cut an epoch
-    to ~30 s (joint) or ~18 s (quenched). The quenched loss does as well as the joint one and is
-    cheaper. An 8^4 field cannot be loaded at 16^4: the layer's checkpoint semantics hold T and L
-    (pure-SU(3) code).
-  - A cheaper layer: a looser --flow-tol, and the map on the sub-lattice.
+  - The whole fermion suite on wip/neo3 (only the neorex, orex_compact, pg and rex_kernels units
+    have run), then a merge into fermions.
+  - A longer 16^4 training: resume train16k. The quenched loss is enough, and could skip its
+    metric-only fermion solve. An 8^4 field cannot be loaded at 16^4: the layer's checkpoint
+    semantics hold T and L (pure-SU(3) code).
+  - The pilot repeated with the longer fields, the fast layer and --flow-tol 1e-8, then tau_int.
+  - A warm start of the layer solve (the block solve is 94 % of the remaining layer cost).
   - The residual class.
   - Residual class: adapter, `--flow-inverse-*` and tests done (doc 5j residual subsection); left: a 16^4 PG field, a run.
   - Training against the fermion NEO-REX work (flow_pf and the Schur term are in no loss).

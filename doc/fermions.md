@@ -5225,17 +5225,118 @@ Reading:
   −57(110); trained pool +63(59), against O-REX −24(80). O-REX − trained per rung: χ² 10.5 for 10.
 - Outputs: `ferm_wt/neo3_e/output/orex_fermions/neorex16_66847404/` (qk, jk, qkb, jkb).
 
+Cost of the layer (job 66849153, code 3002103, `MODE=layer16`, 28 minutes):
+- On GPU 0, `bench_orex_fermions.py` at K = 4 with every variant and at K = 16 with three. Each
+  cell: 20 replicas, 3 repetitions × 10 attempts on the same configurations, so the variants pair
+  attempt by attempt.
+- On the other three GPUs, paired runs with every option on.
+- The same job ran `test_fermions_neorex` and `test_fermions_orex_compact`: 40 tests, OK.
+
+Before the options:
+- The phase-3 pilots ran the patch map in torch without CUDA graphs. `DefectPatchFlow` parsed
+  `--fused-kernels` and `--cuda-graphs` from `--flow-flags` and dropped them, because main_pt_obc.py
+  sets them on the classes in its main(), which the fermion driver never calls. The flow flags in
+  run_meta.json of those runs are `--nf-layer-type smearing --use-hyper-smearing
+  --hyper-smearing-mode class --hyper-hidden-dim 16 --hyper-depth 2`.
+- The block solve of the layer already ran on the 12^4 sub-lattice with the fused hop
+  (`--orex-kernel cuda --orex-block-lattice sub`). Only the CG step kernel was missing.
+- The map already worked on the cut patch. Its whole-lattice parts are the embedding and the
+  index_copy, 0.5 ms per attempt.
+- The layer's gauge action change ran on the whole lattice, and steps.csv did not time it (flow_s =
+  map + solve).
+
+The options (e335127), all opt-in, defaults unchanged:
+- `--fused-kernels --cuda-graphs` in `--flow-flags` now reach the layer instance
+  (`DefectPatchFlow._runtime_options`). The flow record of run_meta.json gives fused_kernels,
+  fused_status and cuda_graphs. Graphs are captured per batch shape: one forward/inverse pair per
+  shape of the up/down sub-batches.
+- `--flow-gauge-plaquettes`: the gauge change on the plaquettes that hold a moved link
+  (`rex.DefectPlaquettes(..., links=moved)`). It is exact: every other plaquette has bitwise equal
+  links in U and U_new.
+- `--flow-cg-kernel`: the CUDA CG step kernel in the layer solves (needs `cg` in
+  `--orex-md-kernels`).
+- `--flow-tol` already existed (default 1e-12).
+
+Bench at K = 4, seconds per attempt. "Layers" = map / block solve / gauge change; per batched layer
+in brackets. Speed-up and max |ΔW| are against t12 on the same attempts. In every cell, 0 of 600
+swap decisions and 0 block or Schur acceptances differ from t12.
+
+| variant | protocol | layers | map / solve / gauge | CG it per layer | speed-up | max abs dW |
+|---|---|---|---|---|---|---|
+| t12 (phase 3) | 0.4143 | 0.1418 (0.355) | 0.0424 / 0.0770 / 0.0224 | 157 | 1 | 0 |
+| t10 | 0.4021 | 0.1291 | – / 0.0642 / – | 130 | 1.030 | 1.2e-6 |
+| t8 | 0.3905 | 0.1175 | – / 0.0527 / – | 100 | 1.061 | 3.6e-6 |
+| t6 | 0.3738 | 0.1010 | – / 0.0362 / – | 67 | 1.108 | 1.3e-3 |
+| fused kernels | 0.3812 | 0.1082 | 0.0088 / – / – | 157 | 1.087 | 3.8e-8 |
+| fused + graphs | 0.3765 | 0.1037 | 0.0043 / – / – | 157 | 1.100 | 3.8e-8 |
+| plaquette set | 0.3925 | 0.1198 | – / – / 0.0002 | 157 | 1.055 | 3.6e-15 |
+| CG kernel | 0.4060 | 0.1333 | – / 0.0683 / – | 157 | 1.020 | 7.6e-10 |
+| all, 1e-12 | 0.3452 | 0.0726 (0.181) | 0.0043 / 0.0682 / 0.0002 | 157 | 1.200 | 3.9e-8 |
+| all, 1e-8 | 0.3242 | 0.0515 (0.129) | 0.0043 / 0.0471 / 0.0002 | 100 | 1.278 | 3.3e-6 |
+
+("–" = as t12.) Notes on the table:
+- In t12 the inverse map is 0.032 of the map's 0.042 (forward 0.009, of which ln J is 0.007).
+- The rest of the protocol is the same in every row: block trajectories 0.19, Schur 0.083.
+- K = 16: t12 1.6050 (layers 0.5683 = 0.1705 / 0.3083 / 0.0895); all 1.3267 (0.2907), speed-up
+  1.210, max |ΔW| 1.8e-7; all at 1e-8 1.2415 (0.2055), 1.293, 6.4e-6. Again no decision differs.
+- The fused map moves W by 4e-8 because the configurations differ at 1e-16. This also moves the
+  block ΔH by 2e-10.
+
+Tolerance knee:
+- From 1e-12 to 1e-8 the solve loses 36 % of its iterations, and W moves by ≤ 6e-6, against Var W of
+  0.1-1.
+- At 1e-6, W moves by 1.3e-3 and ⟨min(1, e^{−W})⟩ by 5e-4. The swap uses W, so an inexact solve is
+  a bias at that level, not only noise.
+- The knee is 1e-8.
+
+Paired runs: qkf, jkf, qkbf are qk, jk, qkb with `--fused-kernels --cuda-graphs` in the flow flags,
+plus `--flow-gauge-plaquettes --flow-cg-kernel` at flow_tol 1e-12 (the "all" row). Outputs:
+`ferm_wt/neo3_e/output/orex_fermions/layer16_66849153/`.
+- Exactness. The configurations stay bitwise identical through step 20, the first step with a
+  layer, and then separate at rounding level. So the runs pair with qk, jk and qkb statistically,
+  not step by step. The step-by-step checks are the bench above and `MainDriverTest.test_fast_layer_pair`
+  (CUDA: max |ΔW| 9.7e-13, the same decisions).
+- Fast against plain, same field and seed: dA +0.020(33) / −0.015(76) / +0.028(22) (qk),
+  +0.005(26) / +0.066(26) / −0.009(34) (jk), −0.040(49) / +0.025(22) / −0.005(20) (qkb). Var G ratios
+  are 0.91-1.15, each within 1.3σ of 1. Only jk at K = 8 is at 2.5σ paired (2.1σ with the error of
+  independent runs).
+- Cost per attempt, plain → fast. Wall: 1.218 → 1.148, 1.632 → 1.492 and 2.452 → 2.164 s (×0.94 /
+  0.91 / 0.88). Layers: 0.126 → 0.074, 0.251 → 0.149 and 0.503 → 0.297 s, plus the untimed gauge
+  change of the plain runs (~0.02 / 0.045 / 0.09 s).
+- Layer share of the wall time: plain 12 / 18 / 24 %, fast 6 / 10 / 14 %.
+- O-REX reference (o16, o16b): wall 1.072 / 1.340 / 1.865 s per attempt, protocol 0.280 / 0.548 /
+  1.073. NEO-REX fast against O-REX: time ratio 1.07 / 1.11 / 1.16 (plain 1.14 / 1.22 / 1.32). The
+  fast protocol minus O-REX's is 0.075 / 0.152 / 0.299 s, the layers alone, and 94 % of that is the
+  block solve.
+- Against O-REX, the quenched pool of qkf and qkbf, at K = 4 / 8 / 16:
+  - dA +0.179(24) / +0.089(53) / +0.063(33);
+  - Var G ratio 0.445(35) / 0.496(50) / 0.467(52);
+  - gain (wall) 1.266(57) / 1.016(51) / 0.936(24), against 1.172(53) / 0.930(35) / 0.806(23)
+    with the plain layer.
+- jkf against O-REX: gain 1.251(98) / 1.091(50) / 0.907(47), Var G ratio 0.514(51) / 0.434(67) /
+  0.569(64).
+- A per second: NEO-REX fast at K = 4 gives 0.61 (quenched pool). The best O-REX gives 0.51, at K = 8
+  (0.66-0.70 / 1.34 s), so NEO-REX is +19 %. This is still a proxy: τ_int is not measured.
+
+What would cut the layer further (not measured):
+- `--flow-tol 1e-8`: −29 % of the layer in the bench, decisions unchanged.
+- A warm start of the layer solve from the previous layer's solution of the same replica. The
+  pseudofermion field changes little through one layer. Not implemented.
+- The block trajectories (0.19 s of the 0.35 at K = 4) are now the larger part of the protocol, and
+  they are the same as in O-REX.
+
 *Not done.*
-- A trained field at 16^4. The 6-epoch fields of the "16^4 test" cut Var W_rest by ~12 %, while
-  the 8^4 fields (215 epochs) cut it by a factor of 2-4. A longer training is needed ("What a
-  longer training needs" above).
+- A longer 16^4 training. The 37-epoch (quenched) and 23-epoch (joint) fields above cut Var G to
+  0.36-0.60 of O-REX, and the PINN variance was still falling at the end. The 8^4 fields had 215
+  epochs.
 - The residual class (accepted by `DefectPatchFlow`, never run with fermions).
 - Training against this work. The 5d fields are trained with the 5d losses on the dynamical
   chains; neither loss contains flow_pf or the Schur term.
 - Option 2 with layers. A deterministic map followed by a Schur accept/reject is not a valid kernel
   as it stands.
-- The layer on the sub-lattice, and a looser `--flow-tol`. At 16^4 a layer costs 0.28 s, which
-  is +14-31 % per attempt ("16^4 test", Cost).
+- Making the fast layer the default. The options are validated (bench, paired runs, unit tests of
+  job 66849153), but the whole fermion suite has not run on 3002103.
+- A warm start of the layer solve.
 - τ_int and C·τ.
 
 **NEO-REX with fermions: residual class** (`DefectPatchFlow` with `--nf-layer-type residual`;
