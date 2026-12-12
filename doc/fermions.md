@@ -71,9 +71,10 @@ The N_f = 2 rooted staggered RHMC (`main_hmc.py --staggered-flavours 2`) is comp
 with an exact-determinant HMC of det(M_ee)^{1/2} at 4^4, β = 5.2: validated at am = 0.1, at
 −2.4σ in P (open) at am = 0.05 (§5g).
 
-The fast path has run on A100s in `main_hmc.py` (reference, `--fast` and the fused kernels, §5b),
-in the SNF pilot with `--fast` (`job/debug_snf_pilot_fermions.sh`, §5), and with the fused kernels
-in the single-process REX ladder pilot (§5) and the O-REX and NEO-REX runs (§5j).
+On A100s, `main_hmc.py` has run on the reference path, with `--fast` and with the fused kernels
+(§5b). The fast path has also run in the SNF pilot (`--fast`, `job/debug_snf_pilot_fermions.sh`,
+§5), and with the fused kernels in the single-process REX ladder pilot (§5) and in the O-REX and
+NEO-REX runs (§5j).
 
 **Not done.**
 
