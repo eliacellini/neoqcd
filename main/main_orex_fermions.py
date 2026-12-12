@@ -39,6 +39,26 @@ the driver is O-REX, unchanged, and the --flow-* options are refused unless at t
 (patch buffer 3: 3 <= t <= T - 3, 3 <= s <= L - L_d - 3); --flow-inverse-tol / --flow-inverse-max-iter
 set its fixed-point inverse (default 1e-12, 100), which stops the run if it does not converge.
 
+Defaults (since 12 December 2026; doc/fermions.md 5j "Defaults"). Without options the driver runs the
+validated fast attempt of doc 5j: the HMC as main_hmc.py's plain Wilson defaults (--fast --kernel cuda
+--md-kernels all --precision mixed --force-guess zero --force-tol 1e-5; this driver has no --cg-kernel
+or --solver), the protocols with --orex-kernel cuda --orex-precision mixed --orex-block-lattice sub
+--orex-md-kernels all --schur-lambda-sub --orex-compact-md --orex-gauge-box --wgauge-defect-plaquettes
+--block-action-guess --block-force-tol 1e-6 --schur-difference --schur-tol 1e-5 (the "All together"
+options, LOREX of job/debug_orex_fermions.sh, with the difference form of "Schur solves"). With --flow
+(NEO-REX, where the difference form is untested) the Schur defaults are those of LOREX instead:
+--schur-guess --schur-tol 1e-6, no --schur-difference. An option given wins; each has its way back
+(--no-fast, --kernel off, --md-kernels none, --precision double, --force-guess last, --orex-kernel off,
+--orex-precision double, --orex-block-lattice full, --orex-md-kernels none, --no-schur-lambda-sub,
+--no-orex-compact-md, --no-orex-gauge-box, --no-wgauge-defect-plaquettes, --no-block-action-guess,
+--block-force-tol equal to --block-tol, --no-schur-difference, --schur-tol 1e-10, --no-schur-guess), and
+--reference restores the defaults of before 12 December for every option not given. The options that
+need another one follow it: --no-fast keeps the reference HMC, --orex-block-lattice full drops the
+sub-lattice options. The compiled kernels (--kernel, --md-kernels, --orex-kernel, --orex-md-kernels) are
+a default only on a CUDA device where they load (main_hmc.kernel_probe); elsewhere off / none, with one
+line in the log (a WARNING on a GPU). run_meta.json holds the resolved values ("parameters") and what
+was filled in ("run"."defaults").
+
 Start: --start-config (a main_hmc.py / REX checkpoint at bc = 1, the run's beta and kappa), with
 --start-repeat to reuse its configurations cyclically; default cold.
 
@@ -82,7 +102,8 @@ for _p in (ROOT / "src", ROOT / "main"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from main_hmc import _sync, choose_device, fused_kernel_log_line, gamma_summary, resolve_fused_kernel, resolve_md_kernels  # noqa: E402
+from main_hmc import (_sync, choose_device, fused_kernel_log_line, gamma_summary, kernel_probe, option_flags,  # noqa: E402
+                      resolve_fused_kernel, resolve_md_kernels)
 from main_rex_fermions import add_kernel_args, add_rex_args, kernel_kwargs, resolve_ladder, save_history, validate_kernels  # noqa: E402
 from main_snf_fermions import (_log, action_kwargs, add_physics_args, build_defect_mask, clean_json,  # noqa: E402
                                fermion_kwargs, run_info, start_links, validate_common)
@@ -114,6 +135,10 @@ def int_list(text):
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description="O-REX on the gauge-only defect with N_f = 2 Wilson fermions.")
     add_physics_args(p)
+    p.add_argument("--reference", action="store_true",
+                   help="The defaults of before 12 December for every option of the HMC and the protocols not given "
+                        "(module doc, Defaults).")
+    p.add_argument("--no-fast", dest="fast", action="store_false", help="The HMC on the reference operator and CG.")
     add_rex_args(p)
     p.add_argument("--n-rep", type=int, default=None, help="Uniform ladder of n values in [--bc-min, --bc-max].")
     p.add_argument("--n-chains", type=int, default=1)
@@ -146,41 +171,58 @@ def parse_args(argv=None):
     g.add_argument("--block-gauge-substeps", type=int, default=4)
     g.add_argument("--updates-per-step", type=int, default=1)
     g.add_argument("--block-tol", type=float, default=1e-10, help="CG tolerance of the block pseudofermion.")
-    g.add_argument("--schur-tol", type=float, default=1e-10, help="D-system tolerance of the Schur solves.")
-    g.add_argument("--orex-precision", choices=("double", "mixed"), default="double",
-                   help="Block and Schur solves: double, or complex64 inner CG with complex128 residuals.")
-    g.add_argument("--orex-kernel", choices=KERNEL_CHOICES, default="off",
-                   help="Hop of the block and Schur terms: off (the fast torch operator) or a fused kernel.")
-    g.add_argument("--orex-block-lattice", choices=("full", "sub"), default="full",
-                   help="Where the block-only updates run: full (default: whole-lattice operators with masks) or "
-                        "sub (the region around the block gathered into a lattice of the block's size, the same "
-                        "operators and kernels there, the active links scattered back; the same random draws, "
-                        "equal to the full path to rounding and solver tolerance; doc/fermions.md 5j).")
+    g.add_argument("--schur-tol", type=float, default=None,
+                   help="D-system tolerance of the Schur solves (default 1e-5 with --schur-difference, else 1e-6; "
+                        "1e-10 with --reference).")
+    g.add_argument("--orex-precision", choices=("double", "mixed"), default=None,
+                   help="Block and Schur solves: double (the default with --reference), or complex64 inner CG with "
+                        "complex128 residuals (default).")
+    g.add_argument("--orex-kernel", choices=KERNEL_CHOICES, default=None,
+                   help="Hop of the block and Schur terms: off (the fast torch operator) or a fused kernel (default "
+                        "cuda on a GPU where it loads, else off).")
+    g.add_argument("--orex-block-lattice", choices=("full", "sub"), default=None,
+                   help="Where the block-only updates run: full (whole-lattice operators with masks; the default with "
+                        "--reference) or sub (default: the region around the block gathered into a lattice of the "
+                        "block's size, the same operators and kernels there, the active links scattered back; the "
+                        "same random draws, equal to the full path to rounding and solver tolerance; doc/fermions.md "
+                        "5j).")
     g.add_argument("--block-force-tol", type=float, default=None,
-                   help="CG tolerance of the block force solves (default: --block-tol; the block Metropolis keeps it).")
+                   help="CG tolerance of the block force solves (default 1e-6; --block-tol with --reference; the block "
+                        "Metropolis keeps --block-tol).")
     g.add_argument("--block-action-guess", action="store_true",
                    help="Start the action solve of each block Metropolis step from the last force solution of the "
-                        "trajectory (default: from zero; the force solves start from zero either way).")
-    g.add_argument("--orex-md-kernels", type=str, default="none",
+                        "trajectory (default; the force solves start from zero either way).")
+    g.add_argument("--no-block-action-guess", dest="block_action_guess", action="store_false",
+                   help="The action solve of each block Metropolis step from zero (the default with --reference).")
+    g.add_argument("--orex-md-kernels", type=str, default=None,
                    help="MD kernels of the block updates with --orex-block-lattice sub: none, all or a comma list of "
-                        "gauge_force, update, fermion_force, cg (the CG step kernel; the last two need --orex-kernel).")
+                        "gauge_force, update, fermion_force, cg (the CG step kernel; the last two need --orex-kernel). "
+                        "Default all with --orex-kernel cuda on a GPU where they load, else none.")
     g.add_argument("--schur-guess", action="store_true",
                    help="Start the full solve of each Schur action from the solutions of the refresh that drew phi "
-                        "(exact to --schur-tol; fast_ddhmc module doc).")
+                        "(exact to --schur-tol; fast_ddhmc module doc). Default without --schur-difference.")
+    g.add_argument("--no-schur-guess", dest="schur_guess", action="store_false")
     g.add_argument("--schur-lambda-sub", action="store_true",
-                   help="The D_Lambda solve of each Schur refresh on the sub-lattice (needs --orex-block-lattice sub).")
+                   help="The D_Lambda solve of each Schur refresh on the sub-lattice (needs --orex-block-lattice sub; "
+                        "default there).")
+    g.add_argument("--no-schur-lambda-sub", dest="schur_lambda_sub", action="store_false")
     g.add_argument("--schur-difference", action="store_true",
                    help="The Schur actions in the difference form: |eta + P D(U')^-1 (D(U') - D(U)) y|^2, the same "
                         "number to --schur-tol without the D_rest solve of each refresh; unmoved configurations "
-                        "get eta^dag eta without a solve (orex.py module doc; --schur-guess then has no effect).")
+                        "get eta^dag eta without a solve (orex.py module doc; --schur-guess then has no effect). "
+                        "Default without --flow.")
+    g.add_argument("--no-schur-difference", dest="schur_difference", action="store_false")
     g.add_argument("--orex-compact-md", action="store_true",
                    help="The block MD on the active links only (link updates, kicks, momenta, kinetic energy and "
                         "unitarisation on a compact array; the forces on the sub-lattice links, their active links "
                         "taken). The same draws and per-link arithmetic: equal to --orex-block-lattice sub to rounding "
-                        "(needs it; block_lattice.py module doc).")
+                        "(needs it; default there; block_lattice.py module doc).")
+    g.add_argument("--no-orex-compact-md", dest="orex_compact_md", action="store_false")
     g.add_argument("--orex-gauge-box", action="store_true",
                    help="With --orex-compact-md: the gauge force of the block MD on the smallest box of the sub-lattice "
-                        "holding the plaquettes of the active links (the same force on the active links).")
+                        "holding the plaquettes of the active links (the same force on the active links; default "
+                        "there).")
+    g.add_argument("--no-orex-gauge-box", dest="orex_gauge_box", action="store_false")
     g.add_argument("--orex-block-draws", choices=("full", "block"), default="full",
                    help="Random draws of the block updates: full (default: eta and the momenta drawn with the "
                         "full-lattice shapes and gathered, the random stream of --orex-block-lattice full) or block "
@@ -188,7 +230,8 @@ def parse_args(argv=None):
                         "agrees with the full path in distribution only; needs --orex-block-lattice sub).")
     g.add_argument("--wgauge-defect-plaquettes", action="store_true",
                    help="The W_gauge jumps of the protocols from the plaquettes whose weight depends on c only (a "
-                        "precomputed index set) instead of a sum over the lattice; equal to rounding.")
+                        "precomputed index set) instead of a sum over the lattice; equal to rounding (default).")
+    g.add_argument("--no-wgauge-defect-plaquettes", dest="wgauge_defect_plaquettes", action="store_false")
     f = p.add_argument_group("NEO-REX (module doc)")
     f.add_argument("--flow", type=str, default=None,
                    help="Checkpoint of the defect patch layer: a NEO-REX flow checkpoint or a CNF field (default: none, "
@@ -218,7 +261,10 @@ def parse_args(argv=None):
                    help="Start the layers' pseudofermion solve at the output links from its input-links solution "
                         "(the Gaussian draw, no extra solve): the same converged action to --flow-tol, fewer CG "
                         "iterations (neorex.FermionNEOREX.flow_pf).")
+    # None = not given (`apply_defaults`): the options whose default changed on 12 December
+    p.set_defaults(**{name: None for name in REFERENCE_DEFAULTS})
     args = p.parse_args(argv)
+    apply_defaults(args)
     validate_common(args)
     validate_kernels(args)
     if args.fermions != "wilson":
@@ -283,8 +329,93 @@ def parse_args(argv=None):
     return args
 
 
+# ---- defaults (module doc, Defaults) ------------------------------------------------------------
+# The options whose default depends on the run (None on the command line: not given): the HMC's, then the
+# protocols'. The reference set is the defaults of before 12 December 2026.
+REFERENCE_DEFAULTS = {"fast": False, "kernel": "off", "md_kernels": "none", "precision": "double", "force_guess": "last",
+                      "force_tol": None, "orex_kernel": "off", "orex_precision": "double", "orex_block_lattice": "full",
+                      "orex_md_kernels": "none", "schur_lambda_sub": False, "orex_compact_md": False,
+                      "orex_gauge_box": False, "wgauge_defect_plaquettes": False, "block_action_guess": False,
+                      "block_force_tol": None, "schur_difference": False, "schur_tol": 1e-10, "schur_guess": False}
+FAST_HMC_FORCE_TOL = 1e-5        # doc/fermions_solver_profile.md 9.7 (as main_hmc.FAST_DEFAULTS)
+FAST_BLOCK_FORCE_TOL = 1e-6      # doc 5j, knee of the block force tolerance
+FAST_SCHUR_TOL = {True: 1e-5, False: 1e-6}  # with / without --schur-difference (doc 5j, Schur solves)
+
+
+def apply_defaults(args):
+    """Fill in the options of REFERENCE_DEFAULTS that were not given (None) and record what was filled in
+    args.defaults (run_meta.json "parameters"."defaults"). Without --reference: the validated fast set
+    of the module doc, where the options given allow it (--no-fast: the reference HMC; --force-guess
+    last: --force-tol = --solver-tol; --orex-block-lattice full: none of the sub-lattice options;
+    --schur-guess or --flow: no --schur-difference) and the compiled kernels only where `kernel_probe`
+    finds them on the run's device. With --reference: the reference set."""
+    filled, notes = {}, []
+
+    def fill(name, value):
+        if getattr(args, name) is None:
+            setattr(args, name, value)
+            filled[name] = value
+
+    if args.reference:
+        for name, value in REFERENCE_DEFAULTS.items():
+            fill(name, value)
+        args.defaults = {"set": "reference", "why": "--reference", "filled": filled, "notes": notes}
+        return
+    #     ,_,
+    #    (O,O)   watching which options were given
+    #    (   )
+    #    -"-"-
+    probe = {"hop": False, "md": False, "cg": False, "reason": None}
+    if None in (args.kernel, args.md_kernels, args.orex_kernel, args.orex_md_kernels):
+        probe = kernel_probe(choose_device(args.device), args.D, args.T, args.L, args.N)
+    # the HMC: main_hmc.py's plain Wilson defaults, without --cg-kernel and --solver (not in this driver)
+    fill("fast", args.fermions == "wilson")
+    if not args.fast:
+        for name in ("kernel", "md_kernels", "precision", "force_guess", "force_tol"):
+            fill(name, REFERENCE_DEFAULTS[name])
+    else:
+        fill("precision", "mixed")
+        fill("force_guess", "zero")
+        fill("force_tol", FAST_HMC_FORCE_TOL if args.force_guess == "zero" else None)
+        fill("kernel", "cuda" if probe["hop"] else "off")
+        fill("md_kernels", "all" if args.kernel == "cuda" and probe["hop"] and probe["md"] else "none")
+    # the protocols: doc 5j "All together", block action guess, compact MD, gauge box, defect plaquettes,
+    # and the difference form of the Schur actions (not with --flow: untested with NEO-REX)
+    fill("orex_kernel", "cuda" if probe["hop"] else "off")
+    fill("orex_precision", "mixed")
+    fill("orex_block_lattice", "sub")
+    sub = args.orex_block_lattice == "sub"
+    fill("orex_md_kernels", "all" if sub and args.orex_kernel == "cuda" and probe["hop"] and probe["md"] else "none")
+    fill("schur_lambda_sub", sub)
+    fill("orex_compact_md", sub)
+    fill("orex_gauge_box", bool(args.orex_compact_md))
+    fill("wgauge_defect_plaquettes", True)
+    fill("block_action_guess", True)
+    fill("block_force_tol", FAST_BLOCK_FORCE_TOL)
+    fill("schur_difference", args.flow is None and not args.schur_guess)
+    fill("schur_tol", FAST_SCHUR_TOL[bool(args.schur_difference)])
+    fill("schur_guess", not args.schur_difference)
+    compiled = {"kernel": "cuda", "md_kernels": "all", "orex_kernel": "cuda", "orex_md_kernels": "all"}
+    if probe["reason"] is not None and any(filled[k] != v for k, v in compiled.items() if k in filled):
+        notes.append(probe["reason"])
+    args.defaults = {"set": "fast", "why": None, "filled": filled, "notes": notes}
+
+
+def defaults_log_line(args, device):
+    """(line, is_warning) saying what the defaults resolved to (None with --reference or when every option
+    was given); a warning (stderr whatever --quiet says) when a run on a GPU goes without its kernels."""
+    d = getattr(args, "defaults", None)
+    if not d or d["set"] != "fast" or not d["filled"]:
+        return None
+    line = f"defaults (since 12 December): {option_flags(d['filled'])}"
+    if d["notes"]:
+        line += f" ({'; '.join(d['notes'])})"
+    warning = bool(d["notes"]) and device.type == "cuda"
+    return ("WARNING: " if warning else "") + line + "; --reference for the defaults of before", warning
+
+
 # --flow-* options and their defaults: without --flow (O-REX) a value other than these has no effect
-FLOW_DEFAULTS = {"flow_flags": "--nf-layer-type smearing", "flow_tol": 1e-12, "flow_seed": None, "flow_k1": False}
+FLOW_DEFAULTS ={"flow_flags": "--nf-layer-type smearing", "flow_tol": 1e-12, "flow_seed": None, "flow_k1": False}
 
 
 def validate_flow_defaults(args):
@@ -539,6 +670,12 @@ def main(argv=None):
     t_start = time.time()
     args = parse_args(argv)
     device = choose_device(args.device)
+    defaults_line = defaults_log_line(args, device)
+    if defaults_line is not None:
+        if defaults_line[1]:  # a GPU run without its kernels: in the job log whatever --quiet says
+            print(defaults_line[0], file=sys.stderr, flush=True)
+        else:
+            _log(args, defaults_line[0])
     out = Path(args.out) if args.out else ROOT / "output" / "orex_fermions" / default_name(args)
     out.mkdir(parents=True, exist_ok=True)
     paths = {name: out / name for name in ("steps.csv", "attempts.npz", "replica_history.npz", "run_meta.json")}
@@ -556,7 +693,7 @@ def main(argv=None):
     geometry, block_info, fused_info = orex.geometry, built["block"], built["fused_kernel"]
     info = run_info("main/main_orex_fermions.py", argv, device, args)
     info.update(lattice=list(geometry.lattice), start_source=built["source"], B=built["B"], n_rungs=built["n_rungs"],
-                block=block_info, fused_kernel=fused_info, md_kernels=built["md_kernels"])
+                block=block_info, fused_kernel=fused_info, md_kernels=built["md_kernels"], defaults=args.defaults)
     neo = args.flow is not None
     if neo:
         info["flow"] = built["flow"]

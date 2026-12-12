@@ -516,7 +516,9 @@ def _load(name):
 
 
 class DriverTest(unittest.TestCase):
-    ARGS = ["--D", "2", "--T", "8", "--L", "8", "--N", "3", "--beta", "5.0", "--kappa", "0.18", "--tau", "0.5",
+    # --reference: the solver defaults of before 12 December (the new defaults: test_fermions_driver_defaults)
+    ARGS = ["--reference",
+            "--D", "2", "--T", "8", "--L", "8", "--N", "3", "--beta", "5.0", "--kappa", "0.18", "--tau", "0.5",
             "--n-steps", "2", "--n-gauge-substeps", "2", "--device", "cpu", "--quiet", "--ladder", "0,0.5,1",
             "--defect-shape", "line", "--defect-size", "2", "--n-chains", "2", "--therm", "1", "--steps", "4",
             "--seed", "11", "--block-size", "6", "--margin", "2", "--block-tau", "0.5", "--block-md-steps", "2",

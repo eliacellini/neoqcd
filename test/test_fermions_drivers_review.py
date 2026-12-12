@@ -43,10 +43,13 @@ PG_BASE = ["--D", "2", "--T", "4", "--L", "4", "--N", "3", "--beta", "5.0", "--k
            "--seed", "3", "--replicas", "3"]
 PG_TRAIN = ["--architecture", "clover-chair", "--hidden-dim", "4", "--depth", "1", "--loop-max", "1",
             "--save-every", "1", "--lr", "5e-2"]
-HMC_ARGS = ["--D", "2", "--T", "4", "--L", "4", "--N", "3", "--beta", "2.0", "--batch", "2", "--tau", "0.5",
+# --reference: the solver defaults of before 12 December (the new defaults: test_fermions_driver_defaults)
+HMC_ARGS = ["--reference",
+            "--D", "2", "--T", "4", "--L", "4", "--N", "3", "--beta", "2.0", "--batch", "2", "--tau", "0.5",
             "--n-steps", "3", "--n-gauge-substeps", "2", "--device", "cpu", "--seed", "7", "--start", "hot",
             "--quiet"]
-OREX_ARGS = ["--D", "2", "--T", "4", "--L", "4", "--N", "3", "--beta", "5.0", "--kappa", "0.18", "--tau", "0.5",
+OREX_ARGS = ["--reference",
+             "--D", "2", "--T", "4", "--L", "4", "--N", "3", "--beta", "5.0", "--kappa", "0.18", "--tau", "0.5",
              "--n-steps", "2", "--n-gauge-substeps", "2", "--device", "cpu", "--quiet", "--ladder", "0,0.5,1",
              "--defect-shape", "line", "--defect-size", "2", "--n-chains", "1", "--therm", "1", "--steps", "1",
              "--seed", "11", "--block-size", "2", "--margin", "1", "--orex-steps", "1,3"]

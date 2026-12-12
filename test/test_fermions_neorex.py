@@ -798,7 +798,9 @@ class MainDriverTest(unittest.TestCase):
     # the pilot geometry: 8^4, defect at t = 4, corner 3; the 6^4 block holds the layer at margin 2, not at 3.
     # A cold start (the driver's default): a stout layer leaves identity links unchanged, so flow_gauge and
     # flow_pf are ~0 on the first steps (job 66838523: Var flow_pf 1.6e-25); this test checks the plumbing
-    ARGS = ["--D", "4", "--T", "8", "--L", "8", "--N", "3", "--beta", "5.6", "--kappa", "0.12", "--tau", "0.5",
+    # --reference: the solver defaults of before 12 December (the new defaults: test_fermions_driver_defaults)
+    ARGS = ["--reference",
+            "--D", "4", "--T", "8", "--L", "8", "--N", "3", "--beta", "5.6", "--kappa", "0.12", "--tau", "0.5",
             "--n-steps", "2", "--n-gauge-substeps", "2", "--device", "cuda", "--quiet", "--ladder", "0,0.5,1",
             "--defect-shape", "cube", "--defect-size", "2", "--defect-time-slice", "4", "--defect-space-slice", "3",
             "--n-chains", "1", "--therm", "1", "--steps", "4", "--seed", "11", "--block-size", "6", "--block-tau",
