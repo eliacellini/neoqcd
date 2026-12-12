@@ -1,5 +1,9 @@
 # O-REX and NEO-REX with dynamical fermions: plan for the next agent
 
+> **Archived plan (12 December 2026).** Superseded by `doc/fermions.md` (what the code does, with
+> its results; O-REX and NEO-REX in section 5j) and `TODO_fermions.md` (what is open). Kept as the
+> history of the work; its statements are not updated and some are out of date.
+
 Written on 4-5 December 2026 by the session that built the fermion branch, for an agent that starts
 without its context. Everything here was agreed with the user (Elia) on 4 December unless marked
 "proposal". History and older decisions: `fermions_plan.md` (Italian; read only its last two

@@ -1,5 +1,9 @@
 # Fermioni dinamici in neoqcd: piano (branch `fermions`)
 
+> **Archived plan (12 December 2026).** Superseded by `doc/fermions.md` (what the code does, with
+> its results) and `TODO_fermions.md` (what is open). Kept as the history of the work, in Italian;
+> its statements are not updated and some are out of date.
+
 **Punti aperti: l'elenco unico e aggiornato è `TODO_fermions.md`** (dal 6 dicembre 2026). Questo file resta la cronologia delle sessioni; gli "Aperto" in fondo alle sezioni sono quelli di allora.
 
 Stato: piano del 4 novembre 2026; prima implementazione completata nella notte del 6-7 novembre 2026 (vedi "Stato al 7 novembre" in fondo e `doc/fermions.md`).
