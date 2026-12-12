@@ -148,6 +148,7 @@ G = gauge + flow_gauge − lnJ, flow_pf, Schur and the total W. For an O-REX run
 |---|---|---|
 | `acceptance_work.py` | as above | for NEO-REX runs, the tables below; for runs without the flow fields, the O-REX output byte for byte (checked on the synthetic runs) |
 | `compare_runs.py` | `attempts.npz`, `steps.csv`, `replica_history.npz`, `run_meta.json` | `REF:RUN` pairs of runs made with the same seed: differences RUN − REF of A and Var G, the ratio of Var G, gain per unit cost |
+| `acceptance_limit.py` | `attempts.npz`, `run_meta.json` (seed) | groups `LABEL=RUN,RUN` (the first is the reference), the same steps for all: per K and edge the pair work and its parts, A against the Gaussian erfc(sqrt(Var W_pair/8)), the acceptance without G or with G alone, the moments of W_pair; differences to the reference, paired by seed |
 
 **acceptance_work.py on a NEO-REX run.** The run's header line ends with `[NEO-REX]`. The first
 table (A, W_gauge, W_Schur, Var W_pair) is the O-REX one. After it come:
@@ -244,5 +245,30 @@ term on one edge of n8_init must raise the warning. The checks:
 - compare_runs.py: the planted divergence steps; dA, dVar G, the Var G ratio and the gain per edge;
   the shrinking of the errors by the pairing; the unpaired fallback for n8_s2.
 
+- acceptance_limit.py: n8_orex (reference), n8_qb and n8_joint; the pair variances of W, G and
+  flow_pf + Schur, ⟨min(1, e^{−W_pair})⟩ and the Gaussian prediction against the planted acceptance,
+  zero skewness and excess kurtosis, the identity Var W = Var G + Var rest + 2 Cov, the differences.
+
 On 30 other seeds of the generator, the NEO-REX checks failed once: the Var sweep of the Schur part,
 with mean z² 1.93 over 48 values, a 3.6σ event.
+
+## What limits the acceptance (`acceptance_limit.py`, 12 December)
+
+The question of doc 5j "What caps the acceptance at K = 16": the trained fields halve Var G at every K,
+but the acceptance gains +0.17 at K = 4 and only +0.04 at K = 16. The script pools runs into groups,
+cuts every run to the steps all of them reached, and labels the jackknife blocks by seed, ladder and
+time block, so that runs of the same seed in two groups (o16 with qk, o16b with qkb) are paired.
+
+```bash
+D=<copy of ferm_runs>; N2=$D/neo2_e/output/orex_fermions; N3=$D/neo3_e/output/orex_fermions
+$PY -I analysis/orex_fermions/acceptance_limit.py \
+  orex=$N2/neorex16_66842708/o16,$N2/neorex16_66844411/o16b \
+  quenched=$N3/neorex16_66847404/qk,$N3/neorex16_66847404/qkb --out <prefix>
+```
+
+Read A_exp = ⟨min(1, e^{−W_pair})⟩ against A_g_var = erfc(sqrt(Var W_pair/8)): their agreement means
+the works are Gaussian enough that Var W_pair alone sets the acceptance. A_perfect (G_pair = 0) is the
+ceiling a perfect gauge flow leaves with the measured flow_pf and Schur terms. A_noG (G at its mean)
+violates Crooks (a work of zero variance and positive mean) and is printed because it was asked for,
+not as a reachable value.
+

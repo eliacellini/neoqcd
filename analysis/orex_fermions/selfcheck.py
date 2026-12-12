@@ -20,6 +20,11 @@ Gaussian with planted means per direction and a planted covariance (loading matr
 work noise of matched attempts; their histories are identical until the first accepted K > 1 swap of a
 ladder in either run, as the driver's are.
 
+acceptance_limit.py: on n8_orex, n8_qb and n8_joint (seed 8400), the pair variances of W, G and
+flow_pf + Schur per edge and K, <min(1, e^-W_pair)> and the Gaussian prediction against the planted
+acceptance erfc(sqrt(Var W_pair / 8)), zero skewness and excess kurtosis, the variance identity and the
+differences.
+
 Usage: python -I analysis/orex_fermions/selfcheck.py [--dir DIR]   (exit status 1 if an assertion fails)
 """
 
@@ -611,6 +616,45 @@ def neorex_checks(root, specs, leave):
           f"z {[round(x, 2) for x in z0 + z1]}")
 
 
+def limit_checks(root):
+    """acceptance_limit.py on the MODE=neorex8 runs of seed 8400: n8_orex the reference, n8_qb and n8_joint."""
+    names = {"orex": "n8_orex", "qb": "n8_qb", "joint": "n8_joint"}
+    groups = [f"{kind}={root / name}" for kind, name in names.items()]
+    res = run_script("acceptance_limit.py", groups, root / "acceptance_limit")
+    stats, Ks, edges = res["stats"], res["Ks"], res["edges"]
+    j = {s: stats.index(s) for s in stats}
+    z = {k: [] for k in ("A_exp", "A_g_var", "W_var", "G_var", "rest_var", "moments")}
+    identity, diff = [], []
+    for kind in names:
+        g = res["groups"][kind]
+        val, err = np.array(g["value"], dtype=float), np.array(g["error"], dtype=float)
+        for a, K in enumerate(Ks):
+            for b, k in enumerate(edges):
+                pl = neo_planted(kind, k, K)
+                L = pl["L"]
+                rest = L[3] + L[4]
+                target = {"A_exp": pl["acceptance"], "A_g_var": pl["acceptance"], "W_var": pl["pair_var"],
+                          "G_var": 2 * pl["var"]["G"], "rest_var": 2 * float(rest @ rest)}
+                for s, t in target.items():
+                    z[s].append((val[a, b, j[s]] - t) / err[a, b, j[s]])
+                v = val[a, b]
+                identity.append(abs(v[j["W_var"]] - v[j["G_var"]] - v[j["rest_var"]] - v[j["cov2_G_rest"]]))
+            mo, moe = np.array(g["moments"], dtype=float)[a], np.array(g["moments_error"], dtype=float)[a]
+            z["moments"] += list(mo / moe)
+        if kind != "orex":
+            d = np.array(res["diff"][kind]["value"], dtype=float)
+            ref = np.array(res["groups"]["orex"]["value"], dtype=float)
+            diff.append(float(np.nanmax(np.abs(d - (val - ref)))))
+    sweep("limit: <min(1, e^-W_pair)> per edge and K = erfc(sqrt(Var W_pair / 8)) planted", z["A_exp"])
+    sweep("limit: the Gaussian prediction from the measured Var W_pair = planted acceptance", z["A_g_var"])
+    sweep("limit: Var W_pair per edge = planted", z["W_var"])
+    sweep("limit: Var G_pair per edge = planted", z["G_var"])
+    sweep("limit: Var (flow_pf + Schur)_pair per edge = planted", z["rest_var"])
+    sweep("limit: skewness and excess kurtosis of W_pair = 0 (Gaussian works)", z["moments"], 4.0)
+    check("limit: Var W_pair = Var G_pair + Var rest_pair + 2 Cov (1e-10)", max(identity) < 1e-10, f"{max(identity):.1e}")
+    check("limit: differences = group - reference (1e-12)", max(diff) < 1e-12, f"{max(diff):.1e}")
+
+
 def ar1_mean_error(n_steps, n_chains, sd):
     """Exact error of the mean of n_chains independent stationary AR(1) series of n_steps."""
     n = n_steps
@@ -755,6 +799,9 @@ def main(argv=None):
     leave = make_neorex_group(nroot, specs, 8400)
     leave.update(make_neorex_group(nroot, {"n8_s2": ("joint", (8, 4))}, 8401))
     neorex_checks(nroot, {**specs, "n8_s2": ("joint", (8, 4))}, leave)
+
+    # 5. acceptance_limit.py on the same NEO-REX runs
+    limit_checks(nroot)
 
     n_fail = RESULTS.count(False)
     print(f"\n{len(RESULTS) - n_fail} of {len(RESULTS)} checks passed; runs built in {built - t0:.1f} s, "
