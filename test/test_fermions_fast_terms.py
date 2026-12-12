@@ -369,6 +369,9 @@ class RatioTermRefusedOptionsTest(unittest.TestCase):
                dict(solver="rucg", precision="mixed"), dict(reliable_delta=0.1))
     DEFAULTS = dict(force_guess="last", force_tol=None, freeze=None, solver="cg", reliable_delta=0.01)
 
+    #   (o<
+    #   //\     options that were taken and ignored
+    #   V_/_
     def test_refused(self):
         for kw in self.REFUSED:
             name = next(iter(kw))
