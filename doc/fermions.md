@@ -1,6 +1,7 @@
 # Dynamical fermions in neoqcd (`src/neoqcd/fermions/`)
 
-Branch `fermions`, commits `237383c` .. `bcc4757` (the plan, `fermions_plan.md`, is `3c1b17c`).
+Branch `fermions`, commits `237383c` (7 November 2026) .. `4e11b4a` (12 December 2026); the plan,
+`fermions_plan.md`, is `3c1b17c`.
 This page describes the code as it is. The plan holds the motivation and the literature.
 
 ## 1. Scope and status
@@ -18,7 +19,9 @@ This page describes the code as it is. The plan holds the motivation and the lit
 - Exact dense-determinant tools and exact-determinant Metropolis samplers (Wilson, staggered)
   for tiny lattices.
 - Hasenbusch mass preconditioning for N_f = 2 Wilson (`hasenbusch.py`): heavy and ratio terms,
-  three-level Hamiltonian. On 2D 4×4 it saves no cost; the gain is to be measured on larger lattices.
+  three-level Hamiltonian; in `main_hmc.py --kappa-heavy`, also with the fused kernels (§5b, "Fused
+  Hasenbusch"). On 2D 4×4 it saves no cost. On an A100 with the fused terms it loses at 8^4
+  (0.89-0.92×) and gains at most about 10% at 16^4, about 2% with the step choices that exist (§5b).
 - Clover term for Wilson (`clover.py`, openQCD convention by default): clover pseudofermion,
   small determinant det A_oo, clover Hamiltonian, exact-determinant Metropolis. It runs in
   `main_hmc.py --csw` on the reference path only (§5f).
@@ -44,8 +47,17 @@ This page describes the code as it is. The plan holds the motivation and the lit
 - PG training of flow fields on the fermionic REX ladder (`pg.py`, `main/main_pg_fermions.py`, §5d):
   option (a), φ held fixed, two solves per chain; quenched-loss baseline; evaluation phase (flowed
   swaps, φ noise, floor).
-- Drivers `main/main_hmc.py`, `main/main_snf_fermions.py` and `main/main_rex_fermions.py`, all
-  with checkpoint/resume, plus three Leonardo debug jobs.
+- DD-HMC (Lüscher, `ddhmc.py`, `fast_ddhmc.py`) in `main_hmc.py --dd-blocks`, on the reference path
+  and with `--fast` / `--kernel` (§5c).
+- One Dirichlet block around the defect with the exact factorisation of det D (`defect_block.py`,
+  §5h). O-REX with block-only protocols, options 1 and 2 (`orex.py`, `block_lattice.py`,
+  `main/main_orex_fermions.py`, §5j). NEO-REX, option 1 with the pure-gauge defect patch layer
+  after every jump (`neorex.py`, `main_orex_fermions.py --flow`, §5j).
+- Pion correlators and the PCAC quark mass (`mesons.py`, `main/measure_mesons_fermions.py`, §5i).
+- Drivers `main/main_hmc.py`, `main/main_snf_fermions.py`, `main/main_rex_fermions.py`,
+  `main/main_rex_fermions_distributed.py` and `main/main_pg_fermions.py`, all with
+  checkpoint/resume; `main/main_orex_fermions.py` (O-REX, NEO-REX) has no resume. Leonardo debug
+  jobs `job/debug_*_fermions.sh` (§5).
 
 **Verified only on tiny lattices.** The exact checks run on CPU in complex128 on 2D 4×4 (SU(2),
 SU(3)), 2^3×4, 2^4 and 4^4 (the last only for operator-level dense checks). These checks cover
@@ -57,22 +69,21 @@ am = 0.1 and 0.05 (§5e). The N_f = 2 clover HMC (reference path, `main_hmc.py -
 on an A100 against an exact-determinant HMC on 4 × 2^3 at β = 5.6, κ = 0.13, c_sw = 1 and 2 (§5f).
 The N_f = 2 rooted staggered RHMC (`main_hmc.py --staggered-flavours 2`) is compared on an A100
 with an exact-determinant HMC of det(M_ee)^{1/2} at 4^4, β = 5.2: validated at am = 0.1, at
-−2.0σ (open) at am = 0.05 (§5g).
+−2.4σ in P (open) at am = 0.05 (§5g).
+
+The fast path has run on A100s in `main_hmc.py` (reference, `--fast` and the fused kernels, §5b),
+in the SNF pilot with `--fast` (`job/debug_snf_pilot_fermions.sh`, §5), and with the fused kernels
+in the single-process REX ladder pilot (§5) and the O-REX and NEO-REX runs (§5j).
 
 **Not done.**
 
-- DD-HMC in the drivers and the fast path (the algorithm itself is in `ddhmc.py`, §5c).
+- DD-HMC outside `main_hmc.py`: the SNF/REX drivers and `QCDAction` do not run it (§5c, "Limits").
 - Hasenbusch (or clover) terms in the SNF layers (refused by `PseudofermionAction`).
-- O-REX and NEO-REX with fermions (out of this plan). The first two steps of
-  `orex_neorex_fermions_plan.md` exist: one block around the defect with an exact factorisation of
-  det D, and the noise of the Schur term along a block-only protocol at 8^4 and 16^4 (§5h; at 16^4
-  option 1 is viable with a 10^4 block at margin 4).
+- O-REX option 3 of `orex_neorex_fermions_plan.md`, and τ_int (C·τ) of O-REX and NEO-REX (§5j;
+  `TODO_fermions.md`).
 - The 8^4, β = 5.6, κ = 0.1545 point (openQCD reference 0.5687(3) available) and the
   comparison with Grid. The 4^4 and 8^4 κ = 0.153 openQCD comparisons are done (§5b).
-- CUDA: `main_hmc.py` (reference and `--fast`) and the SNF/REX drivers (reference) have run on an
-  A100; the fast path outside `main_hmc.py` (QCDAction/NE-MCMC/SNF/REX, `--fast` in the SNF and REX
-  drivers) is tested on the CPU only, except the single-process REX driver with the fused kernels
-  (A100, ladder pilot of §5).
+- CUDA: the distributed REX driver (`FermionREXTarget`) is tested on Gloo/CPU only (§6).
 - A line-of-constant-physics protocol. The β protocols at fixed κ are algorithmic only, since
   the quark mass changes. The β interval (5.45 → 5.6) is open until t0 is measured.
 
@@ -1994,7 +2005,7 @@ with certainty, so no literature comparison is made. The plan's second reference
 - No fused staggered operator exists: the hop (`--kernel`), the fermion force and the CG step run
   in torch. `--md-kernels` takes only the fermion-independent `gauge_force,update` (above).
 - RHMC N_f = 2 (`rhmc.py`): compared on GPU at 4^4 in §5g (`main_hmc.py --staggered-flavours 2`,
-  torch MD; `--md-kernels` is refused for the RHMC): validated at am = 0.1, −2.0σ at am = 0.05.
+  torch MD; `--md-kernels` is refused for the RHMC): validated at am = 0.1, −2.4σ in P at am = 0.05.
 - REX, SNF and NE-MCMC with staggered fermions: CPU unit tests only (Jarzynski in mass against
   exact determinants, a REX smoke test, the SNF action term against the reference); no GPU
   physics run.
@@ -5733,11 +5744,13 @@ this section keeps the limits of the code.
   table moved there); it has run on an A100 in the single-process driver (with `--fast --kernel
   cuda --md-kernels all` in the ladder pilot of §5). The distributed path (`FermionREXTarget`) is
   tested only on Gloo/CPU.
-- **Hasenbusch.** On 2D 4×4 the two-term HMC gives no cost saving at equal acceptance; the
-  choice of κ' and of the layout is to be measured on 4^4/8^4. Not yet wired into the drivers.
-- **CUDA in general.** `main_hmc.py` (reference and `--fast`) and the SNF/REX drivers (reference)
-  have run on a GPU (A100); the fast path has run in the single-process REX driver (fused kernels,
-  §5), not yet in the SNF driver.
+- **Hasenbusch.** On 2D 4×4 the two-term HMC gives no cost saving at equal acceptance. In
+  `main_hmc.py --kappa-heavy` only (not in `QCDAction`, the REX drivers or the SNF layers); with the
+  fused terms on an A100 it loses at 8^4 and gains at most about 10% at 16^4 (§5b, "Fused
+  Hasenbusch").
+- **CUDA in general.** `main_hmc.py` (reference, `--fast`, fused kernels) and the SNF/REX drivers
+  (reference) have run on a GPU (A100); the fast path has run in the SNF pilot (`--fast`, §5), in the
+  single-process REX driver and in the O-REX driver (fused kernels, §5, §5j).
   Generators must be on the device (`torch.Generator(device=U.device)`). `stats["acceptance"]` syncs once per trajectory.
 - **Exact tools.** `ExactMetropolis` recomputes a dense determinant per proposal, which is
   practical only up to about 2^3×4 in a unit test. Exact log det on 4^4 even-odd is 1536² and
@@ -5767,8 +5780,9 @@ this section keeps the limits of the code.
     exact Haar log-Jacobian (relative error ~1e-3 at ρ = 0.01-0.1), so SU(2) stout SNF is only
     approximately Jarzynski-exact. SU(3) is exact (dense Haar Jacobian to 1e-10: 2D stout and
     signed stout, 4D 2^3×4 signed stout with a batch of 2 and both signs of ρ, residual kinds).
-  - Residual layers: SU(3) and the full periodic lattice only (no cropped defect patch, no
-    `residual_mode=class`); 4D mask mod 4 is tested only through the 2D Jacobian checks (a dense
+  - Residual layers of the SNF driver (`--layers residual`): SU(3) and the full periodic lattice
+    only (no cropped defect patch, no `residual_mode=class`; the residual class runs as the NEO-REX
+    layer, §5j "NEO-REX with fermions: residual class"); 4D mask mod 4 is tested only through the 2D Jacobian checks (a dense
     4^4 Jacobian is too large for a unit test). Up to 14 November the fermionic `--layers residual`
     was the hyper parameterisation with raw (λ_i, forward-difference) conditioning; it is now the
     static one (pure-gauge spelling), and such old flows are refused by `--load-flow`.

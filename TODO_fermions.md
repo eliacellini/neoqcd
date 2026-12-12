@@ -166,13 +166,14 @@ Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then N
   - the SNF, REX, distributed REX and PG drivers keep their defaults (no record at these settings).
 - [ ] **Fused staggered operator; clover on the fast path; RHMC with the fused kernels.** None
   exists; staggered and clover run on the reference path only.
-- [ ] **Hasenbusch** on 4^4/8^4 (choice of kappa', layout), not wired into the drivers.
-- [ ] **Fast path in the SNF driver** on GPU: not run.
+- [ ] **Hasenbusch** beyond `main_hmc.py --kappa-heavy`: not in `QCDAction`, the REX drivers or the
+  SNF layers. Measured with the fused terms (doc 5b "Fused Hasenbusch"): it loses at 8^4 and gains
+  at most about 10 % at 16^4.
 
 ## 4. Validation reserves
 
-- [ ] **RHMC at am = 0.05:** -2.35 sigma against the exact HMC at 4^4 (0.46454(16) against
-  0.46497(8)); review and exact dense tests find no fault. About 8 four-GPU debug jobs would
+- [ ] **RHMC at am = 0.05:** -2.4 sigma against the exact HMC at 4^4 (0.46454(16) against
+  0.46497(8); -2.35 sigma with the bootstrap over chains); review and exact dense tests find no fault. About 8 four-GPU debug jobs would
   settle it at 4 sigma. Not planned. (doc 5g, section 6)
 - [ ] **Distributed REX on GPU:** `FermionREXTarget` is tested on Gloo/CPU only.
 
