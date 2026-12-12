@@ -43,6 +43,8 @@
 #           configurations of o<L_d>_s<seed>.
 # Then a summary per run (from run_meta.json): swap acceptance per edge, round trips, plaquette per rung,
 # <exp(-dH)> per rung, HMC acceptance, seconds and solves per step.
+# Exit code: the first non-zero exit code of a run (after its restart without the MD kernels), of
+# optimal_ladder.py or of a summary; the later runs still go on.
 # Outputs in PILOT (default output/rex_fermions/pilot_ladder): <run>/ (main_rex_fermions.py outputs),
 # <run>.log, ladder2.json/.log, ladder3.json/.log.
 # Usage: sbatch --chdir=<worktree> -J ferm-<tag>-ladder job/debug_rex_fermions_ladder.sh
@@ -57,9 +59,9 @@ if [[ -z "${DEADLINE:-}" ]]; then  # standalone: own environment and deadline (j
   source /leonardo_work/INF26_sft/ecellini/neoqcd/.sunenv/bin/activate
   export PYTHONPATH="$PWD/src:${PYTHONPATH:-}"
   left=$(squeue -h -j "${SLURM_JOB_ID:-0}" -o %L 2>/dev/null)
-  if [[ "$left" =~ ^[0-9]+:[0-9]+$ ]]; then left=$(( 10#${left%%:*} * 60 + 10#${left##*:} ));
-  elif [[ "$left" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
-    left=$(( 10#${BASH_REMATCH[1]} * 3600 + 10#${BASH_REMATCH[2]} * 60 + 10#${BASH_REMATCH[3]} ));
+  if [[ "$left" =~ ^(([0-9]+)-)?(([0-9]+):)?([0-9]+):([0-9]+)$ ]]; then  # [D-][HH:]MM:SS
+    left=$(( 10#${BASH_REMATCH[2]:-0} * 86400 + 10#${BASH_REMATCH[4]:-0} * 3600 + 10#${BASH_REMATCH[5]} * 60
+             + 10#${BASH_REMATCH[6]} ))
   else left=1800; fi
   DEADLINE=$(( $(date +%s) + left - 90 ))
 fi
@@ -128,6 +130,19 @@ minutes_until() {  # SECONDS_FROM_NOW_TO_STOP -> minutes (one decimal)
 declare -A PIDS
 GPUS=(0 1 2 3)
 RUN3=()
+JOB_RC=0  # the job's exit code: the first non-zero exit code of a run, a ladder or a summary
+
+failed() {  # CODE: keep CODE in JOB_RC unless an earlier failure is there
+  (( $1 == 0 || JOB_RC != 0 )) || JOB_RC=$1
+}
+
+wait_runs() {  # NAME...: wait for the runs, print their exit codes, keep a failure in JOB_RC
+  local name st
+  for name in "$@"; do
+    st=0; wait "${PIDS[$name]}" || st=$?
+    echo "=== ${name} exit ${st}"; failed "$st"
+  done
+}
 
 summary() {
   python - "$P" "$@" <<'EOF'
@@ -179,11 +194,12 @@ case "$MODE" in
       fi
       i=$((i + 1))
     done
-    for name in u2_s1 u2_s2 u3_s1 u3_s2; do wait "${PIDS[$name]}"; echo "=== ${name} exit $?"; done
-    summary u2_s1 u2_s2 u3_s1 u3_s2
+    wait_runs u2_s1 u2_s2 u3_s1 u3_s2
+    summary u2_s1 u2_s2 u3_s1 u3_s2; failed $?
     for ld in 2 3; do
       echo "=== $(date -Is) optimal ladder L_d = ${ld}"
       python main/optimal_ladder.py "$P/u${ld}_s1" "$P/u${ld}_s2" --output "$P/ladder${ld}.json" 2>&1 | tee "$P/ladder${ld}.log"
+      failed $?  # stage 3 then extends the uniform run instead
     done
     now=$(date +%s); m3=$(minutes_until $(( DEADLINE - now - SUMMARY_S )))
     i=0
@@ -198,8 +214,8 @@ case "$MODE" in
       fi
       RUN3[$i]="$name"; i=$((i + 1))
     done
-    for name in "${RUN3[@]}"; do wait "${PIDS[$name]}"; echo "=== ${name} exit $?"; done
-    summary u2_s1 u2_s2 u3_s1 u3_s2 o2_s1 o2_s2 o3_s1 o3_s2
+    wait_runs "${RUN3[@]}"
+    summary u2_s1 u2_s2 u3_s1 u3_s2 o2_s1 o2_s2 o3_s1 o3_s2; failed $?
     ;;
   extend)
     r="${RUNS:-u2_s1 o2_s1 u3_s1 o3_s1}"
@@ -207,11 +223,12 @@ case "$MODE" in
     now=$(date +%s); m=$(minutes_until $(( DEADLINE - now - SUMMARY_S )))
     i=0
     for name in "${runs[@]}"; do launch "${GPUS[$i]}" "$name" "$m" "${KERNELS[@]}"; i=$((i + 1)); done
-    for name in "${runs[@]}"; do wait "${PIDS[$name]}"; echo "=== ${name} exit $?"; done
-    summary "${runs[@]}"
+    wait_runs "${runs[@]}"
+    summary "${runs[@]}"; failed $?
     ;;
   *)
     echo "unknown MODE=${MODE}"; exit 2 ;;
 esac
 #  \o/
-echo "=== rex ladder pilot done $(date -Is)"
+echo "=== rex ladder pilot done $(date -Is), exit ${JOB_RC}"
+exit "$JOB_RC"

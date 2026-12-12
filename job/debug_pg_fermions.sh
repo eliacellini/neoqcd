@@ -40,7 +40,8 @@
 #             START configurations on one A100, `pg.FermionCNFREXTrainer`): GPU 0 the joint loss, GPU 1 the
 #             quenched loss at QBETA (the quenched model), GPU 2 the quenched loss at beta (no shift: the
 #             fermion term alone removed); GPU 3 meanwhile the plaquette scan (GPU3=plaquette, default) or
-#             the field-independent floor (GPU3=floor). TRAIN_S seconds of training (killed, resumable from
+#             the field-independent floor (GPU3=floor; it starts when the joint run has written its
+#             cnf_initial.pt). TRAIN_S seconds of training (killed, resumable from
 #             the last checkpoint: resubmitting continues), then EVAL_S seconds of evaluation, each GPU its
 #             run's field against the untrained one (same seed and start: the same ensemble on every GPU,
 #             the untrained field the common reference; EVAL_GRADIENT=1 adds the phi-noise gradient on
@@ -67,6 +68,9 @@
 #             Start: 10 x B16 configurations of START16C (entry b = configuration b mod 16), made once in
 #             OUT16/start. Resubmitting with the same OUT16 continues every run (--resume).
 # Extra flags after the script name go to main_pg_fermions.py (e.g. --quenched-loss --loss-beta 5.79).
+# Exit code: train, evaluate, plaquette and smoke stop at the first failed command (set -e); pilot, train16
+# and train16k wait for every run and exit with the first failure (a training stopped at TRAIN_S, exit 124,
+# is the normal end; an evaluation stopped there is a failure).
 # Outputs in output/pg_fermions/<name>/ (metrics.jsonl, config.json, run_info.json, cnf_initial.pt,
 # cnf_checkpoint.pt and its rank shards; evaluation: evaluation.json, pinn.csv, flowed_swaps*.csv,
 # phi_noise*.csv, phi_floor.csv).
@@ -183,20 +187,30 @@ EOF
 seconds_left() {  # the job's time left in seconds (1800 when squeue does not say)
   local left
   left=$(squeue -h -j "$SLURM_JOB_ID" -o %L 2>/dev/null || true)
-  if [[ "$left" =~ ^([0-9]+):([0-9]+)$ ]]; then left=$(( 10#${BASH_REMATCH[1]} * 60 + 10#${BASH_REMATCH[2]} ))
-  elif [[ "$left" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
-    left=$(( 10#${BASH_REMATCH[1]} * 3600 + 10#${BASH_REMATCH[2]} * 60 + 10#${BASH_REMATCH[3]} ))
+  if [[ "$left" =~ ^(([0-9]+)-)?(([0-9]+):)?([0-9]+):([0-9]+)$ ]]; then  # [D-][HH:]MM:SS
+    left=$(( 10#${BASH_REMATCH[2]:-0} * 86400 + 10#${BASH_REMATCH[4]:-0} * 3600 + 10#${BASH_REMATCH[5]} * 60
+             + 10#${BASH_REMATCH[6]} ))
   else left=1800; fi
   echo "$left"
 }
 
+JOB_RC=0  # the job's exit code (pilot, train16, train16k): the first failure of a background run
+
+collect() {  # PID [ALLOWED]: wait for PID; its exit code goes to JOB_RC unless 0 or ALLOWED
+  local st=0
+  wait "$1" || st=$?
+  if (( st != 0 && st != ${2:-0} && JOB_RC == 0 )); then JOB_RC=$st; fi
+}
+
 train_one() {  # GPU NAME flags...: one single-process 16^4 training on one GPU, killed after TRAIN_S
-  local gpu="$1" name="$2"; shift 2
+  # (exit 124 then: the normal end, the run resumes from its last checkpoint)
+  local gpu="$1" name="$2" st=0; shift 2
   echo "=== $(date -Is) GPU ${gpu} ${name} (${TRAIN_S} s): $*"
   CUDA_VISIBLE_DEVICES="$gpu" timeout --signal=TERM "$TRAIN_S" \
     python main/main_pg_fermions.py --device cuda "${PHYS16[@]}" "${FIELD[@]}" --save-every 1 --epochs 100000 \
-    --resume --quiet --output-dir "$OUT16/$name" "$@" > "$OUT16/${name}.log" 2>&1 \
-    || echo "=== GPU ${gpu} ${name}: exit $? (124: stopped at ${TRAIN_S} s)"
+    --resume --quiet --output-dir "$OUT16/$name" "$@" > "$OUT16/${name}.log" 2>&1 || st=$?
+  (( st == 0 )) || echo "=== GPU ${gpu} ${name}: exit ${st} (124: stopped at ${TRAIN_S} s)"
+  return "$st"
 }
 
 summary16() {  # runs...: epochs and last metrics line of each
@@ -245,19 +259,14 @@ case "$MODE" in
     for i in "${!SINGLE[@]}"; do  # 2 chains per rung: RUNGS x 2 <= the 16 START configurations
       if [[ "${SINGLE[$i]}" == "--batch-size" ]]; then SINGLE[$((i + 1))]=2; fi
     done
-    single() {  # GPU NAME SECONDS flags...: one process on one GPU, killed after SECONDS
-      local gpu="$1" name="$2" seconds="$3"; shift 3
+    single() {  # GPU NAME SECONDS flags...: one process on one GPU, killed after SECONDS (exit 124)
+      local gpu="$1" name="$2" seconds="$3" st=0; shift 3
       echo "=== $(date -Is) GPU ${gpu} ${name} (${seconds} s): $*"
       CUDA_VISIBLE_DEVICES="$gpu" timeout --signal=TERM "$seconds" \
-        python main/main_pg_fermions.py --device cuda "${SINGLE[@]}" "$@" > "$P/${name}.log" 2>&1 \
-        || echo "=== GPU ${gpu} ${name}: exit $? (124: stopped at ${seconds} s)"
+        python main/main_pg_fermions.py --device cuda "${SINGLE[@]}" "$@" > "$P/${name}.log" 2>&1 || st=$?
+      (( st == 0 )) || echo "=== GPU ${gpu} ${name}: exit ${st} (124: stopped at ${seconds} s)"
+      return "$st"
     }
-    if [[ -n "${MUTATIONS:-}" ]]; then  # the mutation run of the PG code on the CPUs meanwhile (wip tool)
-      echo "=== $(date -Is) mutations: test/pg_mutations_wip.py ${MUTATIONS}"
-      (nice -n 10 timeout "${MUTATION_S:-1500}" python test/pg_mutations_wip.py ${MUTATIONS} \
-         --log-dir "$P/mutations_${SLURM_JOB_ID}" > "$P/mutations_${SLURM_JOB_ID}.log" 2>&1 || true) &
-      mutation_pid=$!
-    fi
     train_args=("${FIELD[@]}" --epochs "${PILOT_EPOCHS:-100000}" --resume --quiet)
     init="init=$P/joint/cnf_initial.pt"
     eval_args=(--phase evaluate --measurements "$EVAL_MEASUREMENTS" --flow-steps "$EVAL_FLOW_STEPS"
@@ -268,14 +277,20 @@ case "$MODE" in
     case "${GPU3:-plaquette}" in  # GPU 3 meanwhile: the quenched plaquette scan, or the (field-independent) floor
       plaquette)
         (CUDA_VISIBLE_DEVICES=3 PLAQ_THERM="${PLAQ_THERM:-60}" PLAQ_TRAJ="${PLAQ_TRAJ:-100}" plaquette > "$P/plaquette.log" 2>&1) & p3=$! ;;
-      floor)
-        single 3 "eval_floor_${SLURM_JOB_ID}" "$TRAIN_S" --phase evaluate --fields "$init" \
-          --measurements "${FLOOR_MEASUREMENTS:-$EVAL_MEASUREMENTS}" \
-          --flow-steps 0 --phi-noise-draws 0 --phi-floor-trajectories "$EVAL_FLOOR" --overwrite \
-          --output-dir "$P/eval_floor_${SLURM_JOB_ID}" & p3=$! ;;
-      *) p3=$p2 ;;
+      floor)  # the untrained field is written by the joint run at its start: wait for it (bounded by TRAIN_S)
+        ( waited=0
+          while [[ ! -f "$P/joint/cnf_initial.pt" ]] && (( waited < TRAIN_S - 60 )); do sleep 5; waited=$(( waited + 5 )); done
+          if [[ ! -f "$P/joint/cnf_initial.pt" ]]; then
+            echo "=== GPU 3 floor: no $P/joint/cnf_initial.pt after ${waited} s, not run"; exit 1
+          fi
+          single 3 "eval_floor_${SLURM_JOB_ID}" "$(( TRAIN_S - waited ))" --phase evaluate --fields "$init" \
+            --measurements "${FLOOR_MEASUREMENTS:-$EVAL_MEASUREMENTS}" \
+            --flow-steps 0 --phi-noise-draws 0 --phi-floor-trajectories "$EVAL_FLOOR" --overwrite \
+            --output-dir "$P/eval_floor_${SLURM_JOB_ID}" ) & p3=$! ;;
+      *) p3= ;;
     esac
-    wait "$p0" "$p1" "$p2" "$p3" || true
+    # the trainings end at TRAIN_S (exit 124, resumable); an evaluation cut there did not finish
+    collect "$p0" 124; collect "$p1" 124; collect "$p2" 124; [[ -z "$p3" ]] || collect "$p3"
     for run in joint quenched_q quenched_b; do
       if [[ -f "$P/$run/metrics.jsonl" ]]; then
         echo "--- ${run}: $(wc -l < "$P/$run/metrics.jsonl") epochs; last line:"; tail -n 1 "$P/$run/metrics.jsonl" | cut -c1-1500
@@ -290,7 +305,7 @@ case "$MODE" in
       --fields "$init,quenched_q=$P/quenched_q/cnf_checkpoint.pt" --output-dir "$P/eval_quenched_q_${SLURM_JOB_ID}" & e1=$!
     single 2 "eval_quenched_b_${SLURM_JOB_ID}" "$EVAL_S" "${eval_args[@]}" \
       --fields "$init,quenched_b=$P/quenched_b/cnf_checkpoint.pt" --output-dir "$P/eval_quenched_b_${SLURM_JOB_ID}" & e2=$!
-    wait "$e0" "$e1" "$e2" || true
+    collect "$e0"; collect "$e1"; collect "$e2"
     for run in joint quenched_q quenched_b floor; do
       d="$P/eval_${run}_${SLURM_JOB_ID}"
       [[ -d "$d" ]] || continue
@@ -299,10 +314,6 @@ case "$MODE" in
       done
       [[ -f "$d/evaluation.json" ]] || { echo "--- $d: no evaluation.json; log tail:"; tail -n 5 "$P/eval_${run}_${SLURM_JOB_ID}.log" || true; }
     done
-    if [[ -n "${mutation_pid:-}" ]]; then
-      wait "$mutation_pid" || true
-      echo "--- mutations"; tail -n 60 "$P/mutations_${SLURM_JOB_ID}.log" || true
-    fi
     ;;
   train16)
     OUT16="${OUT16:-output/pg_fermions/train16_${SLURM_JOB_ID}}"
@@ -320,9 +331,9 @@ case "$MODE" in
     if [[ -n "${NEO16:-}" ]]; then
       (GPUS="2 3" MODE=neorex16 NRUNS="$NEO16" bash job/debug_orex_fermions.sh > "$OUT16/neorex16.log" 2>&1) & p2=$!
     else
-      p2=$p1
+      p2=
     fi
-    wait "$p0" "$p1" "$p2" || true
+    collect "$p0" 124; collect "$p1" 124; [[ -z "$p2" ]] || collect "$p2"
     summary16 joint quenched_b
     [[ -z "${NEO16:-}" ]] || tail -n 40 "$OUT16/neorex16.log"
     ;;
@@ -347,7 +358,7 @@ case "$MODE" in
       train_one "$gpu" "$name" --seed "$seed" "${extra[@]}" & pids+=($!)
       names+=("$name")
     done
-    wait "${pids[@]}" || true
+    for p in "${pids[@]}"; do collect "$p" 124; done
     summary16 "${names[@]}"
     ;;
   smoke)
@@ -367,4 +378,5 @@ case "$MODE" in
   *)
     echo "unknown MODE=$MODE" >&2; exit 2 ;;
 esac
-echo "=== done $(date -Is)"
+echo "=== done $(date -Is), exit ${JOB_RC}"
+exit "$JOB_RC"
