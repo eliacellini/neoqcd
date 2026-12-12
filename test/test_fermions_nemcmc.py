@@ -16,10 +16,10 @@ power from a quenched reference instead: the same 8-step run with pure-gauge HMC
 that ignore the fermions, same random numbers) must give a dF that differs by more than 2 sigma of
 the paired jackknife. The effect is small here (dF_quenched - dF ~ 0.04-0.08 for beta 5 -> 5.6,
 kappa = 0.18): 3 sigma would need about 4x the statistics (> 2 min for this file).
-Errors: reference from the spread of the 64 chain means; NE-MCMC from the delete-one jackknife of
-`jarzynski_free_energy` over the 256 work values (4 starting snapshots x 64 chains, snapshots 3
-trajectories apart on the same chains, so the error may be slightly underestimated); 768 in beta
-(8 more snapshots, 3 trajectories apart, from an independent set of 64 chains).
+Errors: reference from the spread of the 64 chain means; NE-MCMC from the delete-one-chain jackknife
+(`jarzynski_over_chains`) of the 256 work values (4 starting snapshots x 64 chains, snapshots 3
+trajectories apart on the same chains: one chain is left out at a time; review 2026-12-12 06a4);
+768 in beta (8 more snapshots, 3 trajectories apart, from an independent set of 64 chains).
 """
 
 import math
@@ -104,6 +104,25 @@ class Ensembles:
         cls.ready = True
 
 
+def jarzynski_over_chains(W, n_chains):
+    """`jarzynski_free_energy` with the delete-one jackknife over CHAINS (review 2026-12-12, 06a4).
+
+    W is the concatenation over starting snapshots of (n_chains,) works, chain index fastest
+    (torch.cat of the per-snapshot W). The snapshots of one chain are correlated (3 trajectories
+    apart), so the jackknife of the library function over single values underestimates the error;
+    here each jackknife sample leaves out every work of one chain. The estimate dF is the library's.
+    The library function stays as it is: its jackknife is right for independent values.
+    """
+    W = torch.as_tensor(W, dtype=torch.float64).reshape(-1, n_chains)  # (snapshots, chains)
+    dF = jarzynski_free_energy(W.reshape(-1))[0]
+    shift = W.min()
+    e = torch.exp(-(W - shift))
+    loo = (e.sum() - e.sum(0)) / (W.numel() - W.shape[0])  # leave one chain out
+    jk = -(torch.log(loo) - shift)
+    C = n_chains
+    return dF, math.sqrt((C - 1) / C * ((jk - jk.mean()) ** 2).sum().item())
+
+
 def chain_mean_error(x):
     """Mean over (measurements, chains) and error from the spread of the chain means."""
     m = x.mean(0)
@@ -182,7 +201,7 @@ class JarzynskiTest(unittest.TestCase):
         results = {}
         for n_step in (1, 8):
             W, Q, ne = run_ne(name, linear_protocol(start, end, n_step), 3000 + n_step, starts)
-            dF, e = jarzynski_free_energy(W)
+            dF, e = jarzynski_over_chains(W, starts[0].shape[0])
             ess = effective_sample_size(W)
             acc = sum(a for info in ne.last_run["block_info"] for a in info["acceptance"]) / n_step
             results[n_step] = (dF, e, W.mean().item(), (W.std() / math.sqrt(W.numel())).item())
@@ -193,7 +212,7 @@ class JarzynskiTest(unittest.TestCase):
                          f"last-run acceptance {acc:.3f}")
         if name == "beta":
             W_q, _, _ = run_ne(name, linear_protocol(start, end, 8), 3008, starts, QuenchedBlock)
-            dF_q, e_q = jarzynski_free_energy(W_q)
+            dF_q, e_q = jarzynski_over_chains(W_q, starts[0].shape[0])
             dF8, e8 = results[8][:2]
             d, e_d = paired_difference(W_q, W8)
             sep = abs(d) / e_d

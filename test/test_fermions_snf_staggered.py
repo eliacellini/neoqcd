@@ -23,10 +23,11 @@ from neoqcd.fermions.action import QCDAction
 from neoqcd.fermions.hasenbusch import RatioWilsonTerm
 from neoqcd.fermions.lattice import parity
 from neoqcd.fermions.pseudofermion import TwoFlavourWilson
-from neoqcd.fermions.snf import FermionNEMCMC, FieldState, effective_sample_size, jarzynski_free_energy
+from neoqcd.fermions.snf import FermionNEMCMC, FieldState, effective_sample_size
 from neoqcd.fermions.snf_layers import FermionSNF, PseudofermionAction, joint_action, make_gauge_layers, pseudofermion_action
 from neoqcd.fermions.staggered_exact import assemble_staggered_even_odd
 from neoqcd.fermions.staggered_pseudofermion import StaggeredPseudofermion
+from test.test_fermions_nemcmc import jarzynski_over_chains
 from test.test_fermions_action_staggered import (BETA, G2, HMC_KW, MASS, MASS2, N_SUB, defect_mask, haar_links,
                                                  linear_protocol, mass_ensembles, record_jump_solves)
 
@@ -271,7 +272,7 @@ class StaggeredSNFTest(unittest.TestCase):
             Ws.append(W)
             logJs.append(logJ)
         W = torch.cat(Ws)
-        dF, e = jarzynski_free_energy(W)
+        dF, e = jarzynski_over_chains(W, Ensembles.starts[0].shape[0])
         msg = (f"staggered mass {MASS} -> {MASS2}, 4 steps, stout rho = 0.005: dF = {dF:.4f}({e:.4f}), "
                f"exact dF = {dF_ref:.4f}({e_ref:.4f}), (dF - dF_ref)/sigma = {(dF - dF_ref) / math.hypot(e, e_ref):+.2f}, "
                f"<W> = {W.mean().item():.4f}, ESS = {effective_sample_size(W):.3f}, "

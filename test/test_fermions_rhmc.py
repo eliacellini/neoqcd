@@ -495,7 +495,14 @@ class BoundsAndSolverChecksTest(unittest.TestCase):
 class StochasticEstimatorTest(unittest.TestCase):
     """<exp(-[S_pf(U') - S_pf(U)])>_{phi drawn at U} = (det M_ee(U') / det M_ee(U))^gamma, exact from
     dense determinants, 2D 4 x 4 SU(3), m = 0.3, U' = exp(i c X) U along the force direction with
-    |ratio - 1| > 5 sigma. gamma = 1/2 with n_pf = 1 and 2, gamma = 1/4."""
+    |ratio - 1| > 5 sigma. gamma = 1/2 with n_pf = 1 and 2, gamma = 1/4.
+
+    A factor 2 in gamma is excluded (review 2026-12-12, 06a3): the exact values at gamma / 2 and
+    2 gamma lie more than 8 sigma from the one at gamma, so with |est - ratio| < 4 sigma the estimate
+    is more than 4 sigma from either. Batches of K draws are added (up to MAX_BATCHES) until the
+    error is small enough for that separation; the cap reached is a failure, not a skip."""
+
+    MAX_BATCHES = 8
 
     def test_determinant_ratio(self):
         geo, mass, K = G2, 0.3, 1500
@@ -506,16 +513,27 @@ class StochasticEstimatorTest(unittest.TestCase):
             with self.subTest(gamma=gamma, n_pf=n_pf, c=c):
                 V1 = SUN_mul(expi(c * X1), U1)
                 ld = log_det_staggered(torch.cat((U1, V1)), mass, geo)
-                ratio = math.exp(float(gamma) * (ld[1] - ld[0]).item())
+                log_det_ratio = (ld[1] - ld[0]).item()
+                ratio = math.exp(float(gamma) * log_det_ratio)
+                # the factor-2 mutants of gamma and their distance from the true value
+                sep = min(abs(ratio - math.exp(f * float(gamma) * log_det_ratio)) for f in (0.5, 2.0))
                 S = RootedStaggeredPseudofermion(mass, geo, exponent=gamma, n_pf=n_pf)
-                S.refresh(U, gen)
-                w = torch.exp(-S.action_difference(U, replicate(V1, K)))
-                est, err = w.mean().item(), w.std().item() / math.sqrt(K)
-                msg = (f"gamma={gamma} n_pf={n_pf} c={c:+.2f}: (det ratio)^gamma exact {ratio:.4f}, stochastic "
-                       f"{est:.4f} +- {err:.4f} (|ratio - 1| = {abs(ratio - 1) / err:.1f} sigma, "
-                       f"|est - ratio| = {abs(est - ratio) / err:.2f} sigma)")
+                V = replicate(V1, K)
+                ws = []
+                for _ in range(self.MAX_BATCHES):
+                    S.refresh(U, gen)
+                    ws.append(torch.exp(-S.action_difference(U, V)))
+                    w = torch.cat(ws)
+                    est, err = w.mean().item(), w.std().item() / math.sqrt(w.numel())
+                    if sep > 8 * err:
+                        break
+                msg = (f"gamma={gamma} n_pf={n_pf} c={c:+.2f} draws {w.numel()}: (det ratio)^gamma exact {ratio:.4f}, "
+                       f"stochastic {est:.4f} +- {err:.4f} (|ratio - 1| = {abs(ratio - 1) / err:.1f} sigma, "
+                       f"|est - ratio| = {abs(est - ratio) / err:.2f} sigma, factor-2 mutants at >= "
+                       f"{sep / err:.1f} sigma)")
                 say(msg)
                 self.assertGreater(abs(ratio - 1.0), 5 * err, msg=msg)
+                self.assertGreater(sep, 8 * err, msg=msg)
                 self.assertLess(abs(est - ratio), 4 * err, msg=msg)
 
 

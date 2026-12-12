@@ -26,10 +26,10 @@ from neoqcd.fermions.exact import assemble_even_odd
 from neoqcd.fermions.fast import FastTwoFlavourWilson
 from neoqcd.fermions.lattice import Geometry, gauge_transform_links, parity
 from neoqcd.fermions.pseudofermion import TwoFlavourWilson
-from neoqcd.fermions.snf import FieldState, effective_sample_size, jarzynski_free_energy
+from neoqcd.fermions.snf import FieldState, effective_sample_size
 from neoqcd.fermions.snf_layers import FermionSNF, make_gauge_layers, pseudofermion_action
-from test.test_fermions_nemcmc import (G2, HMC_KW, KAPPA, KAPPA2, Ensembles, chain_mean_error, linear_protocol,
-                                       make_action)
+from test.test_fermions_nemcmc import (G2, HMC_KW, KAPPA, KAPPA2, Ensembles, chain_mean_error,
+                                       jarzynski_over_chains, linear_protocol, make_action)
 
 
 def flow_pars(g, protocol, batch_size=1):
@@ -203,7 +203,7 @@ class SignedJarzynskiTest(unittest.TestCase):
             Ws.append(W)
             logJs.append(logJ)
         W, logJ = torch.cat(Ws), torch.cat(logJs)
-        dF, e = jarzynski_free_energy(W)
+        dF, e = jarzynski_over_chains(W, Ensembles.starts[0].shape[0])
         msg = (f"signed stout rho = -0.008: dF = {dF:.4f}({e:.4f}), exact {dF_ref:.4f}({e_ref:.4f}), pull "
                f"{(dF - dF_ref) / math.hypot(e, e_ref):+.2f}, ESS {effective_sample_size(W):.3f}, <logJ> "
                f"{logJ.mean().item():+.3f}")

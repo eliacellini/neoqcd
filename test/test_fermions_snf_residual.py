@@ -22,10 +22,11 @@ import torch
 from neoqcd.fermions._gauge import FlowPars, create_mask
 from neoqcd.fermions.algebra import algebra_basis, algebra_components, expi, project_hermitian_traceless, random_algebra
 from neoqcd.fermions.pseudofermion import TwoFlavourWilson
-from neoqcd.fermions.snf import FermionNEMCMC, FieldState, effective_sample_size, jarzynski_free_energy
+from neoqcd.fermions.snf import FermionNEMCMC, FieldState, effective_sample_size
 from neoqcd.fermions.snf_layers import (FermionSNF, layer_conditioning, make_gauge_layers, pseudofermion_action,
                                         residual_options)
-from test.test_fermions_nemcmc import BETA, G2, HMC_KW, KAPPA, KAPPA2, Ensembles, chain_mean_error, linear_protocol
+from test.test_fermions_nemcmc import (BETA, G2, HMC_KW, KAPPA, KAPPA2, Ensembles, chain_mean_error,
+                                       jarzynski_over_chains, linear_protocol)
 from test.test_fermions_snf import dense_pf_action, fd4, make_action
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -313,7 +314,7 @@ class SNFTest(unittest.TestCase):
                     Ws.append(W)
                     logJs.append(logJ)
                 W, logJ = torch.cat(Ws), torch.cat(logJs)
-                dF, e = jarzynski_free_energy(W)
+                dF, e = jarzynski_over_chains(W, Ensembles.starts[0].shape[0])
                 z = (dF - dF_ref) / math.hypot(e, e_ref)
                 msg = (f"{kind} {options}: dF = {dF:.4f}({e:.4f}), exact {dF_ref:.4f}({e_ref:.4f}), {z:+.2f} sigma, "
                        f"<W> = {W.mean().item():.4f}, ESS = {effective_sample_size(W):.3f}, <logJ> = {logJ.mean().item():+.4f}")

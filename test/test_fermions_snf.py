@@ -20,11 +20,11 @@ from neoqcd.fermions.algebra import (algebra_basis, algebra_components, expi, pr
 from neoqcd.fermions.exact import assemble_even_odd
 from neoqcd.fermions.lattice import parity
 from neoqcd.fermions.pseudofermion import TwoFlavourWilson
-from neoqcd.fermions.snf import FermionNEMCMC, FieldState, effective_sample_size, jarzynski_free_energy
+from neoqcd.fermions.snf import FermionNEMCMC, FieldState, effective_sample_size
 from neoqcd.fermions.snf_layers import (FermionLayerBlock, FermionSNF, PseudofermionAction,
                                         joint_action, make_gauge_layers, pseudofermion_action)
 from test.test_fermions_nemcmc import (BETA, G2, HMC_KW, KAPPA, KAPPA2, N_SUB, Ensembles,
-                                       chain_mean_error, defect_mask, linear_protocol)
+                                       chain_mean_error, defect_mask, jarzynski_over_chains, linear_protocol)
 
 
 def flow_pars(protocol, batch_size):
@@ -288,7 +288,7 @@ class JarzynskiTest(unittest.TestCase):
             Ws.append(W)
             logJs.append(logJ)
         W = torch.cat(Ws)
-        dF, e = jarzynski_free_energy(W)
+        dF, e = jarzynski_over_chains(W, Ensembles.starts[0].shape[0])
         msg = (f"kappa {KAPPA} -> {KAPPA2}, 4 steps, stout rho = {RHO_J}: dF = {dF:.4f}({e:.4f}), "
                f"exact dF = {dF_ref:.4f}({e_ref:.4f}), (dF - dF_ref)/sigma = {(dF - dF_ref) / math.hypot(e, e_ref):+.2f}, "
                f"<W> = {W.mean().item():.4f}, ESS = {effective_sample_size(W):.3f}, <logJ> = {torch.cat(logJs).mean().item():+.4f}")
