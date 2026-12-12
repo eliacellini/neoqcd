@@ -242,10 +242,18 @@ periodic top rung (guarded). The swap uniforms come from a separate CPU generato
 | `hmc.py` | `ActionTerm`, `WilsonGaugeAction`, `Hamiltonian`, `WilsonGaugeHamiltonian`, `HMC`, `random_momenta`, `kinetic_energy`, `(batched_)defect_plaquette_weights`, `INTEGRATORS`, `OMELYAN_LAMBDA` |
 | `pseudofermion.py` | `hopping_derivative`, `TwoFlavourWilson` (action/refresh/force/stats, `on_unconverged`), `TwoFlavourHamiltonian`, `convergence_limit`, `UnconvergedSolveWarning` |
 | `fast.py` | `HalfLatticeWilson`, `lean_cg`, `mixed_precision_cg`, `FastTwoFlavourWilson`, `FastTwoFlavourHamiltonian`, `to_half`/`to_full`, `site_tables`, `colour_mul` (§5b) |
+| `fast_terms.py` | fast path for staggered fermions and for Hasenbusch (Wilson), on `fast.py`: `HalfLatticeStaggered`, `FastStaggeredPseudofermion`, `FastStaggeredHamiltonian`, `FastHeavyWilsonTerm`, `FastRatioWilsonTerm`, `FastHasenbuschHamiltonian`, `to_half_staggered`/`to_full_staggered` |
+| `fused.py` | opt-in fused hop kernels of the half-lattice Wilson operator (`cuda`, its host build `cpu`, `loop`; §5b): `FusedHalfLatticeWilson`, `FusedTwoFlavourWilson`, `FusedTwoFlavourHamiltonian`, `load_backend`, `backend_status`, `resolve_kernel`, `BackendUnavailable`, `KERNELS`, `LINK_LAYOUTS` |
+| `fused_hmc.py` | opt-in fused kernels of the molecular dynamics (`--md-kernels`, §5b): `FusedWilsonGaugeAction`, `FusedForceTwoFlavourWilson`, `FusedCGStep`, `FusedHMC`, `FusedMDHamiltonian`, `fuse_gauge_force`, `parse_md_kernels`, `gauge_force`, `md_update`, `fermion_force`, `MD_COMPONENTS` |
+| `fused_cg.py` | opt-in: one CG iteration of the half-lattice normal equation in one library call (`--cg-kernel`, doc/fermions_solver_profile.md §8): `FusedCGIteration`, `make_cg_step`, `compress_links`, `uses_12_real_links`, `load_cg_backend`, `cg_backend_status`, `CG_KERNELS` |
+| `fused_hasenbusch.py` | opt-in Hasenbusch terms on the fused kernels (§5b, "Fused Hasenbusch"): `FusedHeavyWilsonTerm`, `FusedRatioWilsonTerm`, `FusedMDHasenbuschHamiltonian` |
+| `krylov.py` | alternative Krylov solvers of the fast path (doc/fermions_solver_profile.md §9; only `reliable_cg` is wired into the term, `solver="rucg"`): `reliable_cg`, `bicgstab`, `cr`, `fgcr`, `SchwarzPreconditioner`, `normal_solve`, `cg_spectrum`, `lanczos_ritz`, `SOLVERS` |
 | `clover.py` | `CloverWilsonDirac`, `EvenOddCloverDirac`, `TwoFlavourClover`, `CloverDeterminantTerm`, `CloverHamiltonian`, `ExactCloverMetropolis` |
 | `rhmc.py`, `rational.py` | `RootedStaggeredPseudofermion`, `RootedStaggeredHamiltonian`, `ExactRootedMetropolis`; rational approximations |
 | `hasenbusch.py` | `HeavyWilsonTerm`, `RatioWilsonTerm`, `HasenbuschHamiltonian` (layouts `nested`, `shared` or explicit levels), `LEVEL_LAYOUTS` |
 | `staggered_pseudofermion.py` | `staggered_hopping_derivative`, `StaggeredPseudofermion`, `StaggeredHamiltonian` |
+| `ddhmc.py` | domain-decomposition HMC, Lüscher hep-lat/0409106 (§5c): `BlockDecomposition`, `BlockWilsonDirac`, `DDOperators`, `BlockTwoFlavour`, `SchurTwoFlavour`, `MaskedActionTerm`, `DDHMCHamiltonian`, `DDHMC`, `ddhmc_step`; translations `translate`, `random_translation`, `luscher_translation_step`, `TRANSLATIONS`; `solve_d_system`, `cgne_d_system` |
+| `fast_ddhmc.py` | fast path of the DD-HMC on `fast.py` / `fused.py` (§5c; the Schur term also serves O-REX, §5j): `FastBlockTwoFlavour`, `FusedBlockTwoFlavour`, `FastSchurTwoFlavour`, `FastDDHMCHamiltonian`, `FAST_OPTIONS` |
 | `exact.py` | `log_det_two_flavour`, `assemble_hopping`, `assemble_even_odd`, `ExactMetropolis` |
 | `staggered_exact.py` | `assemble_staggered_hopping`, `assemble_staggered_even_odd`, `log_det_staggered`, `ExactStaggeredMetropolis` |
 | `action.py` | `QCDAction` (`fermions="wilson"|"staggered"`, `mass`), `ParametricTwoFlavourWilson`, `ParametricStaggeredPseudofermion`, `JointHamiltonian`, `bc_link_couplings`, `bc_plaquette_weights`, `PARAMETER_NAMES`, `STAGGERED_PARAMETER_NAMES`, `FERMION_TYPES` |
@@ -257,24 +265,37 @@ periodic top rung (guarded). The swap uniforms come from a separate CPU generato
 | `defect_block.py` | one block around the defect (§5h): `DefectBlockDecomposition`, `defect_block_origin`, `defect_link_mask`, `restricted_dirac`, `restricted_log_det`, `dense_schur_complement`, `FrozenSchurEstimator`; the block pseudofermion on Λ only, `FastLambdaTwoFlavour` / `FusedLambdaTwoFlavour` (`LambdaOnlyHeatBath`) |
 | `mesons.py` | pion correlators and the PCAC mass (§5i): `PointPropagator`, `point_source`, `bilinear_gammas`, `meson_correlator(s)`, `local_trace`, `CHANNELS`; numpy analysis `symmetrise`, `cosh_effective_mass`, `pcac_mass`, `jackknife`, `analyse_correlators` |
 | `orex.py` | O-REX with block-only protocols (§5j): `FermionOREX` (options 1 and 2, `protocol`, `protocol_step`, `update`, `schur_step`, `orex_round`), `protocol_points`, `BlockOnlyHamiltonian` |
+| `block_lattice.py` | the block Λ as a small periodic lattice: the block-only O-REX updates on a sub-lattice of the block's size (`FermionOREX(block_lattice="sub")`, §5j): `BlockSubLattice`, `SubLatticeMasks`, `SubLatticeFastLambda`, `SubLatticeFusedLambda`, `SubLatticeBlockHMC`, `CompactBlockMD`, `GaugeBox`, `DRAWS` |
+| `neorex.py` | NEO-REX: the O-REX protocols (option 1) with a deterministic pure-gauge defect flow layer after every jump (§5j): `FermionNEOREX`, `DefectPatchFlow`, `layer_action_change`, `STREAM_FLOW`, `FLOW_PARTS` |
+| `pf_noise.py` | measurement of the pseudofermion noise in the work (doc/pseudofermion_flow.md §4; measurement only, nothing enters a sampler): `fixed_field_works`, `block_split_works`, `filter_exponential`, `filter_exact_action`, `noise_spectrum`, `noise_statistics`, `dense_work`, `appendix_counts` and helpers |
 
 ## 4. How to test
 
-Unit tests run on the Mac (CPU, complex128, fixed seeds) in the project environment:
+Unit tests run only on Leonardo, in a debug job, never on the Mac or on the login node (§5):
+`job/debug_tests_fermions.sh`, how-to in `doc/fermions_leonardo.md`. With no unit it runs the
+whole fermion suite, one `python -m unittest discover -s test -t . -p <file>` per
+`test/test_fermions_*.py` (slowest first, in parallel on the job's CPUs, `OMP_NUM_THREADS=1`). The
+CPU classes run in complex128 with fixed seeds; the CUDA twins run on the job's GPU.
 
 ```sh
-# whole fermion suite
-OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 .sunenv/bin/python -m unittest discover -s test -t . -p 'test_fermions_*.py'
+# whole fermion suite, from the worktree on Leonardo
+sbatch --chdir=$PWD -J ferm-<tag>-tests job/debug_tests_fermions.sh
 # one file, with the numbers printed, without the Gloo test
-NEOQCD_TEST_VERBOSE=1 NEOQCD_SKIP_GLOO=1 OMP_NUM_THREADS=1 .sunenv/bin/python -m unittest test.test_fermions_rex -v
+sbatch --chdir=$PWD -J ferm-<tag>-rex --export=ALL,NEOQCD_TEST_VERBOSE=1,NEOQCD_SKIP_GLOO=1 job/debug_tests_fermions.sh test_fermions_rex
 ```
 
 - `NEOQCD_TEST_VERBOSE=1` prints the diagnostics (sigmas, acceptances, CG counts) of the
   statistical tests. It is read by `hmc`, `hmc_fermions`, `staggered_hmc` and `rex`.
 - `NEOQCD_SKIP_GLOO=1` skips the three-rank Gloo test in `test_fermions_rex`.
+- `NEOQCD_SLOW=1` runs the slow statistical tests; `NEOQCD_REQUIRE_CUDA=1` turns the
+  "CUDA not available" skips into failures (`test/__init__.py`).
 
-Runtimes are wall times per file on the Mac (one thread), measured on 2026-11-07 before the
-Hasenbusch and staggered-action files (their times not yet measured), all passing; the whole suite takes about 5 min, dominated by nemcmc, staggered_hmc, hmc_fermions and hmc.
+The whole suite on the merged head of 12 December: 1092 tests ran, 28 skips, 77 units (job
+66872702); the slow tests: 10 of 10 (job 66870627).
+
+The times of the first files are wall times per file on the Mac (one thread), measured on
+2026-11-07, before the tests moved to Leonardo (the whole suite then took about 5 min); "–" = not
+measured. Each file's module docstring says what it checks in full.
 
 | File | What it pins | Time |
 |---|---|---|
@@ -312,6 +333,49 @@ Hasenbusch and staggered-action files (their times not yet measured), all passin
 | `rex_kernels` | QCDAction fused options (guards, selected terms), REX with each MD kernel and all = the fused-hop REX (host build, 2D and 2^3×4; CUDA twin on 4^4), fused hop = `--fast` chain, driver `--kernel --md-kernels` (argument rules, records, resume key, old keys unchanged), `--start-repeat`, `--max-run-minutes` stop and resume | – |
 | `hmc_defect_weights` | defect plaquette weights with integer masks (float64, couplings not truncated) | 1s |
 | `pg_kernels` | the fast sampler of the PG trainer (§5d): fused terms dispatched as fast PG terms, joint and quenched losses and gradients = `--fast` bitwise at equal links and φ, the kernel sampler = the `--fast` and reference samplers (same decisions, dH 1e-8; loose force solves 1e-6; host build, CUDA twin), bitwise resume, driver `--kernel` records, resume and refusals | 42 s (A100 node) |
+| `fast` | every kernel of the fast path against the reference (`EvenOddWilsonDirac`, `solver.cg`, `hopping_derivative`, `TwoFlavourWilson`) on Haar links, 4^3×6 included (x + μ and x − μ distinct in every direction) (§5b) | – |
+| `fast_terms` | the half-lattice staggered operator and term and the fast Hasenbusch terms, each against its reference class (operator 1e-13, 1e-5 in complex64; action 1e-10; force 1e-9; HMC dH 1e-8) | – |
+| `fast_action` | the fast path beyond plain HMC (`QCDAction(fast=True)`, NE-MCMC, SNF and `PseudofermionAction`, REX, the signed stout layer, `--fast` of the three drivers) against the reference path at the same seeds | – |
+| `force_solve_options` | `lean_cg(freeze=True)`, `FastTwoFlavourWilson(force_guess, force_tol, freeze)` and `--force-guess` / `--force-tol` of `main_hmc.py` and `main_rex_fermions.py`, on the torch code and on the host build of the fused kernels | – |
+| `fused` | the fused hop kernels (`fast` fallback, `loop`, `cpu` host build, `cuda`) against `fast.py` and the even-odd reference (§5b) | – |
+| `fused_hmc` | the fused MD kernels against the torch code to rounding, on the host build (CUDA twins in `job/debug_bench_fermions.sh`) (§5b, "Fused MD kernels") | – |
+| `fused_hmc_main` | `main_hmc.py --md-kernels` end to end on the host build: dH within 1e-9, the same accept decisions and CG counts; `none` and `auto` without a target bitwise; the resume key | – |
+| `fused_cg` | one CG iteration in one library call (`--cg-kernel`) against the reference operators and `lean_cg`, host build and CUDA, full and 12-real links (doc/fermions_solver_profile.md §8) | – |
+| `fused_hasenbusch` | the fused Hasenbusch terms against `FastRatioWilsonTerm` / `FastHeavyWilsonTerm` and the reference terms, host build and CUDA twins (§5b, "Fused Hasenbusch") | – |
+| `krylov` | `reliable_cg`, `FastTwoFlavourWilson(solver="rucg")` and `main_hmc.py --solver`; the measured-only solvers (`bicgstab`, `cr`, `fgcr`, `SchwarzPreconditioner`, `normal_solve`, `cg_spectrum`) | – |
+| `profile_solver` | the numerical helpers of `main/profile_solver_fermions.py` on small dense problems (polynomial and minimal-residual guesses, Lanczos, block MR, flexible GCR) | – |
+| `bench` | smoke test of `main/bench_fermions.py` on the CPU (2^4 and 2^3×4) | – |
+| `ddhmc` | DD-HMC: block geometry, block operators and det D = det D_Ω det D_Ω* det R with dense matrices, the pseudofermion terms (stochastic determinant ratios, forces against finite differences), the DD-HMC update (§5c) | – |
+| `ddhmc_translation` | the DD-HMC translations as an exact symmetry (covariance with the boundary sign moved, dense det D; hep-lat/0409106 eq. (3.9) and appendix C) | – |
+| `ddhmc_fast` | `fast_ddhmc` against the reference terms of `ddhmc` (batch > 1, both time signs, double and mixed, fused hop `loop` and `cpu`); statistical checks with `NEOQCD_SLOW=1` | – |
+| `main_hmc_dd` | `main_hmc.py --dd-blocks` end to end on 2D 8×8 with 4×4 blocks | – |
+| `main_hmc_start` | `main_hmc.py --start-config` from another run's checkpoint (a plain HMC source, a DD-HMC run from it) | – |
+| `tile_start` | `main/tile_start_fermions.py` (tiled starts, the tiling-memory check, the selection by cooled charge) and `main_hmc.py --max-minutes` | – |
+| `snf_staggered` | the fermionic SNF with staggered fermions (`QCDAction(fermions="staggered")`, mass protocol) | – |
+| `rex_distributed` | `main_rex_fermions_distributed.py` end to end on three Gloo ranks (one rung per rank), Wilson and staggered | – |
+| `spawn` | the helper that spawns the Gloo ranks of the distributed tests (`spawn_ranks`) and its own tests | – |
+| `pg` | the PG pseudofermion term ξ_f and its link gradient from two solves against dense double autograd (§5d) | – |
+| `pg_fast` | the fast PG term against the reference term: ξ_f, its gradient and S_pf to the solver tolerance | – |
+| `pg_loss` | the joint PG loss (`fermion_path_gradient_loss`) against finite differences and dense autograd; the κ = 0 limit | – |
+| `pg_measure` | the measurements of the PG evaluation phase (`draw_pseudofermions`, `flowed_works`, …) | – |
+| `pg_options` | the options inherited from the pure-gauge trainers (patch-local action, rung weights) and the quenched-loss baseline | – |
+| `pg_training` | the single-process and distributed (Gloo) trainers: an epoch's outputs, the checkpoint round trip, bitwise resume | – |
+| `pg_driver` | smoke tests of `main/main_pg_fermions.py` (single process and distributed): outputs, bitwise resume, refusals | – |
+| `pg_review` | the mutations of the PG review that the other PG tests let through (`SurvivorTest`, `DistributedSurvivorTest`) | – |
+| `pf_noise` | `pf_noise.py` against dense matrices: the filter series and the fixed-field works of every estimator (doc/pseudofermion_flow.md §4) | – |
+| `defect_block` | one Dirichlet block around the defect: geometry, det D = det D_Λ det D_rest det R, the frozen-noise Schur estimator (§5h) | 60 s (job 66380032) |
+| `orex_schur` | `main/measure_orex_schur_fermions.py`: the c-dependent links against the block cores, the block-only HMC update (inactive links bitwise unchanged), end-to-end runs on 2D 8×8 (§5h) | – |
+| `orex` | `orex.py` (options 1 and 2) and `main_orex_fermions.py` on 2D 4×4 (§5j) | 272 s (job 66394760) |
+| `orex_sublattice` | the block-only updates on a sub-lattice (`block_lattice="sub"`, `--orex-block-lattice sub`) against the full-lattice path (§5j) | – |
+| `orex_compact` | the compact block MD with its gauge box and the W_gauge jumps from the defect plaquettes (§5j) | – |
+| `orex_difference` | the difference form of the Schur actions (`--schur-difference`) against the default Schur term (§5j, "Schur solves") | – |
+| `orex_review` | O-REX / REX checks of the review of 12 December (`orex_round` keep/replace bitwise, swap parity, Schur tolerances, `updates_per_step`) | – |
+| `neorex` | `neorex.py` and `main_orex_fermions.py --flow` (§5j, "NEO-REX with fermions") | – |
+| `neorex_residual` | the residual class in NEO-REX (`DefectPatchFlow` with `--nf-layer-type residual`, §5j) | – |
+| `neorex_review` | NEO-REX checks of the review of 12 December (sign of ln J, the fixed-point inverse, the production option set) | – |
+| `drivers_review` | regression tests of the driver findings of the review of 12 December (atomic writes, the recorded commit, resume refusals, …) | – |
+| `jobscripts_review` | the job-script findings of the same review, checked on the scripts (bash and the summaries' python) | – |
+| `require_cuda` | `NEOQCD_REQUIRE_CUDA=1` turns the "CUDA not available" skips into failures | – |
 
 ## 5. How to run
 
@@ -505,8 +569,9 @@ kind, residual={...})`; the pure-gauge `ResidualCouplingLayer`, SU(3) only).
   - `run_meta.json`: round trips, flux, τ_int on the bottom and top rungs, swap acceptance per
     pair.
   - `checkpoint.*` and `rex_state.pt`.
-- The swap uniforms use `FermionREX`'s separate CPU generator (`swap_seed` = seed + 1); the
-  former `DeviceREX` workaround is gone.
+- The swap uniforms use `FermionREX`'s separate CPU generator (`swap_generator`, seeded with
+  `rex.derived_seed(--seed, 0, STREAM_SWAP)` in `main_rex_fermions.py`); the former `DeviceREX`
+  workaround is gone.
 - Staggered fermions: `--fermions staggered --mass` in the SNF driver (`--protocol mass|beta|bc`,
   NE-MCMC and SNF layers) and in both REX drivers, as in `main_hmc.py`; `--fast` and
   `--on-unconverged` are Wilson only there.
@@ -1341,6 +1406,10 @@ the half lattice: a block solve costs as many operator applications per iteratio
 and is cheaper only through its condition number (fewer iterations). There are no block-local
 field layouts, no block-local solvers, no Schwarz-preconditioned GCR (the paper's solver for the
 full system) and no chronological guess for the Schur solves; these are a separate project.
+(Since 6 December `krylov.SchwarzPreconditioner` with `krylov.fgcr` exists as a measured-only
+solver, doc/fermions_solver_profile.md §9, and `FastSchurTwoFlavour(refresh_guess=True)` starts the
+Schur action's full solve from the refresh's solutions for O-REX, `--schur-guess`, §5j; neither is
+used by the DD-HMC of `main_hmc.py`.)
 
 **Driver** (`main_hmc.py`, §5): `--dd-blocks b0,b1,…` (or one value for all directions; even,
 ≥ 4, every extent an even multiple), `--dd-translation random|luscher|odometer|none` (default
@@ -1516,8 +1585,10 @@ thermalisation, seed 4321.
 **Limits.**
 - The block solves use a global CG on the block operator, not block-local solvers (reference and
   fast path).
-- The Schur solves have no chronological guess.
-- There is no Schwarz preconditioner.
+- The Schur solves of the DD-HMC have no chronological guess (the opt-in `refresh_guess` of
+  `FastSchurTwoFlavour` serves O-REX, §5j).
+- The DD-HMC solves use no Schwarz preconditioner (`krylov.SchwarzPreconditioner` is measured only,
+  doc/fermions_solver_profile.md §9).
 - With 4^4 blocks the DD chain is far less efficient than plain HMC (above); larger blocks and
   lattices (where the paper's DD-HMC pays off) are not measured. The DD-HMC is compared with
   openQCD only through the plaquette at one point (above).
