@@ -29,8 +29,7 @@ the command line wins, and each has its way back (--no-fast, --kernel off, --md-
 --cg-kernel step, --precision double, --solver cg, --force-guess last, which also drops the default
 --force-tol). --reference restores the defaults of before 12 December for every option not given
 (the reference torch path: no --fast, last guess, force tolerance = --solver-tol), so a reference
-run is one flag away. Staggered, quenched, clover, Hasenbusch and DD-HMC runs keep the old defaults,
-and so do plain Wilson runs on odd extents (the --fast operator is even-odd; with a log line).
+run is one flag away. Staggered, quenched, clover, Hasenbusch and DD-HMC runs keep the old defaults.
 The compiled kernels are a default only on a CUDA device where they load (probed when the
 arguments are parsed): on the CPU, or where the CUDA hop library is unavailable, the default is
 --kernel off (the --fast torch operator) with --md-kernels none and --cg-kernel step; where only
@@ -622,12 +621,7 @@ def why_reference(args):
                      ("--kappa-heavy", args.kappa_heavy is not None), ("--dd-blocks", args.dd_blocks is not None)):
         if on:
             return f"{name}: the fast defaults are for plain Wilson HMC"
-    if args.T % 2 or args.L % 2:
-        return f"{ODD_EXTENTS} (--T {args.T} --L {args.L})"
     return None
-
-
-ODD_EXTENTS = "odd extents: the --fast operator is even-odd, so the reference path"
 
 
 def apply_defaults(args):
@@ -649,8 +643,6 @@ def apply_defaults(args):
     fill("fast", reason is None)
     if reason is None and not args.fast:
         reason = "--no-fast"
-    if reason is not None and reason.startswith(ODD_EXTENTS):
-        notes.append(reason)
     #  @_'-'   the reference path: slower, and on purpose
     if reason is not None:
         for name, value in REFERENCE_DEFAULTS.items():
@@ -695,11 +687,10 @@ def option_flags(options):
 
 def defaults_log_line(args, device):
     """(line, is_warning) saying what the defaults of a plain Wilson HMC run resolved to, or None for
-    the runs that take the reference set (their defaults did not change; a plain Wilson run on odd
-    extents excepted) or when every option was given. A warning (stderr whatever --quiet says) when a
-    run on a GPU goes without its kernels."""
+    the runs that take the reference set (their defaults did not change) or when every option was
+    given. A warning (stderr whatever --quiet says) when a run on a GPU goes without its kernels."""
     d = getattr(args, "defaults", None)
-    if not d or not d["filled"] or (d["set"] != "fast" and not d["notes"]):
+    if not d or d["set"] != "fast" or not d["filled"]:
         return None
     line = f"defaults (plain Wilson HMC, since 12 December): {option_flags(d['filled'])}"
     if d["notes"]:

@@ -64,7 +64,7 @@ Start: --start-config (a main_hmc.py / REX checkpoint at bc = 1, the run's beta 
 
 Outputs (--out, default output/orex_fermions/<auto name>):
     steps.csv          one row per step (STEP_FIELDS): K, swaps, HMC acceptance, solves and CG
-                       iterations of the trajectories (hmc_*), of the Schur term (schur_*: by default
+                       iterations of the trajectories (hmc_*), of the Schur term (schur_*: with --reference
                        refresh = two solves of D_bl and action = one full solve, all of full-lattice
                        size; with --schur-lambda-sub the D_Lambda solve of a refresh runs on the
                        sub-lattice; with --schur-difference a refresh is one D_Lambda solve and an

@@ -3,8 +3,8 @@
 
 CPU, complex128, 2D SU(3), seconds:
 - `HmcResolutionTest`: what plain Wilson HMC resolves to on the CPU (fast, mixed, rucg, zero guess, force
-  tolerance 1e-5, no compiled kernel); the other runs (staggered, quenched, clover, Hasenbusch, DD-HMC, odd
-  extents, --reference) keep the reference set; an option given wins and pulls its dependants (--no-fast,
+  tolerance 1e-5, no compiled kernel); the other runs (staggered, quenched, clover, Hasenbusch, DD-HMC,
+  --reference) keep the reference set; an option given wins and pulls its dependants (--no-fast,
   --precision double, --force-guess last, --kernel auto, --md-kernels without cg); with `kernel_probe`
   mocked, a CUDA device where the hop, the MD or the CG library is missing gets the parts that load and a
   note; the log line (stdout on the CPU, a WARNING for a GPU run without kernels) and run_meta.json.
@@ -133,18 +133,13 @@ class HmcResolutionTest(unittest.TestCase):
                  "staggered": common + ["--fermions", "staggered", "--mass", "0.3"],
                  "quenched": common + ["--fermions", "none"], "clover": BASE + ["--csw", "1.0"],
                  "hasenbusch": BASE + ["--kappa-heavy", "0.08"],
-                 "dd": BASE + ["--T", "8", "--L", "8", "--dd-blocks", "4"], "odd": BASE + ["--T", "5"]}
+                 "dd": BASE + ["--T", "8", "--L", "8", "--dd-blocks", "4"]}
         for name, argv in cases.items():
             with self.subTest(case=name):
                 args = MAIN.parse_args(argv)
                 self.assertEqual(resolved(args), reference)
                 self.assertEqual(args.defaults["set"], "reference")
-                line = MAIN.defaults_log_line(args, torch.device("cpu"))
-                if name == "odd":  # the one reference run that says so: plain Wilson that cannot be fast
-                    self.assertIn("odd extents", line[0])
-                    self.assertFalse(line[1])
-                else:
-                    self.assertIsNone(line)
+                self.assertIsNone(MAIN.defaults_log_line(args, torch.device("cpu")))
         # an explicit fast-only option still wins under --reference (as before 12 December)
         args = MAIN.parse_args(BASE + ["--reference", "--fast", "--precision", "mixed"])
         self.assertEqual((args.fast, args.precision, args.solver, args.force_guess), (True, "mixed", "cg", "last"))
