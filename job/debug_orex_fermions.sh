@@ -94,6 +94,10 @@
 # options for every run (e.g. "--orex-md-kernels all --schur-lambda-sub"); GPU_B (1) is the GPU of
 # their second run (0 on a one-GPU job: both runs share it).
 # Each run writes OUT/<run>/ (driver outputs) and OUT/<run>.log; a table of the summaries at the end.
+# Exit code: the first non-zero exit code of a run, a flow checkpoint not there, or the summary (every run still
+# goes on). A mode that needs more GPUs than the job has (CUDA_VISIBLE_DEVICES, else nvidia-smi -L) stops before
+# any run with exit 2: ladder min(LGPUS, runs of LRUNS), plaq16/b/c and layer16 4 (sbatch --gpus-per-node=4),
+# pilot8/16 GPU_B + 1, neorex8/16 NGPUS / GPUS. LAT other than 8 or 16 is refused (exit 2).
 # Usage: sbatch --chdir=<worktree> -J ferm-<tag>-orex job/debug_tests_fermions.sh <units> -- \
 #            env MODE=pilot8 bash job/debug_orex_fermions.sh
 
@@ -105,9 +109,9 @@ if [[ -z "${DEADLINE:-}" ]]; then  # standalone: own environment and deadline (j
   source /leonardo_work/INF26_sft/ecellini/neoqcd/.sunenv/bin/activate
   export PYTHONPATH="$PWD/src:${PYTHONPATH:-}"
   left=$(squeue -h -j "${SLURM_JOB_ID:-0}" -o %L 2>/dev/null)
-  if [[ "$left" =~ ^[0-9]+:[0-9]+$ ]]; then left=$(( 10#${left%%:*} * 60 + 10#${left##*:} ));
-  elif [[ "$left" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
-    left=$(( 10#${BASH_REMATCH[1]} * 3600 + 10#${BASH_REMATCH[2]} * 60 + 10#${BASH_REMATCH[3]} ));
+  if [[ "$left" =~ ^(([0-9]+)-)?(([0-9]+):)?([0-9]+):([0-9]+)$ ]]; then  # [D-][HH:]MM:SS
+    left=$(( 10#${BASH_REMATCH[2]:-0} * 86400 + 10#${BASH_REMATCH[4]:-0} * 3600 + 10#${BASH_REMATCH[5]} * 60
+             + 10#${BASH_REMATCH[6]} ))
   else left=1800; fi
   DEADLINE=$(( $(date +%s) + left - 90 ))
 fi
@@ -158,6 +162,22 @@ minutes_left() {  # minutes until DEADLINE - SUMMARY_S, divided by $1 (runs stil
   awk -v s="$(( DEADLINE - $(date +%s) - SUMMARY_S ))" -v n="${1:-1}" 'BEGIN{m = s / 60 / n; printf "%.1f", (m > 1 ? m : 1)}'
 }
 
+gpu_count() {  # GPUs of this job: CUDA_VISIBLE_DEVICES (set by SLURM), else the lines of nvidia-smi -L
+  local -a ids
+  if [[ -n "${CUDA_VISIBLE_DEVICES:-}" ]]; then IFS=, read -r -a ids <<< "$CUDA_VISIBLE_DEVICES"; echo "${#ids[@]}"
+  else nvidia-smi -L 2>/dev/null | wc -l; fi
+}
+
+need_gpus() {  # N: stop before any run when the job has fewer than N GPUs (a run on a missing GPU dies at once)
+  local have; have=$(gpu_count)
+  if (( have < $1 )); then
+    echo "=== MODE=${MODE} needs $1 GPUs, this job has ${have} (CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-unset}):" \
+         "submit with sbatch --gpus-per-node=$1 (the header asks for 2); nothing run" >&2
+    exit 2
+  fi
+}
+
+JOB_RC=0  # the job's exit code: the first non-zero exit code of a run, or of the summary
 declare -A PIDS
 run() {  # GPU NAME MINUTES driver args...: one run in the background
   local gpu="$1" name="$2" minutes="$3"; shift 3
@@ -168,16 +188,23 @@ run() {  # GPU NAME MINUTES driver args...: one run in the background
   PIDS[$name]=$!
 }
 
-finish() {  # wait for the runs, print their last lines
-  local name
+finish() {  # wait for the runs, print their last lines; a failed run sets JOB_RC (the later runs still go on)
+  local name st
   for name in "$@"; do
-    wait "${PIDS[$name]}"; echo "=== ${name} exit $?"; tail -n 25 "$OUT/$name.log"
+    st=0; wait "${PIDS[$name]}" || st=$?
+    echo "=== ${name} exit ${st}"; tail -n 25 "$OUT/$name.log"
+    failed "$st"
   done
+}
+
+failed() {  # CODE: keep CODE in JOB_RC unless an earlier failure is there
+  (( $1 == 0 || JOB_RC != 0 )) || JOB_RC=$1
 }
 
 #  ><(((('>   the runs swim in parallel, one per GPU
 case "$MODE" in
   smoke)
+    need_gpus 1
     m=$(minutes_left 2)
     run 0 smoke_o1 "$m" "${P8[@]}" "${FAST[@]}" "${OREX[@]}" --ladder 0.8032176435797718,0.898691024923705,1.0 \
       --n-chains 2 --therm 2 --steps 6 --orex-steps 1,4 --option 1 --start-config "$START8A" --start-repeat --seed 1
@@ -188,6 +215,7 @@ case "$MODE" in
     finish smoke_o2
     NAMES=(smoke_o1 smoke_o2) ;;
   pilot8)
+    need_gpus $(( GPU_B + 1 ))
     m=$(minutes_left 1)
     common=("${P8[@]}" "${FAST[@]}" "${OREX[@]}" --ladder "$LADDER8" --n-chains "$CHAINS8" --therm "$THERM8"
             --orex-steps "$KS8" --block-size "$BLOCK8" --margin "$MARGIN8" --swap-parity alternating --start-repeat)
@@ -196,6 +224,7 @@ case "$MODE" in
     finish p8_o1 p8_o2
     NAMES=(p8_o1 p8_o2) ;;
   pilot16)
+    need_gpus $(( GPU_B + 1 ))
     m=$(minutes_left 1)
     common=("${P16[@]}" "${FAST[@]}" "${OREX[@]}" --ladder "$LADDER16" --n-chains 8 --therm "$THERM16"
             --orex-steps "$KS16" --block-size 10 --margin 4 --swap-parity even_odd --start-config "$START16"
@@ -211,8 +240,12 @@ case "$MODE" in
     LOREX="${LOREX:---orex-block-lattice sub --orex-md-kernels all --schur-lambda-sub --schur-guess --block-force-tol 1e-6 --schur-tol 1e-6 --block-action-guess --orex-compact-md --orex-gauge-box --wgauge-defect-plaquettes}"
     read -r -a lorex <<< "$LOREX"
     read -r -a specs <<< "${LRUNS:?LRUNS: name:K:option:block:margin[:ladder] ...}"
-    if [[ "$LAT" == 8 ]]; then base=("${P8[@]}" --start-config "$START8A")
-    else base=("${P16[@]}" --start-config "$START16"); fi
+    case "$LAT" in
+      8) base=("${P8[@]}" --start-config "$START8A") ;;
+      16) base=("${P16[@]}" --start-config "$START16") ;;
+      *) echo "=== LAT=${LAT}: only 8 or 16; nothing run" >&2; exit 2 ;;
+    esac
+    need_gpus $(( ${#specs[@]} < LGPUS ? ${#specs[@]} : LGPUS ))  # run i on GPU i % LGPUS
     if [[ -n "${LREDUCE:-}" ]]; then  # "c list|Lambda(c) list|n_rep": that ladder (neoqcd.ladder) -> ladder "reduced"
       python - "$LREDUCE" "$OUT/ladder_reduced.json" <<'EOF' || exit 2
 import json, sys
@@ -242,6 +275,7 @@ EOF
     done
     finish "${NAMES[@]}" ;;
   plaq16)
+    need_gpus 4
     SSEED="${SSEED:-16210}" STHERM="${STHERM:-20}"
     LADDER_FULL="${LADDER_FULL:-$R/rex/output/rex_fermions/pilot_ladder/ladder2.json}"
     LOREX="${LOREX:---orex-block-lattice sub --orex-md-kernels all --schur-lambda-sub --schur-guess --block-force-tol 1e-6 --schur-tol 1e-6 --block-action-guess --orex-compact-md --orex-gauge-box --wgauge-defect-plaquettes}"
@@ -281,6 +315,7 @@ EOF
     NAMES=(ii_rex iii_off iv_on)
     finish hmc_cont "${NAMES[@]}" ;;
   plaq16b)  # the block plaquettes of plaq16 again, start subsets swapped, and a defect away from t = 0
+    need_gpus 4
     SSEED="${SSEED:-16220}" STHERM="${STHERM:-20}"
     LADDER_FULL="${LADDER_FULL:-$R/rex/output/rex_fermions/pilot_ladder/ladder2.json}"
     LOREX="${LOREX:---orex-block-lattice sub --orex-md-kernels all --schur-lambda-sub --schur-guess --block-force-tol 1e-6 --schur-tol 1e-6 --block-action-guess --orex-compact-md --orex-gauge-box --wgauge-defect-plaquettes}"
@@ -298,6 +333,7 @@ EOF
     NAMES=(rex_t0 orex_t0 rex_t8 orex_t8)
     finish "${NAMES[@]}" ;;
   plaq16c)  # REX against O-REX at c = 1: disjoint start subsets of the continued HMC, swapped between the two pairs
+    need_gpus 4
     SSEED="${SSEED:-16230}" STHERM="${STHERM:-20}" SCHAINS="${SCHAINS:-2}"
     LADDER_FULL="${LADDER_FULL:-$R/rex/output/rex_fermions/pilot_ladder/ladder2.json}"
     LOREX="${LOREX:---orex-block-lattice sub --orex-md-kernels all --schur-lambda-sub --schur-guess --block-force-tol 1e-6 --schur-tol 1e-6 --block-action-guess --orex-compact-md --orex-gauge-box --wgauge-defect-plaquettes}"
@@ -333,7 +369,8 @@ EOF
     NRUNS="${NRUNS:-n8_orex= n8_joint=$PG/joint/cnf_checkpoint.pt n8_qb=$PG/quenched_b/cnf_checkpoint.pt n8_init=$PG/joint/cnf_initial.pt}"
     NFLOW_FLAGS="${NFLOW_FLAGS:---nf-layer-type smearing --use-hyper-smearing --hyper-smearing-mode class --hyper-hidden-dim 16 --hyper-depth 2}"
     NKS="${NKS:-4,8}" NMARGIN="${NMARGIN:-2}" NSEED="${NSEED:-8400}"
-    NG="${NGPUS:-$(nvidia-smi -L 2>/dev/null | wc -l)}"; [[ "$NG" -ge 1 ]] || NG=1
+    NG="${NGPUS:-$(gpu_count)}"; [[ "$NG" -ge 1 ]] || NG=1
+    need_gpus "$NG"  # an explicit NGPUS above the job's GPUs
     m=$(minutes_left 1)
     common=("${P8[@]}" "${FAST[@]}" "${OREX[@]}" --ladder "$LADDER8" --n-chains "$CHAINS8" --therm "$THERM8"
             --orex-steps "$NKS" --option 1 --block-size 6 --margin "$NMARGIN" --swap-parity alternating
@@ -343,7 +380,7 @@ EOF
     for spec in "${nruns[@]}"; do
       name="${spec%%=*}"; ckpt="${spec#*=}"
       if [[ -n "$ckpt" ]]; then
-        [[ -f "$ckpt" ]] || { echo "=== ${name}: no checkpoint ${ckpt}"; continue; }
+        [[ -f "$ckpt" ]] || { echo "=== ${name}: no checkpoint ${ckpt}"; failed 1; continue; }
         run $(( i % NG )) "$name" "$m" "${common[@]}" --flow "$ckpt" --flow-flags="$NFLOW_FLAGS"
       else
         run $(( i % NG )) "$name" "$m" "${common[@]}"
@@ -354,8 +391,10 @@ EOF
   neorex16)
     NRUNS="${NRUNS:?NRUNS: name=flow checkpoint (or name= for O-REX) ...}"
     NKS="${NKS:-4,8,16}" NSEED="${NSEED:-16400}" NWAIT="${NWAIT:-900}"
-    read -r -a gpus <<< "${GPUS:-$(seq -s ' ' 0 $(( $(nvidia-smi -L 2>/dev/null | wc -l) - 1 )))}"
+    read -r -a gpus <<< "${GPUS:-$(seq -s ' ' 0 $(( $(gpu_count) - 1 )))}"
     [[ "${#gpus[@]}" -ge 1 ]] || gpus=(0)
+    gmax=0; for g in "${gpus[@]}"; do (( g > gmax )) && gmax=$g; done
+    need_gpus $(( gmax + 1 ))  # an explicit GPUS beyond the job's GPUs
     common=("${N16COMMON[@]}" --n-chains "${N16CHAINS:-2}" --therm "${N16THERM:-20}" --orex-steps "$NKS"
             --seed "$NSEED" --save-every 25)
     read -r -a nruns <<< "$NRUNS"
@@ -366,7 +405,7 @@ EOF
       if [[ -n "$ckpt" ]]; then
         waited=0
         while [[ ! -f "$ckpt" && "$waited" -lt "$NWAIT" ]]; do sleep 10; waited=$(( waited + 10 )); done
-        [[ -f "$ckpt" ]] || { echo "=== ${name}: no checkpoint ${ckpt} after ${NWAIT} s"; continue; }
+        [[ -f "$ckpt" ]] || { echo "=== ${name}: no checkpoint ${ckpt} after ${NWAIT} s"; failed 1; continue; }
         run "$gpu" "$name" "$(minutes_left 1)" "${common[@]}" --seed "$seed" --flow "$ckpt" --flow-flags="$NFLOW_FLAGS" \
           "${n16flow[@]}"
       else
@@ -389,8 +428,9 @@ EOF
     timeout -s TERM "$(( DEADLINE - $(date +%s) ))" python main/bench_orex_fermions.py --device cuda "${common[@]}" \
       --bench-options "$BENCH_OPTIONS" --bench-ks "$BENCH_KS" --bench-reps "$BENCH_REPS" --bench-profile \
       --bench-minutes "$m" --bench-out "$OUT/${MODE}.json" --bench-variants "${variants[@]}"
-    echo "=== $(date -Is) ${MODE} exit $?: $OUT/${MODE}.json"
-    exit 0 ;;
+    st=$?
+    echo "=== $(date -Is) ${MODE} exit ${st}: $OUT/${MODE}.json"
+    exit "$st" ;;
   benchneo16)
     FLOW16="${FLOW16:?FLOW16: the flow (a CNF checkpoint of main_pg_fermions.py)}"
     fk="--flow-flags '$NFLOW_FLAGS --fused-kernels'"
@@ -408,29 +448,44 @@ EOF
       "${N16COMMON[@]}" --n-chains 2 --seed "${NSEED:-16400}" --flow "$FLOW16" --flow-flags="$NFLOW_FLAGS" \
       --bench-options 1 --bench-ks "${BENCH_KS16:-4,8,16}" --bench-reps "$BENCH_REPS" --bench-profile \
       --bench-minutes "$m" --bench-out "$OUT/${MODE}.json" --bench-variants "${variants[@]}"
-    echo "=== $(date -Is) ${MODE} exit $?: $OUT/${MODE}.json"
-    exit 0 ;;
+    st=$?
+    echo "=== $(date -Is) ${MODE} exit ${st}: $OUT/${MODE}.json"
+    exit "$st" ;;
   layer16)
     T16="${T16:-output/pg_fermions/train16k}"
     FLOW16="${FLOW16:-$T16/q_s1234/cnf_checkpoint.pt}"
     L16RUNS="${L16RUNS:-qkf@16400=$T16/q_s1234/cnf_checkpoint.pt jkf@16400=$T16/j_s1234/cnf_checkpoint.pt qkbf@16401=$T16/q_s1235/cnf_checkpoint.pt}"
     export DEADLINE FLOW16
+    gmax=0; for g in ${L16GPUS:-1 2 3}; do (( g > gmax )) && gmax=$g; done
+    need_gpus $(( gmax + 1 ))
     echo "=== $(date -Is) ${MODE}: benches on GPU 0 (K 4 every variant, then K 16 ${L16PICK:-t12,all,all8}), runs ${L16RUNS} on GPUs ${L16GPUS:-1 2 3}"
     ( CUDA_VISIBLE_DEVICES=0 MODE=benchneo16 OUT="$OUT/bench_k4" BENCH_KS16=4 BENCH_MINUTES="${L16K4MIN:-12}" bash "$0"
+      s4=$?
       CUDA_VISIBLE_DEVICES=0 MODE=benchneo16 OUT="$OUT/bench_k16" BENCH_KS16=16 BENCH_PICK16="${L16PICK:-t12,all,all8}" bash "$0"
+      s16=$?
+      exit $(( s4 != 0 ? s4 : s16 ))
     ) > "$OUT/bench.log" 2>&1 &
     bench_pid=$!
     MODE=neorex16 OUT="$OUT" GPUS="${L16GPUS:-1 2 3}" NRUNS="$L16RUNS" NFLOW_FLAGS="$NFLOW_FAST" \
       N16FLOW_EXTRA="$FLOW_OPTS_FAST" bash "$0"
-    wait "$bench_pid"
-    echo "=== bench exit $?"; grep -E "^option|layers:|profile" "$OUT/bench.log" | tail -n 60
-    exit 0 ;;
+    failed $?
+    st=0; wait "$bench_pid" || st=$?
+    echo "=== bench exit ${st}"; grep -E "^option|layers:|profile" "$OUT/bench.log" | tail -n 60
+    failed "$st"
+    exit "$JOB_RC" ;;
   *) echo "unknown MODE ${MODE}"; exit 2 ;;
 esac
 
 python - "$OUT" "${NAMES[@]}" <<'EOF'
 import json, sys
 from pathlib import Path
+
+
+def f(x):
+    """A number of run_meta.json for a format spec: None (NaN or inf, written as null) -> nan."""
+    return float("nan") if x is None else x
+
+
 root = Path(sys.argv[1])
 for name in sys.argv[2:]:
     path = root / name / "run_meta.json"
@@ -442,9 +497,9 @@ for name in sys.argv[2:]:
     print(f"--- {name}: option {m['parameters']['option']}, ladder {[round(v, 4) for v in m['parameters']['ladder_values']]}, "
           f"block {b}, steps {s.get('steps_total')} (measured {s.get('steps_measured')}), finished {m.get('finished')}")
     print(f"    hmc acc {s.get('hmc_acceptance')}, {s.get('seconds_per_step')} s/step, plaquette per rung "
-          f"{[(round(g['value'], 5), round(g['error'] or 0, 5)) for g in s.get('plaquette_per_rung', [])]}")
+          f"{[(round(f(g['value']), 5), round(f(g['error']), 5)) for g in s.get('plaquette_per_rung', [])]}")
     for K, pairs in s.get("pairs", {}).items():
-        c = s["cost"].get(K, {})
+        c = {k: f(v) for k, v in s["cost"].get(K, {}).items()}
         print(f"    K {K}: {c.get('steps')} steps, {c.get('protocol_seconds_per_attempt', 0):.3f} s protocol/attempt, "
               f"per attempt: {c.get('schur_replica_solves_per_attempt', 0):.2f} Schur and "
               f"{c.get('block_replica_solves_per_attempt', 0):.1f} block solves (per replica), "
@@ -454,15 +509,18 @@ for name in sys.argv[2:]:
                  f"pseudofermion solves per attempt" if "flow_seconds_per_attempt" in c else ""))
         for k, e in pairs.items():
             g = e.get("acceptance_gamma") or {}
-            print(f"      pair {k}: acc {e['acceptance']:.3f} +- {e['acceptance_error_chains']:.3f} (chains) "
-                  f"+- {g.get('error') or float('nan'):.3f} (Gamma, tau {g.get('tau_int')}) [{e['attempts']}]; "
-                  f"<min(1,e^-W)> {e['min1_exp_minus_W']:.3f}; <W_pair> {e['W_pair_mean']:.3f} Var {e['W_pair_var']}; "
-                  f"Var W_gauge {e['replica_gauge_var']} Var W_Schur {e['replica_schur_var']}; "
+            print(f"      pair {k}: acc {f(e['acceptance']):.3f} +- {f(e['acceptance_error_chains']):.3f} (chains) "
+                  f"+- {f(g.get('error')):.3f} (Gamma, tau {g.get('tau_int')}) [{e['attempts']}]; "
+                  f"<min(1,e^-W)> {f(e['min1_exp_minus_W']):.3f}; <W_pair> {f(e['W_pair_mean']):.3f} "
+                  f"Var {e['W_pair_var']}; Var W_gauge {e['replica_gauge_var']} Var W_Schur {e['replica_schur_var']}; "
                   f"block acc {e.get('block_hmc_acceptance')} opt-2 acc {e.get('option2_acceptance')}")
             if "replica_lnJ_var" in e:
                 print(f"        layers: Var flow_gauge {e['replica_flow_gauge_var']} Var lnJ {e['replica_lnJ_var']} "
-                      f"Var flow_pf {e['replica_flow_pf_var']}; up means flow_gauge {e['replica_flow_gauge_mean_up']:.4f} "
-                      f"lnJ {e['replica_lnJ_mean_up']:.4f} flow_pf {e['replica_flow_pf_mean_up']:.4f}; "
-                      f"<e^-W_pair> {e['exp_minus_W_pair']:.3f} +- {e['exp_minus_W_pair_error_chains']:.3f}")
+                      f"Var flow_pf {e['replica_flow_pf_var']}; up means flow_gauge "
+                      f"{f(e['replica_flow_gauge_mean_up']):.4f} lnJ {f(e['replica_lnJ_mean_up']):.4f} "
+                      f"flow_pf {f(e['replica_flow_pf_mean_up']):.4f}; "
+                      f"<e^-W_pair> {f(e['exp_minus_W_pair']):.3f} +- {f(e['exp_minus_W_pair_error_chains']):.3f}")
 EOF
-echo "=== $(date -Is) done: $OUT"
+failed $?
+echo "=== $(date -Is) done: $OUT (exit ${JOB_RC})"
+exit "$JOB_RC"
