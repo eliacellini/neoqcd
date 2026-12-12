@@ -15,7 +15,7 @@ Conventions (fixed here, checked in test/test_fermions_dirac.py):
   crossing the time boundary in both hops (`fermion_boundary_links`). The gauge field held by
   the caller is never modified.
 - Gamma matrices (Euclidean, hermitian, {gamma_mu, gamma_nu} = 2 delta_mu,nu), index 0 = time.
-  D = 4, chiral representation of openQCD (doc/dirac.pdf):
+  D = 4, chiral representation of openQCD (openQCD's doc/dirac.pdf, not in this repository):
       gamma_0 = [[0, -1], [-1, 0]],  gamma_k = [[0, -i sigma_k], [i sigma_k, 0]]  (k = 1, 2, 3),
       gamma_5 = gamma_0 gamma_1 gamma_2 gamma_3 = diag(1, 1, -1, -1).
   D = 2: gamma_0 = sigma_1, gamma_1 = sigma_2, gamma_5 = -i gamma_0 gamma_1 = sigma_3.

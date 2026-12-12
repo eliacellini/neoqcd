@@ -15,12 +15,7 @@ The returned `residual` is the true relative residual |b - A x| / |b| (|b - A x|
 recomputed at the end, not the recursively updated one.
 """
 
-from typing import NamedTuple
-
-try:  # Python >= 3.8
-    from typing import Protocol
-except ImportError:  # pragma: no cover
-    Protocol = object
+from typing import NamedTuple, Protocol
 
 import torch
 
@@ -193,7 +188,13 @@ def bicgstab(apply, b, x0=None, tol=1e-10, max_iter=1000):
 
 
 def _full_operator(op):
-    return getattr(op, "wilson", op)
+    """The full-lattice operator of an even-odd one (`EvenOddWilsonDirac.wilson`,
+    `StaggeredEvenOdd.staggered`), else `op` itself: the residual of `solve` is that of D x = b."""
+    for name in ("wilson", "staggered"):
+        full = getattr(op, name, None)
+        if full is not None:
+            return full
+    return op
 
 
 def _square_solve(op, b, method, tol, max_iter, x0=None):

@@ -5,7 +5,8 @@ Conventions are those of neoqcd.fermions.dirac (doc/fermions.md): links (B, D, l
 representation of openQCD with gamma_5 = diag(1, 1, -1, -1), algebra force tr(F T) =
 d/dt S(e^{itT} U)|_{t=0} with F hermitian traceless.
 
-Normalisation (derived from openQCD, doc/dirac.pdf, and pinned by test_fermions_clover):
+Normalisation (derived from openQCD's doc/dirac.pdf, not in this repository, and pinned by
+test_fermions_clover):
 
 - Lattice-unit operator (openQCD):
       D_W = (1/2) sum_mu [gamma_mu (nabla_mu + nabla*_mu) - nabla*_mu nabla_mu]
@@ -313,8 +314,7 @@ class CloverWilsonDirac(WilsonDirac):
         self.traceless = bool(traceless)
         # Fhat does not depend on the boundary sign (module doc): plain links, no copy
         self.field_strength = clover_field_strength(U, self.geometry, 1.0, self.traceless)
-        self.T = clover_term(U, self.kappa, self.csw, self.geometry, self.time_sign,
-                             field_strength=self.field_strength)
+        self.T = clover_term(U, self.kappa, self.csw, self.geometry, field_strength=self.field_strength)
         SN = self.T.shape[-1]
         eye = torch.eye(SN, dtype=U.dtype, device=U.device)
         blocks = _chiral_blocks(self.T + eye)
@@ -415,7 +415,7 @@ class TwoFlavourClover(TwoFlavourWilson):
         """Algebra gradient of S_pf (module doc), hermitian traceless, shape like U."""
         self.stats["force_calls"] += 1
         op = self.operator(U)
-        X = self._solve(op, self.solver_tol)
+        X = self._solve_as("force", op, self.solver_tol)  # named "force" in the convergence check
         if self.even_odd:
             w = op.wilson
             Y = op.apply(X)

@@ -20,7 +20,8 @@ optionally
                                                (pseudofermions) at the start of a trajectory.
 The terms are grouped in levels of a `Hamiltonian`: level 0 is the outermost (coarsest) time scale
 and level k + 1 runs `n_substeps` integrator steps inside each position update of level k
-(Sexton-Weingarten). Phase 1 will put the fermion term on level 0 and the gauge term on level 1.
+(Sexton-Weingarten). The fermion Hamiltonians put the pseudofermion term on level 0 and the gauge
+term on level 1 (e.g. `pseudofermion.TwoFlavourHamiltonian`; Hasenbusch uses three levels).
 """
 
 

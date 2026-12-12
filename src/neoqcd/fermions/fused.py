@@ -110,7 +110,6 @@ mul/addcmul_ on strided link slices, add to the upper half, reconstruct the lowe
 (index_select + addcmul_). Temporaries are half fields; no (2D, H, N, N) product tensor.
 """
 
-import copy
 import ctypes
 import hashlib
 import os
@@ -124,7 +123,7 @@ from pathlib import Path
 
 import torch
 
-from neoqcd.fermions.fast import FastTwoFlavourWilson, HalfLatticeWilson
+from neoqcd.fermions.fast import FastTwoFlavourWilson, HalfLatticeWilson, _require_complex128_links
 from neoqcd.fermions.hmc import Hamiltonian, WilsonGaugeAction
 
 __all__ = [
@@ -813,12 +812,7 @@ class FusedHalfLatticeWilson(HalfLatticeWilson):
             self._links_soa = [l.permute(0, 2, 3, 4, 1).contiguous() for l in self._links]
         return self._links_soa[t]
 
-    def to(self, dtype):
-        if dtype == self._dtype:
-            return self
-        new = copy.copy(self)
-        new._set_dtype(dtype)
-        return new
+    # to(dtype) is HalfLatticeWilson's (a shallow copy re-set by this class's _set_dtype)
 
     # ---- kernels -----------------------------------------------------------------------------
     def _args_template(self, t, dagger):
@@ -1005,6 +999,7 @@ class FusedTwoFlavourWilson(FastTwoFlavourWilson):
         key = self._operator_key()
         if c is not None and c[0] is U and c[1] == U._version and self._same_key(c[2], key):
             return c[3]
+        _require_complex128_links(U, type(self).__name__)
         op = FusedHalfLatticeWilson(U, self.kappa, self.geometry, self.time_sign,
                                     colour_product=self.colour_product, kernel=self.kernel,
                                     link_layout=self.link_layout, strict=self.strict)

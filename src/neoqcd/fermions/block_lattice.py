@@ -109,8 +109,6 @@ the full path in distribution only, no longer one by one. The default ("full") k
 draws described above.
 """
 
-import time
-
 import torch
 
 from neoqcd.fermions._gauge import SUN_mul
@@ -785,17 +783,15 @@ class SubLatticeBlockHMC:
 
     Args: `sub` (`BlockSubLattice`), `hamiltonian` (an `orex.BlockOnlyHamiltonian` on `sub.masks` with
     sub-lattice terms), tau, n_steps, integrator, `md_target` (None: `hmc.HMC`; "cuda" / "cpu": the
-    link and momentum update kernel of `fused_hmc.FusedHMC`), `profile` (None, or a dict that receives
-    synchronised seconds per section: gather, refresh, momenta, md, energy, scatter), `compact`
-    (`CompactBlockMD`: the MD, momenta, kinetic energy and unitarisation on the active links only),
+    link and momentum update kernel of `fused_hmc.FusedHMC`), `compact` (`CompactBlockMD`: the MD, momenta, kinetic energy and unitarisation on the active links only),
     `box` (a `GaugeBox` for the gauge force of the compact MD), `draws` ("full": the momenta drawn with
     the full link shape; "block": on the active links only, another random stream; the pseudofermion
     term draws its eta by its own `draws`). Module doc for all three.
     `trajectory(U, generator)` returns (U_new full, accepted (B,) bool, dH (B,), stats).
     """
 
-    def __init__(self, sub, hamiltonian, tau, n_steps, integrator="omelyan", md_target=None, profile=None,
-                 compact=False, box=None, draws="full"):
+    def __init__(self, sub, hamiltonian, tau, n_steps, integrator="omelyan", md_target=None, compact=False,
+                 box=None, draws="full"):
         if draws not in DRAWS:
             raise ValueError(f"draws must be one of {DRAWS}, got {draws!r}")
         if box is not None and not compact:
@@ -812,7 +808,6 @@ class SubLatticeBlockHMC:
             cls_kwargs = {} if md_target is None else {"target": md_target}
             cls = HMC if md_target is None else FusedHMC
             self.hmc = cls(sub.geometry, hamiltonian, tau, n_steps, integrator=integrator, **cls_kwargs)
-        self.profile = profile
 
     def momenta(self, U, generator=None):
         """The momenta of the trajectory for the full links U: compact (B, n_active, N, N) or on the
@@ -828,28 +823,13 @@ class SubLatticeBlockHMC:
         P = random_momenta(U.shape, generator=generator, dtype=U.dtype, device=U.device)
         return sub.take_active_full(P) if self.compact else sub.gather_active(P)
 
-    def _section(self, key, device, t0):
-        if self.profile is None:
-            return t0
-        if torch.device(device).type == "cuda":
-            torch.cuda.synchronize(device)
-        t = time.perf_counter()
-        if t0 is not None:
-            self.profile[key] = self.profile.get(key, 0.0) + (t - t0)
-        return t
-
     @torch.no_grad()
     def trajectory(self, U, generator=None):
-        B, dev, sub = U.shape[0], U.device, self.sub
-        t = self._section(None, dev, None)
+        B, sub = U.shape[0], self.sub
         U_s = sub.gather_links(U)
-        t = self._section("gather", dev, t)
         self.hamiltonian.refresh(U_s, generator)
-        t = self._section("refresh", dev, t)
         P_s = self.momenta(U, generator)
-        t = self._section("momenta", dev, t)
         U1, P1, force_evals = self.hmc.integrate(U_s, P_s)
-        t = self._section("md", dev, t)
         if self.compact:
             U_A = unitarize(U1)
             U1 = sub.put_active(U_s.clone(), U_A)
@@ -860,11 +840,9 @@ class SubLatticeBlockHMC:
         dH = self.hamiltonian.energy_difference(U_s, P_s, U1, P1)
         r = torch.rand(B, generator=generator, dtype=dH.dtype, device=dH.device)
         accepted = torch.log(r) < -dH
-        t = self._section("energy", dev, t)
         if self.compact:
             U_new = sub.scatter_active_compact(U, U_A, accepted)
         else:
             U_new = sub.scatter_active(U, U1, accepted)
-        self._section("scatter", dev, t)
         stats = {"exp_minus_dH": torch.exp(-dH), "force_evals": force_evals}
         return U_new, accepted, dH, stats

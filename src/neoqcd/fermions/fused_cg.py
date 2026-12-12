@@ -841,8 +841,9 @@ class FusedCGIteration:
             data = _links12(op)
             if data is None:
                 self.full_link_operators += 1
-                warnings.warn(f"neoqcd fused CG ({self.links} links): the links fail the 12-real check (largest "
-                              f"deviation {op.__dict__.get('_cg12_deviation')}); this operator runs with full links",
+                why = (f"the links fail the 12-real check (largest deviation {op.__dict__.get('_cg12_deviation')})"
+                       if geo.N == 3 else f"12-real links are SU(3) only (N = {geo.N})")
+                warnings.warn(f"neoqcd fused CG ({self.links} links): {why}; this operator runs with full links",
                               RuntimeWarning, stacklevel=3)
                 layout = 1
         if layout == 2:

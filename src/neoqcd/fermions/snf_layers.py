@@ -388,6 +388,7 @@ class SignedSmearing(Smearing):
     hyper-smearing, no rho functional, no fit_train)."""
 
     def _mask_rho(self, rho_runtime, batched_rho, sm, m):
+        # the hyper-smearing branch is unreachable here: SignedCouplingLayer refuses hyper-smearing
         if self.use_hyper_smearing:
             return super()._mask_rho(rho_runtime, batched_rho, sm, m)
         return rho_runtime[sm, m, :]
@@ -694,7 +695,8 @@ class FermionSNF(torch.nn.Module):
             (`layer_conditioning`; default "time" and "fraction", the normalised protocol position
             and the fractional step, the same scale for beta, kappa, mass and bc; "parameter" and
             "step" are the pure-gauge convention of `Flow._forward_layer`). Only the conditioned
-            layers use them (residual, hyper-smearing); the plain stout layers ignore them.
+            layers use them (the residual kinds, `RESIDUAL_KINDS`); the stout layers ("smearing",
+            "smearing_signed") ignore them (`LAYER_KINDS` has no hyper-smearing kind).
 
     `forward(state0, generator=None, int_meas=None)` -> (state, W, Q, logJ, int_obs):
         as `FermionNEMCMC.forward`, plus logJ; W carries the gradient with respect to the layer

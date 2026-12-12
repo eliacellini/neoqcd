@@ -260,7 +260,6 @@ class FermionOREX(FermionREX):
         self.gauge_box = None
         self.compact_md = bool(compact_md)
         self.block_draws = block_draws
-        self.block_profile = None  # a dict: synchronised seconds per section of the sub-lattice trajectory
         if block_lattice == "sub":
             self.sub = BlockSubLattice(blocks)
             self._sub_defect = self.sub.sub_defect_mask(torch.as_tensor(defect_mask))
@@ -495,7 +494,7 @@ class FermionOREX(FermionREX):
         ham = BlockOnlyHamiltonian(self.sub.masks, self.block_term, gauge, self.block_gauge_substeps)
         return SubLatticeBlockHMC(self.sub, ham, self.block_tau, self.block_md_steps, integrator=self.block_integrator,
                                   md_target=self.md_target if "update" in self.md_kernels else None,
-                                  profile=self.block_profile, compact=self.compact_md, box=self.gauge_box,
+                                  compact=self.compact_md, box=self.gauge_box,
                                   draws=self.block_draws)
 
     def _schur_lambda_solve(self, U, b, tol):

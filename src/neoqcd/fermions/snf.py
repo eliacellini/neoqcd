@@ -1,7 +1,7 @@
 """Non-equilibrium MCMC (Jarzynski) with N_f = 2 Wilson fermions: phase 3 of fermions_plan.md.
 
 The fermionic analogue of `neoqcd.flow.Flow` with flow_type='nemcmc' (no deterministic layers
-yet): a protocol lambda_0 -> lambda_1 -> ... -> lambda_n of one parameter of a `QCDAction`
+in this module: the flow with layers is `snf_layers.FermionSNF`): a protocol lambda_0 -> lambda_1 -> ... -> lambda_n of one parameter of a `QCDAction`
 (beta, kappa or bc), with an HMC block (`HMCBlock`) at each new value. The state is the pair
 x = (U, phi): links and pseudofermion field.
 

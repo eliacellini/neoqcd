@@ -479,6 +479,17 @@ class HalfLatticeWilson:
 
 
 # ---- solvers -----------------------------------------------------------------------------------
+def _require_complex128_links(U, where):
+    """ValueError unless U is complex128. The pseudofermion terms run precision "double" in the
+    dtype of the links, and the convergence limit 10 max(tol, 1e3 eps) takes eps from that dtype:
+    complex64 links would turn a solve at tol 1e-10 into one accepted at ~1e-3 (as `reliable_cg`
+    refuses a complex64 right-hand side). The complex64 operators of mixed precision are built
+    with `.to`, not from complex64 links."""
+    if U.dtype != torch.complex128:
+        raise ValueError(f"{where}: the links must be complex128, got {U.dtype} (the solves and their "
+                         "convergence check would run in that precision)")
+
+
 def _rdot(a, b):
     """Per-sample Re <a, b>, shape (B,), without forming the complex product."""
     return (torch.view_as_real(a) * torch.view_as_real(b)).reshape(a.shape[0], -1).sum(dim=1)
@@ -864,6 +875,7 @@ class FastTwoFlavourWilson(TwoFlavourWilson):
         key = self._operator_key()
         if c is not None and c[0] is U and c[1] == U._version and self._same_key(c[2], key):
             return c[3]
+        _require_complex128_links(U, type(self).__name__)
         op = HalfLatticeWilson(U, self.kappa, self.geometry, self.time_sign, colour_product=self.colour_product)
         op._low = None
         self._op_cache = (U, U._version, key, op)

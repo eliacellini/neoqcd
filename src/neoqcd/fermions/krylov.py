@@ -11,9 +11,11 @@ the host checks convergence every `check_every` iterations, and a sample converg
 moving (per-sample freeze: its step sizes enter as zero, so its x and r stay bitwise). Each sample's
 result is then that of the sample solved alone, to the rounding of the batched operator and
 reductions, whenever the batch converges. Every solver returns `SolverResult(x, iterations, residual)`
-with the TRUE relative residual |b - A x| / |b| recomputed in complex128, and fills `info` with
-"loop_iterations" (applications of the operator of the iteration, the cost), "converged" ((B,) bool)
-and solver-specific counters.
+with the TRUE relative residual |b - A x| / |b| recomputed at the end (in the dtype of b: complex128
+for the production fields; the correction loop of bicgstab / cr / fgcr works in that dtype too), and
+fills `info` with "loop_iterations" (applications of the operator of the iteration, the cost),
+"converged" ((B,) bool) and solver-specific counters. Exception: `cg_spectrum` returns a dict (the
+Lanczos coefficients per sample), not a SolverResult.
 
 Solvers
 -------
@@ -453,7 +455,9 @@ class SchwarzPreconditioner:
         cut = op.U * blocks.inblock_links.to(dev).view((1,) + tuple(blocks.inblock_links.shape) + (1, 1)).to(op.U.dtype)
         kwargs = {}
         if hasattr(op, "kernel"):
-            kwargs = dict(kernel=op.kernel, link_layout=op.link_layout)
+            # the kernel asked for, not the resolved one: a fused operator that fell back to "fast"
+            # (not in fused.KERNELS) must rebuild its block operator the same way
+            kwargs = dict(kernel=getattr(op, "kernel_requested", op.kernel), link_layout=op.link_layout)
         self.block_op = type(op)(cut, op.kappa, geo, op.time_sign, colour_product=op.colour_product,
                                  **kwargs).to(dtype)
         self.full_op = op.to(dtype)
