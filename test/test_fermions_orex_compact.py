@@ -226,8 +226,9 @@ class CompactMDTest(unittest.TestCase):
 
     def test_rejected_configurations_restored(self):
         """The bitwise restore checked above is vacuous when every trajectory is accepted (review
-        2026-12-12, 06a9): seeds until the compact path rejects a configuration, then the check."""
-        blocks, sub, ref, new = md_pair("wrap", B=4)
+        2026-12-12, 06a9): seeds until the compact path rejects a configuration, then the check. On
+        the 4d_core block with the gauge box (dH 0.2-0.3; "wrap" has dH ~ 0.005 and never rejects)."""
+        blocks, sub, ref, new = md_pair("4d_core", box=True, B=4)
         U = links(blocks.geometry, 4, 41, scale=0.35)
         for seed in range(7, 37):
             Ur, ar, _, _ = ref.trajectory(U, torch.Generator().manual_seed(seed))
