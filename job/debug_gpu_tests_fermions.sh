@@ -34,6 +34,7 @@
 #   hb4f / hb4r    fast / reference Hasenbusch, 4^4, beta 5.6, kappa 0.153, kappa' 0.14, B = 4, 20
 #           trajectories from cold, same seed (dH and accept pattern compared trajectory by trajectory);
 #   stag4f / stag4r  fast / reference staggered, 4^4, beta 5.6, mass 0.1, as hb4f / hb4r.
+# Exit code: the first failure (a test, a point, an unknown point, the summaries); every point still runs.
 # Usage: sbatch --gpus-per-node=2 --cpus-per-task=16 job/debug_gpu_tests_fermions.sh   (POINTS=tests)
 #        POINTS="w4f hb8f stag8f w8fast hb4f hb4r stag4f stag4r" sbatch job/debug_gpu_tests_fermions.sh
 #        [extra flags appended to every main_hmc.py point]
@@ -56,6 +57,11 @@ POINTS="${POINTS:-tests}"
 SEED="${SEED:-1234}"
 JOB="${SLURM_JOB_ID:-manual}"
 HMC_BASE="output/hmc_checks_fermions/${JOB}"
+JOB_RC=0  # the job's exit code: the first failure
+
+failed() {  # CODE: keep CODE in JOB_RC unless an earlier failure is there
+  (( $1 == 0 || JOB_RC != 0 )) || JOB_RC=$1
+}
 
 run_tests() {
   local logdir="output/gpu_tests_fermions/${JOB}"
@@ -63,6 +69,7 @@ run_tests() {
   mkdir -p "$logdir"
   echo "=== fused device/stream tests $(date -Is)"
   python -m unittest test.test_fermions_fused.CudaDeviceAndStreamTest -v 2>&1 | tee "$logdir/fused_device_stream.log"
+  failed $?
   echo "=== fermion unit-test suite $(date -Is): $(ls test/test_fermions*.py | wc -l) files, ${npar} in parallel -> ${logdir}"
   export LOGDIR="$logdir"
   ls test/test_fermions*.py | xargs -P "$npar" -n 1 bash -c '
@@ -102,7 +109,9 @@ for log in sorted(logdir.glob("*.log")):
 for name in bad:
     print(f"=== FAILED file {name}: last 150 lines of its log")
     print("\n".join((logdir / f"{name}.log").read_text(errors="replace").splitlines()[-150:]))
+sys.exit(1 if bad or not tot["ran"] else 0)
 EOF
+  failed $?
 }
 
 run_hmc() {
@@ -111,7 +120,10 @@ run_hmc() {
   local out="${HMC_BASE}/${name}"
   mkdir -p "$out"
   echo "=== ${name} $(date -Is) -> ${out}"
-  srun python main/main_hmc.py --device cuda --seed "$SEED" --out "$out" "$@" || echo "=== ${name} FAILED (exit $?)"
+  local st=0
+  srun python main/main_hmc.py --device cuda --seed "$SEED" --out "$out" "$@" || st=$?
+  (( st == 0 )) || echo "=== ${name} FAILED (exit ${st})"
+  failed "$st"
 }
 
 W8=(--D 4 --T 8 --L 8 --N 3 --beta 5.6 --batch 4 --tau 1.0 --n-steps 10 --n-gauge-substeps 4
@@ -134,7 +146,7 @@ for point in $POINTS; do
     hb4r) ran_hmc=1; run_hmc hb4r "${W4[@]}" --fermions wilson --kappa 0.153 --kappa-heavy 0.14 "$@" ;;
     stag4f) ran_hmc=1; run_hmc stag4f "${W4[@]}" --fermions staggered --mass 0.1 --fast "$@" ;;
     stag4r) ran_hmc=1; run_hmc stag4r "${W4[@]}" --fermions staggered --mass 0.1 "$@" ;;
-    *) echo "unknown point $point" >&2 ;;
+    *) echo "unknown point $point" >&2; failed 2 ;;
   esac
 done
 
@@ -176,5 +188,7 @@ for a, b in (("hb4f", "hb4r"), ("stag4f", "stag4r")):
     elif ra or rb:
         print(f"{a} vs {b}: rows {len(ra)} vs {len(rb)} (not compared)")
 EOF
+  failed $?
 fi
-echo "=== end $(date -Is)"
+echo "=== end $(date -Is), exit ${JOB_RC}"
+exit "$JOB_RC"

@@ -37,6 +37,7 @@
 # error from the spread of the chain means (the plaquette's autocorrelation has a tail: rho(20) ~ 0.15 in
 # the earlier runs), each process alone, and the plaquette for other cuts. With OLD=1 (default) the earlier runs kept in
 # ferm_runs/ are analysed the same way (read only). Summary JSON: <VARIANT>/analysis_<job id>.json.
+# Exit code: 1 if a chain failed (an exit code other than 0 or 124, the stop at RUN_SECONDS) or the analysis failed.
 # Usage: VARIANT=fast sbatch --chdir=$PWD -J ferm-<tag>-fast job/debug_plaquette_8x8_fermions.sh
 #        VARIANT=production sbatch --chdir=$PWD -J ferm-<tag>-prod job/debug_plaquette_8x8_fermions.sh
 #        ANALYSE_ONLY=1 VARIANT=fast bash job/debug_plaquette_8x8_fermions.sh   (analysis of existing outputs)
@@ -94,15 +95,17 @@ chain() {
     --start-config "$src" --seed "$seed" --out "$o" ${resume[@]+"${resume[@]}"} >> "$o.log" 2>&1
   local rc=$?
   echo "=== chain $name end $(date -Is) rc=$rc (124 = stopped at RUN_SECONDS)"
-  return 0
+  (( rc == 0 || rc == 124 ))  # the stop at RUN_SECONDS is the normal end
 }
 
+JOB_RC=0
 if [[ "${ANALYSE_ONLY:-0}" != 1 ]]; then
   chain a "$SRC_A" "$SEED_A" &
   pid_a=$!
   chain b "$SRC_B" "$SEED_B" &
   pid_b=$!
-  wait "$pid_a" "$pid_b"
+  wait "$pid_a" || JOB_RC=1
+  wait "$pid_b" || JOB_RC=1
   for name in a b; do
     echo "=== tail of $out/$name.log"
     tail -n 5 "$out/$name.log"
@@ -231,4 +234,7 @@ for spec in sys.argv[2:]:
 json.dump(result, open(sys.argv[1], "w"), indent=1)
 print(f"=== analysis written to {sys.argv[1]}")
 EOF
-echo "=== all done rc=$? $(date -Is)"
+rc=$?
+(( rc == 0 )) || JOB_RC=1
+echo "=== all done rc=$rc (job exit ${JOB_RC}) $(date -Is)"
+exit "$JOB_RC"

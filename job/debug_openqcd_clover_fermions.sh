@@ -27,6 +27,7 @@
 # every trajectory: int32 nt, int32 iac, double dH, double avpl with avpl = 3 x our plaquette).
 # Environment (defaults): BETA (5.6), KAPPA (0.135), CSW (1.0), N4 (4), N8 (1), NTH4 (200), NTH8
 # (100), NSTEP4 (3), NSTEP8 (4), TLIM (1560), OUTQ (output/openqcd_clover). N4 + 16 N8 <= 32 ranks.
+# Exit code: 1 if a run ended with a code other than 0 or 124 (the stop at TLIM, the normal end).
 # Usage: sbatch --chdir=$PWD -J ferm-clover-oqcd job/debug_openqcd_clover_fermions.sh
 
 set -uo pipefail
@@ -149,8 +150,12 @@ run() {  # run <name> <build> <ranks>
   echo "=== start $name build=$build np=$np $(date -Is)"
   ( cd "$d" && OMP_NUM_THREADS=1 timeout "$TLIM" srun --gres=none --exact -N 1 -n "$np" -c 1 --mem-per-cpu=3000M \
       --mpi=pmix_v3 --cpu-bind=cores "$R/$build/main/qcd1" -i "$name.in" -noms > "$d/stdout" 2>&1
-    echo "=== end $name rc=$? $(date -Is)" )
+    rc=$?
+    echo "=== end $name rc=$rc $(date -Is)"
+    (( rc == 0 || rc == 124 )) )  # 124: stopped at TLIM, the normal end
 }
+
+pids=()
 
 tag="b${BETA}_k${KAPPA}_csw${CSW}"
 for r in $(seq 1 "$N4"); do
@@ -158,6 +163,7 @@ for r in $(seq 1 "$N4"); do
   [[ -f "$OUTQ/$name/dat/$name.dat" ]] && name="${name}_${SLURM_JOB_ID:-manual}"  # never overwrite a run
   write_input "$name" $(( 1000 + r )) "$NTH4" "$NSTEP4"
   run "$name" b4 1 &
+  pids+=($!)
 done
 # o---o---o
 # |   |   |
@@ -167,12 +173,15 @@ if (( N8 > 0 )); then
   [[ -f "$OUTQ/$name/dat/$name.dat" ]] && name="${name}_${SLURM_JOB_ID:-manual}"
   write_input "$name" 2718 "$NTH8" "$NSTEP8"
   run "$name" b8 16 &
+  pids+=($!)
 fi
-wait
-echo "=== all done $(date -Is)"
+JOB_RC=0
+for p in "${pids[@]}"; do wait "$p" || JOB_RC=1; done
+echo "=== all done $(date -Is), exit ${JOB_RC}"
 for d in "$OUTQ"/q*; do
   [[ -d "$d" ]] || continue
   echo "=== $d: $(grep -c "^Trajectory no" "$d"/log/*.log 2>/dev/null) trajectories logged; last lines of the log"
   tail -n 8 "$d"/log/*.log 2>/dev/null
   tail -n 3 "$d/stdout" 2>/dev/null
 done
+exit "$JOB_RC"
