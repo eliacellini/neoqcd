@@ -45,7 +45,9 @@ The force-solve options of `fast.FastTwoFlavourWilson` (force_guess "zero", forc
 refused (ValueError) by both terms and the Hamiltonian: the ratio term's solve (`fast_terms`)
 has neither the zero force guess nor the freeze, and main_hmc.py refuses --force-guess /
 --force-tol with --kappa-heavy. Their default values (force_guess "last", force_tol None, freeze
-None or False) are accepted and change nothing.
+None or False) are accepted and change nothing. `FastRatioWilsonTerm` itself also refuses solver
+and reliable_delta other than the defaults, and `FusedRatioWilsonTerm` a cg_kernel other than
+"step" (its solves always take the fused CG step).
 """
 
 import contextlib
@@ -145,6 +147,9 @@ class FusedRatioWilsonTerm(FastRatioWilsonTerm, FusedForceTwoFlavourWilson):
 
     def __init__(self, kappa, kappa_heavy, geometry, **kwargs):
         _refuse_force_solve_options("FusedRatioWilsonTerm", kwargs)
+        if kwargs.get("cg_kernel", "step") != "step":  # _fused_cg always runs FusedCGStep
+            raise ValueError(f"FusedRatioWilsonTerm: cg_kernel={kwargs['cg_kernel']!r} is not supported (its "
+                             "solves use the fused CG step, cg_kernel 'step'); leave the default")
         super().__init__(kappa, kappa_heavy, geometry, **kwargs)
 
     # ---- operators ---------------------------------------------------------------------------

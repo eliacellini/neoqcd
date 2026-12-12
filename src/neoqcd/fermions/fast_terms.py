@@ -510,13 +510,33 @@ class FastHeavyWilsonTerm(FastTwoFlavourWilson):
         return super().operator(U)
 
 
+#: solve options of `FastTwoFlavourWilson` that the ratio term's own solves do not implement, and
+#: the values that leave its solves as they are (anything else is refused, not ignored)
+_RATIO_SOLVE_DEFAULTS = {"force_guess": ("last",), "force_tol": (None,), "freeze": (None, False),
+                         "solver": ("cg",), "reliable_delta": (0.01,)}
+
+
+def _refuse_ratio_solve_options(where, kwargs):
+    """ValueError when `kwargs` sets force_guess, force_tol, freeze, solver or reliable_delta to
+    anything but its default: `FastRatioWilsonTerm` solves through `_run_cg` (lean_cg or
+    mixed_precision_cg from the last solution, at solver_tol for the force, no freeze, no rucg)."""
+    given = [f"{k}={kwargs[k]!r}" for k, ok in _RATIO_SOLVE_DEFAULTS.items() if k in kwargs and kwargs[k] not in ok]
+    if given:
+        raise ValueError(f"{where}: {', '.join(given)} is not supported by the Hasenbusch ratio term (its solves "
+                         "start from the last solution, at solver_tol, without freeze, with solver 'cg'); "
+                         "leave the defaults")
+
+
 class FastRatioWilsonTerm(FastTwoFlavourWilson):
     """`hasenbusch.RatioWilsonTerm` on half-lattice fields (module docstring, Hasenbusch).
 
     Same arguments, heat bath (same Gaussian draws), action, force, refresh cache, refresh
     convergence guard and stats keys (including "refresh_solves", "refresh_cg_iterations") as
     the reference, plus the fast options of `FastTwoFlavourWilson` (precision, check_every,
-    inner_tol, max_outer, colour_product, on_unconverged). `phi` and `X` are full-lattice views
+    inner_tol, max_outer, colour_product, on_unconverged). The force-solve options of
+    `FastTwoFlavourWilson` (force_guess, force_tol, freeze, solver, reliable_delta) are refused
+    with ValueError unless they hold their defaults: the solves here do not implement them.
+    `phi` and `X` are full-lattice views
     of the half fields `_phi_h` (phi_2) and `_X_h` (last solution of M X = chi). `_solve(op, tol)`
     takes the light operator and solves M X = chi with chi = D_hat'^dagger phi_2 (kept in `_chi_h`).
     """
@@ -524,6 +544,7 @@ class FastRatioWilsonTerm(FastTwoFlavourWilson):
     def __init__(self, kappa, kappa_heavy, geometry, **kwargs):
         if kwargs.pop("even_odd", True) is not True:
             raise ValueError("FastRatioWilsonTerm is implemented for the even-odd operator only")
+        _refuse_ratio_solve_options(type(self).__name__, kwargs)
         self.kappa_heavy = kappa_heavy
         self._chi_h = None
         super().__init__(kappa, geometry, even_odd=True, **kwargs)
@@ -633,6 +654,11 @@ class FastHasenbuschHamiltonian(HasenbuschHamiltonian):
     def __init__(self, beta, kappa, kappa_heavy, geometry, n_ratio_substeps=None, n_heavy_substeps=None,
                  n_gauge_substeps=None, layout="nested", plaquette_weights=None, heavy_kwargs=None,
                  **fermion_kwargs):
+        # the ratio term's unsupported solve options: refused (ValueError, not the reference
+        # constructor's TypeError), explicit defaults dropped (the reference terms do not take them)
+        _refuse_ratio_solve_options("FastHasenbuschHamiltonian", fermion_kwargs)
+        for k in _RATIO_SOLVE_DEFAULTS:
+            fermion_kwargs.pop(k, None)
         fast = {k: fermion_kwargs.pop(k) for k in _FAST_OPTIONS if k in fermion_kwargs}
         hk = dict(heavy_kwargs or {})
         fast_heavy = {k: hk.pop(k) for k in _FAST_OPTIONS if k in hk}

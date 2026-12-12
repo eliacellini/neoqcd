@@ -360,6 +360,37 @@ class ReferenceTermsConvergencePolicyTest(FastTermsConvergencePolicyTest):
             StaggeredPseudofermion(0.3, G2, on_unconverged="maybe")
 
 
+class RatioTermRefusedOptionsTest(unittest.TestCase):
+    """Review 2026-12-12, 01#1: `FastRatioWilsonTerm` took force_guess, force_tol, freeze, solver and
+    reliable_delta from `FastTwoFlavourWilson` and ignored them; now anything but their defaults is
+    a ValueError (also through `FastHasenbuschHamiltonian`), and the defaults still build."""
+
+    REFUSED = (dict(force_guess="zero"), dict(force_tol=1e-6), dict(freeze=True),
+               dict(solver="rucg", precision="mixed"), dict(reliable_delta=0.1))
+    DEFAULTS = dict(force_guess="last", force_tol=None, freeze=None, solver="cg", reliable_delta=0.01)
+
+    def test_refused(self):
+        for kw in self.REFUSED:
+            name = next(iter(kw))
+            with self.subTest(**kw):
+                with self.assertRaisesRegex(ValueError, f"FastRatioWilsonTerm: {name}="):
+                    FastRatioWilsonTerm(0.20, 0.15, G2, **kw)
+                with self.assertRaisesRegex(ValueError, f"FastHasenbuschHamiltonian: {name}="):
+                    FastHasenbuschHamiltonian(5.0, 0.12, 0.09, G4, **kw)
+
+    def test_defaults_build_and_run(self):
+        U, gen = haar_links(G2, 2, 43)
+        plain = FastRatioWilsonTerm(0.20, 0.15, G2)
+        explicit = FastRatioWilsonTerm(0.20, 0.15, G2, freeze=False, **{k: v for k, v in self.DEFAULTS.items()
+                                                                          if k != "freeze"})
+        for term in (plain, explicit):
+            term.refresh(U, torch.Generator().manual_seed(3))
+        self.assertTrue(torch.equal(plain.force(U), explicit.force(U)))
+        ham = FastHasenbuschHamiltonian(5.0, 0.12, 0.09, G4, **self.DEFAULTS)
+        self.assertIsInstance(ham.ratio, FastRatioWilsonTerm)
+        self.assertIsInstance(FastHasenbuschHamiltonian(5.0, 0.12, 0.09, G4).ratio, FastRatioWilsonTerm)
+
+
 # ---- stage 2: Hasenbusch ------------------------------------------------------------------------
 class FastHasenbuschTest(unittest.TestCase):
     def test_ratio_and_heavy_against_reference(self):

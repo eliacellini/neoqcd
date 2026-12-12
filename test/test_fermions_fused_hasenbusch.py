@@ -446,6 +446,17 @@ class BitwiseOffTest(unittest.TestCase):
         for term in (ham.ratio, ham.heavy, FusedRatioWilsonTerm(0.12, 0.09, G46, kernel="auto", **ok)):
             self.assertEqual((term.force_guess, term.force_tolerance, term.freeze), ("last", term.solver_tol, False))
 
+    def test_ratio_solver_and_cg_kernel_refused(self):
+        """Review 2026-12-12, 01#1 / 02#3: the ratio term's solves ignore solver, reliable_delta and
+        cg_kernel; anything but their defaults is refused, the defaults build."""
+        for kw, pattern in ((dict(solver="rucg", precision="mixed"), "solver='rucg'"),
+                            (dict(reliable_delta=0.2), "reliable_delta=0.2"),
+                            (dict(cg_kernel="iter", cg_target="cpu"), "cg_kernel='iter'")):
+            with self.subTest(**kw), self.assertRaisesRegex(ValueError, pattern):
+                FusedRatioWilsonTerm(0.12, 0.09, G46, kernel="auto", **kw)
+        term = FusedRatioWilsonTerm(0.12, 0.09, G46, kernel="auto", solver="cg", reliable_delta=0.01, cg_kernel="step")
+        self.assertEqual((term.solver, term.cg_kernel), ("cg", "step"))
+
 
 # ---- main_hmc.py ---------------------------------------------------------------------------------
 COMMON = ["--D", "2", "--T", "4", "--L", "4", "--N", "3", "--beta", "2.0", "--batch", "2",
