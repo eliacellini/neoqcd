@@ -381,7 +381,9 @@ measured. Each file's module docstring says what it checks in full.
 
 **Runs never go on the Mac or on the Leonardo login node.** They go to Leonardo jobs: the debug
 QOS (`boost_qos_dbg`, 30 min) for tests, pilots and short thermalisations, and production for
-anything longer. Sync code via git; submit with `sbatch` from `/leonardo_work/INF26_sft/ecellini/neoqcd`.
+anything longer. Sync code via git. The fermion job scripts run in
+`/leonardo_work/INF26_sft/ecellini/neoqcd_test` (their `#SBATCH --chdir`); to run another checkout,
+submit from it with `sbatch --chdir=$PWD` (doc/fermions_leonardo.md).
 
 **`main/main_hmc.py`** runs B independent HMC chains as one batch.
 
@@ -2915,7 +2917,7 @@ iterations at κ = 0.153 and tolerance 1e-10; R η also needs one D_rest solve, 
 **16^4 ensemble** (`main/tile_start_fermions.py`, `main_hmc.py --max-minutes`,
 `job/debug_thermalise16_fermions.sh`; job 66380032, continued in job 66382916).
 - Start. The 32 configurations of the two 8^4 runs of §5b at trajectory 1900 (β 5.6, κ 0.153,
-  `ferm_wt/plaq_e/output/plaquette_8x8_fermions/fast/{a,b}`). 24 of them have cooled charge 0
+  `ferm_runs/plaq_e/output/plaquette_8x8_fermions/fast/{a,b}`). 24 of them have cooled charge 0
   (60 Wilson cooling sweeps, rounded). The first 16 of those, each tiled 2^4, are the 16 chains.
   The start has the plaquette of its sources, 0.56481. Its cooled charges are 16 Q_8: all within
   ±0.2 of 0 except one at −2.5. Only Q_8 = 0 sources were taken, because Q_8 = ±1 would start at
@@ -2964,7 +2966,7 @@ iterations at κ = 0.153 and tolerance 1e-10; R η also needs one D_rest solve, 
   measured. Use the configurations after trajectory 150. The Schur measurement below used the
   configurations at trajectory 175 (P = 0.56486), at the end of the drift. They are kept in
   `hmc_traj175/` next to the run.
-- Outputs (read only for others): `ferm_wt/orex16_e/output/thermalise16/66380032/`, with `start/`
+- Outputs (read only for others): `ferm_runs/orex16_e/output/thermalise16/66380032/`, with `start/`
   (the tiled checkpoint), `hmc/` (the run: checkpoint at trajectory 301, observables.csv,
   run_meta.json), `hmc_traj175/` (the measured configurations), `inspect_*.json` (sources, start,
   trajectories 175 and 301) and `analysis.json`. To continue it: `OUT=<that directory> MODE=resume`
@@ -3508,10 +3510,11 @@ Metropolis on the full H: exact, only the acceptance is lower, 0.92).
 - The driver end to end on 2D (both options, K cycle 1, 3, outputs and records).
 - Jobs: 66388884 (all files above plus `test_fermions_orex_schur`, `test_fermions_rex*`,
   `test_fermions_main_snf_rex`: 64 tests, all green) and 66391235 (`test_fermions_orex` at
-  6a19c40, 11 tests, green, 207 s) and 66393536 (`test_fermions_orex` at 7aaf211 with the exact
-  η-noise error, 11 tests, green, 212 s). After the rebase on `fermions` (49e0661) and with
-  `SchurStepTest`: job 66394760 (commit dd554b7, the seven files of job 66388884, 66 tests, all
-  green, 4 skipped as before; `test_fermions_orex` 13 tests, 272 s).
+  6a19c40 (= 106165d on fermions), 11 tests, green, 207 s) and 66393536 (`test_fermions_orex` at
+  7aaf211 (= 6ccc35c on fermions) with the exact η-noise error, 11 tests, green, 212 s). After the
+  rebase on `fermions` (49e0661) and with `SchurStepTest`: job 66394760 (commit dd554b7, = 0126ddf
+  on fermions, the seven files of job 66388884, 66 tests, all green, 4 skipped as before;
+  `test_fermions_orex` 13 tests, 272 s).
 
 **8^4 pilot** (job 66388884, `MODE=pilot8 bash job/debug_orex_fermions.sh` on two A100s).
 - β 5.6, κ 0.153, cube defect L_d = 2 (time slice 4, corner 3, as the REX ladder pilot), the top 5
@@ -3984,7 +3987,7 @@ attempt at K = 4; "all on" = `--orex-block-lattice sub --orex-md-kernels all --s
 **Schur solves** (`--schur-difference`; `FermionOREX(schur_difference=True)`,
 `FastSchurTwoFlavour(difference=True)`; off by default in the classes, the driver's default without
 `--flow` since 12 December, "Defaults" below; commits
-21692d8 (code), 5b9a067 (tests), 2f71479 (bench); jobs 66844139, 66844727 and 66845325).
+89713ff (code), 3be027b (tests), b493a39 (bench); jobs 66844139, 66844727 and 66845325).
 
 The Schur solves before, per protocol replica, with all on (`fast_ddhmc`: φ = R(U_0)η in the
 refresh, S = |R(U′)^{−1}φ|² in the action; v = η on P):
@@ -4514,7 +4517,7 @@ What 16^4 shows:
 - The c = 1 plaquette of the three O-REX runs at L_d = 2 is low against the table's reference
   (−3.0σ to −4.6σ at cut 40). This is not an O-REX bias: the reference is the cause. Checked by jobs
   66489415 (`MODE=plaq16`) and 66493447 (`MODE=plaq16b`) on 6 December; outputs are in
-  `ferm_wt/scal_e/output/orex_fermions/plaq16_66489415/` and `plaq16b_66493447/`.
+  `ferm_runs/scal_e/output/orex_fermions/plaq16_66489415/` and `plaq16b_66493447/`.
   - Plain HMC continued the same 16 chains from trajectory 301 for 202 trajectories, with the
     thermalisation settings. It gives 0.564838(47). That is 140(71)e-6 below the reference window
     (trajectories 150-300), a 2.0σ difference.
@@ -4607,7 +4610,7 @@ MODE=ladder LAT=16 LDEFECT=3 LCHAINS=1 LTHERM=20 LSEED=16300 \
 LRUNS="a_rex:1:1:11:4 b_o1k4:4:1:11:4 c_o1k8:8:1:11:4 d_o2k4:4:2:11:4" sbatch -J ferm-scal-d16 ...
 ```
 
-Outputs, read only: `ferm_wt/scal_e/output/orex_fermions/ladder_66473261/`, `ladder_66479249/`
+Outputs, read only: `ferm_runs/scal_e/output/orex_fermions/ladder_66473261/`, `ladder_66479249/`
 (with `ladder_reduced.json`), `ladder_66483866/` and `ladder_66483868/`. Each run has
 attempts.npz, steps.csv, replica_history.npz, run_meta.json and its log.
 
@@ -4620,7 +4623,7 @@ steps) and the 10^4 block at margin 4. Here the block HMC is tuned, and K goes u
 4, 5 and 6. Settings common to all runs:
 - 16^4, β = 5.6, κ = 0.153, L_d = 2, option 1 (the Schur term once in the work). 768 active links,
   all 104 c-dependent links among them.
-- `MODE=ladder` of `job/debug_orex_fermions.sh`, code at 72e3f65 (worktree `ferm_wt/scal_e`),
+- `MODE=ladder` of `job/debug_orex_fermions.sh`, code at 72e3f65 (outputs in `ferm_runs/scal_e`),
   debug queue, 27.6 minutes per run, LTHERM = 20 plain REX steps first.
 - Margin m means the block (2m + 2)^4: margins 4, 5 and 6 are the blocks 10^4, 12^4 and 14^4.
 - Block HMC: `--block-tau T --block-md-steps N`, written "τ T, N steps" below. All earlier runs used
@@ -4726,7 +4729,7 @@ notes do not say where the difference in the third decimal comes from.
   margin 6, K = 32 gives 0.786(17) at 5.3 s, margin 5, K = 64 0.830(18) at 5.8 s.
 
 *Scripts and figures* (`plot/orex_fermions_K/`). Their input is the run directories
-`ladder_<job>/<run>` copied from `ferm_wt/scal_e/output/orex_fermions/` (attempts.npz,
+`ladder_<job>/<run>` copied from `ferm_runs/scal_e/output/orex_fermions/` (attempts.npz,
 run_meta.json and the run logs).
 - `hmc_tuning_scan.py`: the tuning table (C(1) with a bootstrap over runs, block acceptance, the
   K = 2 cost from the logs). It reads `ferm/ladder_<job>/` from the working directory.
@@ -4892,10 +4895,10 @@ with the same script; at L_d = 2 margin 5 is the block 12^4):
 - Outputs, read only: `ferm_wt/orexd_e/output/orex_fermions/pilot8_66388884/` and
   `ferm_wt/orexd_ec/output/orex_fermions/pilot16_66391235/`. Each has attempts.npz, steps.csv,
   replica_history.npz and run_meta.json for both options, plus the logs. The all-on pilots are in
-  `ferm_wt/oblk_e/output/orex_fermions/pilot8_66440290/` and `pilot16_66438946/`. The bench
+  `ferm_runs/oblk_e/output/orex_fermions/pilot8_66440290/` and `pilot16_66438946/`. The bench
   JSONs (`bench*.json`, one per directory, named by mode and job) are in the same folder:
   `bench8_*`, `bench16_*`, `rec*`, `kbf*`, `kst*`, `fin*` and `ag*`. The benches of the compact MD,
-  the gauge box, W_gauge and the block draws are in `ferm_wt/oblk2_e/output/orex_fermions/`
+  the gauge box, W_gauge and the block draws are in `ferm_runs/oblk2_e/output/orex_fermions/`
   (`c16_66454721`, `c16k_66454721`, `c8_66454722`, `c8k_66454722`, and `kbf8_66454722` for the
   tolerance check).
 
@@ -5118,10 +5121,10 @@ Notes on the table:
 - Cost: a layer adds 0.64 s to a K = 4 step and 1.28 s to a K = 8 step (protocol 5.10 s against
   4.42 s for O-REX, and 11.43 s against 10.07 s), that is 0.040 / 0.080 s per attempt. That makes
   9.53 s per step against 8.47 s for O-REX.
-- Data: `ferm_wt/neo_e/output/orex_fermions/neorex8_66838523/`.
+- Data: `ferm_runs/neo_e/output/orex_fermions/neorex8_66838523/`.
 
-*16^4 test* (11 December, jobs 66842708 and 66844411, code ad2181c-d921f1d of wip/neo2, worktree
-`ferm_wt/neo2_e`). The goal: the first test of the gain where the block is viable, with fields
+*16^4 test* (11 December, jobs 66842708 and 66844411, code ad2181c-d921f1d (= f35fad4-22e4890 on
+fermions, where its branch was integrated), outputs in `ferm_runs/neo2_e`). The goal: the first test of the gain where the block is viable, with fields
 trained at 16^4.
 
 Training (`job/debug_pg_fermions.sh MODE=train16`, GPUs 0-1 of job 66842708):
@@ -5157,7 +5160,7 @@ Training (`job/debug_pg_fermions.sh MODE=train16`, GPUs 0-1 of job 66842708):
     as 1/V.
   - The fermion part of the variance is 3e-9 to 3e-7.
   - The gradient norm falls from 4.81e-3 to 4.14e-3 (joint) and 4.15e-3 (quenched).
-- Outputs: `ferm_wt/neo2_e/output/pg_fermions/train16/` (pg_summary.txt).
+- Outputs: `ferm_runs/neo2_e/output/pg_fermions/train16/` (pg_summary.txt).
 
 Pilot (`job/debug_orex_fermions.sh MODE=neorex16`; GPUs 2-3 of 66842708 and all four of
 66844411; 27 minutes per run):
@@ -5282,7 +5285,7 @@ Reading:
   - At 8^4, with the 6^4 block, the layers cost 14-15 % of the protocol alone.
   - A looser `--flow-tol` and the map on the sub-lattice are the obvious cuts. At the present gain,
     NEO-REX loses in C·τ.
-- Outputs: `ferm_wt/neo2_e/output/orex_fermions/neorex16_66842708/` (o16, i16) and
+- Outputs: `ferm_runs/neo2_e/output/orex_fermions/neorex16_66842708/` (o16, i16) and
   `neorex16_66844411/` (o16b, i16b, j16, q16, with jarzynski_pooled.txt, acceptance_per_edge.md
   and c1_plaquette_all_runs.txt for all six runs).
 
@@ -5301,11 +5304,13 @@ What a longer training needs:
   (main_pt_obc.py `_checkpoint_patch_semantics`) hold T and L, so loading an 8^4 field at 16^4
   needs a change in pure-SU(3) code.
 
-*16^4 test with the fast sampler* (12 December; code ed2974b-3002103 of wip/neo3, worktree
-`ferm_wt/neo3_e`). The fields of the "16^4 test", trained longer with the fast sampler of 5d, then the
-same pilot; and the cost of the layer, part by part, with the options that cut it.
+*16^4 test with the fast sampler* (12 December; code ed2974b-3002103 (= a56da80-9e1455a on
+fermions, where its branch was integrated), outputs in `ferm_runs/neo3_e`). The fields of the
+"16^4 test", trained longer with the fast sampler of 5d, then the same pilot; and the cost of the
+layer, part by part, with the options that cut it.
 
-Training (`job/debug_pg_fermions.sh MODE=train16k`, job 66846171, code ed2974b, one A100 per field):
+Training (`job/debug_pg_fermions.sh MODE=train16k`, job 66846171, code ed2974b (= a56da80 on
+fermions), one A100 per field):
 - Field, optimiser and geometry as in the "16^4 test". Sampler: `--fast --kernel cuda --md-kernels
   all`, force solves from zero at 1e-5, τ 1, 10 Omelyan steps, 4 gauge substeps, mixed precision.
 - 4 chains per rung (40 configurations, the 16 chains of the continued HMC each used 2-3 times), 10
@@ -5333,16 +5338,16 @@ Training (`job/debug_pg_fermions.sh MODE=train16k`, job 66846171, code ed2974b, 
     1, 3.7e-3 at 10, 2.5e-3 at 20, 2.0-2.2e-3 at 23); the quenched fields reach 0.85-0.93e-3 at 37.
   - The variance falls by about 40 % from epochs 1-15 to 26-37. The fermion part of the joint
     variance is 1-3e-6.
-- Outputs: `ferm_wt/neo3_e/output/pg_fermions/train16k/` (q_s1234, q_s1235, j_s1234, j_s1235).
+- Outputs: `ferm_runs/neo3_e/output/pg_fermions/train16k/` (q_s1234, q_s1235, j_s1234, j_s1235).
 
-Pilot (`MODE=neorex16`, job 66847404, code 3002103, the plain layer as in the "16^4 test"; one A100
-per run, 27 minutes): the physics, block, ladder, start and K cycle of the "16^4 test" pilot, with the
+Pilot (`MODE=neorex16`, job 66847404, code 3002103 (= 9e1455a on fermions), the plain layer as in
+the "16^4 test"; one A100 per run, 27 minutes): the physics, block, ladder, start and K cycle of the "16^4 test" pilot, with the
 four new fields at the seeds of the existing runs, so that each pairs with them step by step: qk
 (quenched, seed 1234, epoch 37) and jk (joint, 1234, epoch 23) at seed 16400 with o16, i16, q16 and
 j16; qkb (quenched, 1235, epoch 37) and jkb (joint, 1235, epoch 23) at seed 16401 with o16b and i16b.
 69-72 measured steps (cut 40), 24 attempts per edge and K. (Job 66847289, the first submission,
-died in 37 s on a NameError of the `DefectPlaquettes` refactor of e335127, fixed in 3002103: the
-whole O-REX path with `--wgauge-defect-plaquettes` was broken in between.)
+died in 37 s on a NameError of the `DefectPlaquettes` refactor of e335127 (= 8c5af13 on fermions),
+fixed in 3002103 (= 9e1455a): the whole O-REX path with `--wgauge-defect-plaquettes` was broken in between.)
 Analysis: `compare_runs.py` (paired with the O-REX run of the same seed; differences RUN − REF,
 errors the paired block jackknife), `acceptance_work.py`, `c1_plaquette.py`, cut 40, 4 blocks per
 ladder.
@@ -5390,9 +5395,10 @@ Reading:
   The O-REX and initial runs give 1.002-1.038 on the same steps.
 - The c = 1 plaquette minus 0.564898(37), in 1e-6: qk −151(130), jk +158(76), qkb +103(121), jkb
   −57(110); trained pool +63(59), against O-REX −24(80). O-REX − trained per rung: χ² 10.5 for 10.
-- Outputs: `ferm_wt/neo3_e/output/orex_fermions/neorex16_66847404/` (qk, jk, qkb, jkb).
+- Outputs: `ferm_runs/neo3_e/output/orex_fermions/neorex16_66847404/` (qk, jk, qkb, jkb).
 
-Cost of the layer (job 66849153, code 3002103, `MODE=layer16`, 28 minutes):
+Cost of the layer (job 66849153, code 3002103 (= 9e1455a on fermions), `MODE=layer16`, 28
+minutes):
 - On GPU 0, `bench_orex_fermions.py` at K = 4 with every variant and at K = 16 with three. Each
   cell: 20 replicas, 3 repetitions × 10 attempts on the same configurations, so the variants pair
   attempt by attempt.
@@ -5412,7 +5418,7 @@ Before the options:
 - The layer's gauge action change ran on the whole lattice, and steps.csv did not time it (flow_s =
   map + solve).
 
-The options (e335127), all opt-in, defaults unchanged:
+The options (e335127, = 8c5af13 on fermions), all opt-in, defaults unchanged:
 - `--fused-kernels --cuda-graphs` in `--flow-flags` now reach the layer instance
   (`DefectPatchFlow._runtime_options`). The flow record of run_meta.json gives fused_kernels,
   fused_status and cuda_graphs. Graphs are captured per batch shape: one forward/inverse pair per
@@ -5458,7 +5464,7 @@ Tolerance knee:
 
 Paired runs: qkf, jkf, qkbf are qk, jk, qkb with `--fused-kernels --cuda-graphs` in the flow flags,
 plus `--flow-gauge-plaquettes --flow-cg-kernel` at flow_tol 1e-12 (the "all" row). Outputs:
-`ferm_wt/neo3_e/output/orex_fermions/layer16_66849153/`.
+`ferm_runs/neo3_e/output/orex_fermions/layer16_66849153/`.
 - Exactness. The configurations stay bitwise identical through step 20, the first step with a
   layer, and then separate at rounding level. So the runs pair with qk, jk and qkb statistically,
   not step by step. The step-by-step checks are the bench above and `MainDriverTest.test_fast_layer_pair`
@@ -5493,8 +5499,8 @@ What would cut the layer further (not measured):
   they are the same as in O-REX.
 
 *What caps the acceptance at K = 16* (12 December; existing data only; `analysis/orex_fermions/acceptance_limit.py`,
-wip/neo4). The quenched fields cut Var G to 0.40 / 0.45 / 0.48 of O-REX at K = 4 / 8 / 16, but A gains
-+0.17 / +0.09 / +0.04. Why so little at K = 16?
+integrated in fermions: 1bffcea, 52e4c57, 78aa254). The quenched fields cut Var G to 0.40 / 0.45 /
+0.48 of O-REX at K = 4 / 8 / 16, but A gains +0.17 / +0.09 / +0.04. Why so little at K = 16?
 
 Verdict. Nothing caps it beyond the Gaussian law of the swap. A follows the absolute variance of the pair
 work, A ≈ erfc(sqrt(Var W_pair / 8)), and at K = 16 O-REX already has Var W_pair = 0.50. Halving Var G
@@ -5565,7 +5571,8 @@ What follows:
 - The data settle the question; no new measurement is needed for it. τ_int is still not measured.
 
 *Warm start of the layer solve* (12 December; `FermionNEOREX(flow_warm_start=True)`, `--flow-warm-start`,
-opt-in, default off; wip/neo4; bench job 66870629, `MODE=warm16`).
+opt-in, default off; integrated in fermions: 65a9a8d, 35b1b13, 77fa333; bench job 66870629,
+`MODE=warm16`).
 
 Verdict. Keep it, at `--flow-tol` 1e-12. On top of every other layer option it cuts the CG iterations of
 the layer solve by 35 % (K = 4) and 40 % (K = 16), the layers by 23 % and 28 %, and the attempt by 5 % and

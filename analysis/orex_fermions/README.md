@@ -78,7 +78,7 @@ The job ran 4 runs at 16^4, L_d = 2, 10 rungs, 2 ladders each, `--region-plaquet
 | 3 | `orex_c` | O-REX K = 8 | `start_c` |
 
 The two GPU pairs, (`rex_c`, `orex_d`) and (`rex_d`, `orex_c`), have their start subsets swapped. On
-Leonardo the job folder is `output/orex_fermions/plaq16c_66512278/` of the worktree the job ran in.
+Leonardo the job folder is `ferm_runs/scal_e/output/orex_fermions/plaq16c_66512278/`.
 
 1. Copy the folder to the Mac. Per run, only these files are needed: attempts.npz, steps.csv,
    replica_history.npz, region_plaquette.npz and run_meta.json. Leave out `start_c/`, `start_d/` and
@@ -208,7 +208,7 @@ the layers' pseudofermions, and builds the network inside `fork_rng`.
 run_meta.json, then run from the repository root.
 
 `MODE=neorex8` (runs n8_orex, n8_joint, n8_qb, n8_init; THERM8 = 30, so the default `--cut 40` fits),
-e.g. job 66838523 (`ferm_wt/neo_e/output/orex_fermions/neorex8_66838523/` on Leonardo):
+e.g. job 66838523 (`ferm_runs/neo_e/output/orex_fermions/neorex8_66838523/` on Leonardo):
 
 ```bash
 PY=python3   # numpy only

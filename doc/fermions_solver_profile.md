@@ -60,7 +60,8 @@ Every number is labelled. **[measured]** means it comes from the jobs listed in 
 ## 2. Method
 
 - **Hardware and software.** One NVIDIA A100-SXM-64GB (Leonardo booster, debug QOS), torch
-  2.0.0a0 (cineca-ai), branch `prof` started from `fermions`.
+  2.0.0a0 (cineca-ai); the code was integrated in fermions as 5dced0d (script, job, tests) and
+  dc3b93b (this page).
 - **Jobs.**
   - 66239172, validation, FAILED (exit 1). The helper unit tests passed and the tiny 4^4 run
     passed every section but `schwarz` (4^4 blocks do not fit a 4^4 lattice; the job now passes
@@ -71,7 +72,8 @@ Every number is labelled. **[measured]** means it comes from the jobs listed in 
     tests (5 of 5 passed), COMPLETED in 12 min.
 
   Both measurement jobs ran earlier states of the committed script (9ad1be7, f921fe4; squashed
-  away). The measurement code is the same; only the two printing fixes below differ.
+  away into 5dced0d on fermions). The measurement code is the same; only the two printing fixes
+  below differ.
 - **Physics.** Wilson N_f = 2 at β = 5.6, κ = 0.153, with even-odd preconditioning.
   - D̂ = 1 − κ² H_eo H_oe on the even half lattice, and M = D̂†D̂.
   - Pseudofermion φ = D̂†η, with η Gaussian. The action is S = φ† M⁻¹ φ.
@@ -583,9 +585,9 @@ against the A100's measured bandwidth, and the kernels that make it cheaper. Scr
 
 ### 8.2 Where the time of one iteration goes [measured]
 
-Job 66388409 (commit 268c94b, node lrdn2611, A100-SXM-64GB, 124 SMs). Measured bandwidth: copy
-1.35 / 1.33 TB/s, axpy 1.39 / 1.42 TB/s, sum 1.46 / 1.44 TB/s (complex128 / complex64). The
-bandwidth reference below is the best copy-axpy figure, 1.42 TB/s.
+Job 66388409 (commit 268c94b, = 6b88688 on fermions, node lrdn2611, A100-SXM-64GB, 124 SMs).
+Measured bandwidth: copy 1.35 / 1.33 TB/s, axpy 1.39 / 1.42 TB/s, sum 1.46 / 1.44 TB/s
+(complex128 / complex64). The bandwidth reference below is the best copy-axpy figure, 1.42 TB/s.
 
 One hop (H_oe), fused kernel, `soa` links:
 
@@ -785,8 +787,8 @@ VALIDATE=iter12_c3 BENCH=0 RUN_SECONDS=1450 SEED_A=52631 SEED_B=52632 \
 
 ## 9. Solver algorithms on thermalised ensembles (6 December)
 
-(Section 8, the cost of one CG iteration, is agent skern's work on `wip/skern`; the two sections
-were written in parallel. Their gains combine: see §9.8.)
+(Section 8, the cost of one CG iteration, is agent skern's work, integrated in fermions as
+6b88688 to 81a13e7; the two sections were written in parallel. Their gains combine: see §9.8.)
 
 Can another Krylov solver, a preconditioner, deflation or fewer solves beat the present path?
 The present path is the even-odd CG on M = D̂†D̂ with defect correction (complex64 inner CG to

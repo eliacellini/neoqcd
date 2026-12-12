@@ -74,8 +74,8 @@ Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then N
   - The layers add 14-31 % per attempt: 0.28 s per layer, mostly the 12^4 Lambda solve at
     flow_tol 1e-12, plus the map on the whole lattice.
 
-  16^4 with the fast sampler (a56da80-9e1455a, from wip/neo3; doc 5j "16^4 test with the fast
-  sampler"; jobs 66846171, 66847404, 66849153):
+  16^4 with the fast sampler (a56da80-9e1455a, integrated in fermions; doc 5j "16^4 test with the
+  fast sampler"; jobs 66846171, 66847404, 66849153):
   - The PG trainer has an opt-in fast sampler (`--fast --kernel cuda --md-kernels all`). An epoch
     takes 36 s (quenched loss) or 58 s (joint), against 239 and 251 s before. Of the quenched 36 s,
     18.6 s go to a fermion solve that the loss uses only as a metric.
@@ -104,8 +104,9 @@ Order agreed on 6 December: optimisation, then scaling in n_step and L_d, then N
     metric-only fermion solve. An 8^4 field cannot be loaded at 16^4: the layer's checkpoint
     semantics hold T and L (pure-SU(3) code).
   - The pilot repeated with the longer fields, the fast layer and --flow-tol 1e-8, then tau_int.
-  - Warm start of the layer solve: done, opt-in (`--flow-warm-start`, wip/neo4, doc 5j "Warm start of
-    the layer solve", bench job 66870629). At --flow-tol 1e-12 on top of the fast layer: CG iterations
+  - Warm start of the layer solve: done, opt-in (`--flow-warm-start`, integrated in fermions:
+    65a9a8d, 35b1b13; doc 5j "Warm start of the layer solve", bench job 66870629). At --flow-tol
+    1e-12 on top of the fast layer: CG iterations
     157 -> 102 (K = 4) and 156 -> 94 (K = 16), layers -23 / -28 %, |dW| <= 2.4e-8, 0 decisions differ;
     NEO-REX / O-REX wall 1.052 / 1.112 (1.068 / 1.156 without). Its estimate |Y|^2 is first order in
     the residual (the default chi^dag X is second order), so at 1e-8 |dW| is 1.5e-4: use it at 1e-12,
