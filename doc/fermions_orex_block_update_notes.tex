@@ -19,7 +19,7 @@
 
 \title{Pseudo-local O-REX updates with $N_f=2$ Wilson fermions:\\
 one Dirichlet block around the defect and two treatments of the Schur complement}
-\author{neoqcd fermion branch, notes of 6 December 2026, updated 11 December 2026}
+\author{neoqcd fermion branch, notes of 6 December 2026, updated 11 and 12 December 2026}
 \date{}
 
 \begin{document}
@@ -41,16 +41,24 @@ coupling step; from margin 2 to 4 it falls by a factor 6--13 per extra layer of 
 block at margin~4 moves all 104 links whose plaquettes depend on $c$; its Schur noise is
 $\Var\WS=0.056$--$0.114$ against a gauge-work variance of $0.41$--$0.91$.
 
-Section~5, new in this version, gives the driver on whole ladders from $c=0$ to 1. At $16^4$, $L_d=2$,
+Section~5 gives the driver on whole ladders from $c=0$ to 1. At $16^4$, $L_d=2$,
 with that block, the mean swap acceptance rises from 0.390(12) for plain REX to 0.545(14) and 0.592(5)
 with $\ns=4$ and 8 protocol steps (option~1), and to 0.559(13) with $\ns=4$ (option~2); the gain is
 largest next to $c=0$. At margin~5 the acceptance keeps rising with $\ns$, to 0.866(16) at $\ns=128$. With
 every exact speed-up of the driver on, an $\ns=4$ O-REX step costs 1.20 (option~1) and 1.38 (option~2)
-times a plain REX step at $16^4$. Section~7 lists what is not settled, among them a difference of the
-$c=1$ plaquette between plain REX and O-REX at $16^4$, $L_d=3$ and 4 at the statistics of $L_d=2$,
-option~2 at large $\ns$, and $\tau_{\rm int}$. Sources: \code{doc/fermions.md} (sections 2, 5c, 5h, 5j),
-\code{plot/orex\_fermions\_K/notes\_2026-12-08.md}, the O-REX/NEO-REX plan, and the code cited in the
-text.
+times a plain REX step at $16^4$.
+
+New in this version (section~5). At $16^4$, $L_d=3$ (14 rungs, 2000 active links), a block HMC with
+5 instead of 3 Omelyan steps accepts 0.950 instead of 0.70--0.79; option~1 then raises the acceptance
+from 0.3112(50) for plain REX to 0.644(31) at $\ns=32$ and margin~4, where the Schur noise grows with
+$\ns$ and the acceptance saturates, and to 0.751(18) at margin~5, where it stays at 0.068--0.075. Its
+protocol costs 2.1--2.5 times that of $L_d=2$ at equal $\ns\ge4$. A difference form of the Schur action
+gives the same estimator without the $\DR$ solve, and with no solve at all when no block link moved; an
+$\ns=4$ step then costs 1.15 (option~1) and 1.21 (option~2) times a plain REX step at $16^4$. The $c=1$
+plaquette difference between plain REX and O-REX left open in the previous version is a fluctuation.
+Section~7 lists what is not settled, among them $L_d=4$, option~2 at large $\ns$, and $\tau_{\rm int}$.
+Sources: \code{doc/fermions.md} (sections 2, 5c, 5h, 5j), \code{plot/orex\_fermions\_K/notes\_2026-12-08.md}
+and \code{ld3\_kscan\_2026-12-11.md}, the O-REX/NEO-REX plan, and the code cited in the text.
 
 \section{Setting and notation}
 
@@ -142,8 +150,8 @@ the \emph{core}. With $\ell\ge1$ moving an active link leaves $\DR$ and the cut 
 it off $\partial\Lambda$. Larger margins are for the noise (below). Table~\ref{tab:geom} lists the blocks of
 section~4. The block whose core holds every $c$-dependent link has side $b=L_d+2\ell$ (core side $L_d+2$),
 whatever $L$; the driver runs of section~5 also use $12^4$ at margin 5 and $14^4$ at margin 6 (768 active
-links at $L_d=2$), and $11^4$ at margin 4 for $L_d=3$ (2000 active links, all 297 $c$-dependent links among
-them).
+links at $L_d=2$), and $11^4$ and $13^4$ at margins 4 and 5 for $L_d=3$ (2000 active links, all 297
+$c$-dependent links among them).
 
 \begin{table}[h]
 \centering\footnotesize
@@ -237,7 +245,8 @@ reversible Omelyan integrator, Metropolis test) satisfies detailed balance with 
 ``draw $\xi$ given $U$, then the trajectory'' satisfies it with respect to $q_k$:
 $\pi(U)\int d\xi\,\pi(\xi|U)H_\xi(U,U')=\int d\xi\,\pi(U,\xi)H_\xi(U,U')$ is symmetric. This kernel was used in section 4
 (\code{DDHMC} without translations, $\tau=1$, 3 Omelyan steps, 4 gauge substeps), and it is the kernel of the
-driver (section~5, where $\tau=3$ with 12 steps is also tried). The MD is reversible up to the CG tolerance of
+driver (section~5, where $\tau=3$ with 12 steps is also tried at $L_d=2$, and $\tau=1$ with 5 steps and $\tau=3$
+with 15 steps at $L_d=3$). The MD is reversible up to the CG tolerance of
 the force solves, started from zero ($10^{-10}$ in section~4, $10^{-6}$ in the driver runs); the Metropolis
 action is solved to $10^{-10}$.
 \item[(b)] The exact block determinant (dense LU of $\hat D_\Lambda$; plan step 3), with no block pseudofermion; not
@@ -477,7 +486,8 @@ block solves take 37--38, 64--69, 92, 113 CG iterations ($b=4,6,8,10$), but the 
 apply the full-lattice operator (11.5\,s per update for 16 gauge fields at $16^4$). The driver runs them on a
 periodic sub-lattice of the block's size, with further exact speed-ups; at $16^4$, $\ns=4$, a replica's attempt
 then takes 24 block solves on the $10^4$ sub-lattice (65 CG iterations each) and 3 (option 1) or 9 (option 2)
-Schur solves (96 and 101 iterations each, tolerance $10^{-6}$). Costs in seconds are in section~5.
+Schur solves (96 and 101 iterations each, tolerance $10^{-6}$). Costs in seconds are in section~5, with a
+form of the Schur solves that needs no $\DR$ solve.
 
 \section{O-REX with the driver: full ladders}
 
@@ -541,7 +551,8 @@ $L_d=2$), 66483868 ($16^4$, $L_d=3$).}
 0.369--0.401 per edge at $8^4$, and flat within errors at $16^4$ ($\chi^2\approx5$ for 8 degrees of freedom at
 $L_d=2$, $\approx12$ for 12 at $L_d=3$), so the $8^4$ ladders needed no re-optimisation at $16^4$. At $L_d=2$ O-REX
 gains as much at $16^4$ as at $8^4$. At $L_d=3$ it gains less; there the block HMC, with 2000 active links,
-accepts only 0.70--0.79, and the Schur noise is about twice that of $L_d=2$. At $\ns=4$ option~2 has the
+accepts only 0.70--0.79 (with 3 Omelyan steps; it is tuned below), and the Schur noise is about twice that
+of $L_d=2$. At $\ns=4$ option~2 has the
 acceptance of option~1 within errors in all three settings. At $8^4$, margin 2 (all 104 $c$-dependent links
 active) is worse than margin 3 (32 active links): the option-2 Schur step keeps only 0.23--0.24 of the block
 moves, so the block barely relaxes ($\Var\Wg$ 1.12--1.29 at $\ns=4$, against 0.56--0.94 at margin 3), as section~4
@@ -680,6 +691,70 @@ Table~\ref{tab:kscan}.}
 \label{fig:kscan}
 \end{figure}
 
+\paragraph{Protocol length and margin at $16^4$, $L_d=3$} (option~1; Table~\ref{tab:kscan3}; source:
+\code{ld3\_kscan\_2026-12-11.md} in \code{plot/orex\_fermions\_K/}). The 14-rung ladder of Table~\ref{tab:ladder},
+$\ns$ up to 32, and the blocks $11^4$ and $13^4$ at margins 4 and 5, each with the 2000 active links of a $5^4$
+core ($\dim R=127776$ and 210912; periodic sub-lattices $12^4$ and $14^4$). Errors, cut and cost per attempt
+as in the $L_d=2$ scan, with one ladder per run: the error of the acceptance is the larger of a jackknife over
+4 time blocks per ladder and the spread over the 2--3 runs of a setting. Three differences from the $L_d=2$
+scan: the block HMC was tuned at margin 4 on the top rungs $c=0.882$, 0.938, 1; the runs have 40 plain REX
+steps before the protocol (the cut stays at 40); and two of the three seeds start from the plain HMC
+continued to trajectory 503 (see the $c=1$ plaquette below), the third from trajectory 301.
+
+\emph{Block-HMC tuning.} A step of 0.2 instead of 0.333 raises the block acceptance from 0.70--0.79 to
+0.950 with $\tau=1$ and 5 Omelyan steps, and to 0.947 with $\tau=3$ and 15 steps (top rungs, margin 4,
+$\ns=1$ and 2 alternating, 4 seeds $\times$ 8 ladders). With $\tau=1$ and 5 steps $C(1)$ is 0.48(6) and
+0.49(6) on the two edges, about the value of $\tau=1$ at $L_d=2$. $\tau=3$ lowers it to 0.30(6) and 0.15(7)
+($1+C(1)$ from 1.49 to 1.23, mean over the edges), but costs 2.6 times as much per update (block part 0.274
+against 0.104\,s per attempt at $\ns=2$), and at margin 4 its $\Var\WS$ is twice as large (0.263 against 0.138).
+The scan uses $\tau=1$ with 5 steps. An equal-cost check at margin 5 confirms it: $\tau=3$ with 15 steps
+gives 0.471(10) at $\ns=3$ (1.80\,s per attempt) and 0.579(19) at $\ns=6$ (3.21\,s), against 0.583(11) at $\ns=8$
+(2.13\,s) and 0.646(16) at $\ns=16$ (3.55\,s) for $\tau=1$ with 5 steps. As at $L_d=2$, short trajectories with a
+larger $\ns$ are better per unit cost.
+
+\emph{Margin.} At margin 4 $\Var\WS$ grows with $\ns$, from 0.1326(23) at $\ns=2$ to 0.2858(94) at $\ns=32$, where it
+is above $\Var\Wg$ (0.1782(71)); the acceptance saturates as at $L_d=2$, from 0.592(13) at $\ns=16$ to 0.644(31)
+at $\ns=32$. Margin 5 holds $\Var\WS$ at 0.068--0.075 and the acceptance reaches 0.751(18) at $\ns=32$. Per unit
+cost the two margins are about equal near an acceptance of 0.59 (margin 5, $\ns=8$: 2.13\,s per attempt;
+margin 4, $\ns=16$: 2.45\,s); near 0.645 margin 5 is 14\% cheaper (3.55\,s at $\ns=16$ against 4.14\,s at margin 4,
+$\ns=32$), and only margin 5 goes higher.
+
+\emph{Against $L_d=2$} (same analysis script on the runs of Table~\ref{tab:kscan}). The global HMC costs the
+same per attempt (0.78--0.79\,s). The protocol costs 1.6 times as much as at $L_d=2$ at $\ns=2$ and 2.1--2.5 times
+at $\ns=4$--32: more active links (2000 against 768), 5 MD steps against 3, and at margin 5 a larger sub-lattice
+($14^4$ against $12^4$). For example, at margin 5 and $\ns=16$ the protocol takes 2.77\,s per attempt for an
+acceptance of 0.646(16), against 1.19\,s for 0.720(13) at $L_d=2$. At equal $\ns$ and margin the acceptance is
+lower than at $L_d=2$ by 0.04--0.10 up to $\ns=16$ and by 0.02 at $\ns=32$ (margin 5); plain REX is lower too, 0.311
+against 0.390. The checks $\langle e^{-W_{\rm pair}}\rangle=1$ and $\langle W_{\rm pair}\rangle-\Var W_{\rm pair}/2=0$ (exact swaps; the
+second for Gaussian works) hold: the offsets of the eight O-REX settings give $\chi^2=11.1$ for 8 values
+against 0, and the one that stands out, 0.067(30) at margin 5, $\ns=16$ (with $\langle e^{-W_{\rm pair}}\rangle=0.922(24)$), is
+read in the source as a fluctuation.
+
+\begin{table}[t]
+\centering\footnotesize
+\begin{tabular}{r llll llll}
+\toprule
+& \multicolumn{4}{c}{margin 4 (block $11^4$)} & \multicolumn{4}{c}{margin 5 (block $13^4$)}\\
+\cmidrule(lr){2-5}\cmidrule(lr){6-9}
+$\ns$ & acc. & $\Var\Wg$ & $\Var\WS$ & s (protocol) & acc. & $\Var\Wg$ & $\Var\WS$ & s (protocol)\\
+\midrule
+1 & \multicolumn{8}{l}{plain REX: 0.3112(50), $\Var\Wg=2.182(41)$, 0.78\,s}\\
+2 & 0.371(12) & 1.430(18) & 0.1326(23) & 0.97 (0.19) & & & & \\
+4 & 0.459(13) & 0.884(16) & 0.1880(43) & 1.19 (0.40) & & & & \\
+8 & 0.556(11) & 0.548(22) & 0.2457(49) & 1.62 (0.83) & 0.583(11) & 0.549(17) & 0.0683(28) & 2.13 (1.35)\\
+16 & 0.592(13) & 0.338(14) & 0.2606(83) & 2.45 (1.67) & 0.646(16) & 0.2964(89) & 0.0747(17) & 3.55 (2.77)\\
+32 & 0.644(31) & 0.1782(71) & 0.2858(94) & 4.14 (3.36) & 0.751(18) & 0.1854(80) & 0.0741(20) & 6.44 (5.66)\\
+\bottomrule
+\end{tabular}
+\caption{Option 1 at $16^4$, $L_d=3$, 14-rung ladder: mean swap acceptance, $\Var\Wg$ and $\Var\WS$ per replica, and
+seconds per swap attempt (s) including the global HMC (0.78\,s per attempt), with the protocol alone in
+brackets. Block HMC $\tau=1$ with 5 Omelyan steps, acceptance 0.948--0.954. Both blocks move the same 2000
+links. The $\ns=1$ row pools the plain-REX run of Table~\ref{tab:ladder} with a new one. 2--3 runs of one ladder
+per cell; the $\ns=32$ cells have 33--53 measured steps per run. Job numbers per cell in
+\code{plot/orex\_fermions\_K/ld3\_kscan\_2026-12-11.md}.}
+\label{tab:kscan3}
+\end{table}
+
 \paragraph{Cost} (Table~\ref{tab:cost}). The speed-ups of the driver bring an $\ns=4$ attempt at $16^4$ from 4.17\,s
 to 0.201\,s (option 1) and from 4.50\,s to 0.384\,s (option 2); a plain REX swap costs $7\times10^{-5}$\,s there.
 What remains is solves: at $16^4$, $\ns=4$, the block updates are 59\% of an option-1 attempt (their force solves
@@ -715,33 +790,121 @@ configurations, 9 attempts per step) and 5.08\,s ($L_d=3$, 14 configurations).}
 \label{tab:cost}
 \end{table}
 
+\paragraph{Cheaper Schur solves: the difference form.} Option~1 evaluates $S_R(U',\phi)=|R(U')^{-1}\phi|^2$ once per
+protocol, at $U'=U_{\rm end}$, with $\phi=R(U)\eta$ drawn at $U=U_0$; option~2 in the driver does the same at every
+update, with $U=U_{k-1}$ and $U'$ the block proposal. Between $U$ and $U'$ only active links move, and these
+have both endpoints in $\Lambda$; so $\DR$, $D_{\Lambda\Lb}$ and $D_{\Lb\Lambda}$ are the same at $U$ and $U'$, and
+$\delta D=D(U')-D(U)=-\kappa[H(U')-H(U)]$ maps $\Lambda$ to $\Lambda$. Extend $\eta$ by zero outside $P$, and let $P$ also denote the
+restriction of a field to $P$. The draw computes
+\begin{equation}
+y=\DL(U)^{-1}D_{\Lambda\Lb}\,\eta\ \ (\text{on }\Lambda),\qquad z=\DR^{-1}D_{\Lb\Lambda}\,y\ \ (\text{on }\Lb),\qquad \phi=R(U)\eta=\eta-Pz .
+\end{equation}
+The field $x_0$ equal to $y$ on $\Lambda$ and to $-z$ on $\Lb$ solves $D(U)x_0=D_{\Lambda\Lb}\phi$ exactly: on $\Lb$,
+$D_{\Lb\Lambda}y-\DR z=0$; on $\Lambda$, $\DL y-D_{\Lambda\Lb}z=D_{\Lambda\Lb}(\eta-z)=D_{\Lambda\Lb}\phi$, because $D_{\Lambda\Lb}$ reads only $P$ (the driver
+already uses $x_0$ as the initial guess of the full solve). Since $\delta D$ acts on $\Lambda$ only,
+$D(U')x_0=D_{\Lambda\Lb}\phi+\delta D\,y$, and with $R^{-1}\phi=P(\phi-D^{-1}D_{\Lambda\Lb}\phi)$ of section~2, $Py=0$ and
+$P(\phi+z)=\eta$,
+\begin{equation}
+R(U')^{-1}\phi=P(\phi-x_0)+P\,D(U')^{-1}\delta D\,y=\eta+P e,\qquad e=D(U')^{-1}s,\qquad s=\delta D\,y .
+\label{eq:diff}
+\end{equation}
+So $S_R(U',\phi)=|\eta+Pe|^2$. This is the same number as before for the same $\eta$: a rewriting, not another
+estimator, with the same target, draws, works and decisions up to the solver tolerance. What it saves:
+\begin{itemize}\tight
+\item neither $z$ nor $\phi$ is needed, so the draw is the $\DL$ solve for $y$ alone and the $\DR$ solve disappears;
+\item one full solve remains, for $e$, with a source $s$ on the sites of the moved links; it starts from zero and
+stops at the tolerance relative to $|s|$;
+\item if no link inside $\Lambda$ moved (every block trajectory of an option-1 protocol rejected, or an option-2
+update whose block trajectory was rejected), then $s=0$ and $S_R(U',\phi)=\eta^\dagger\eta$ with no solve at all.
+\end{itemize}
+Per replica, option~1 needs one $\DL$ solve and at most one full solve per protocol (instead of one $\DL$, one
+$\DR$ and one full solve), and option~2 one $\DL$ solve per update and one full solve per update that moved
+(instead of all three per update). The identity needs every link outside $\Lambda$ fixed; the code refuses a
+move outside $\Lambda$. A numpy check on a small random operator agrees with the default form to
+$9\times10^{-15}$; the exactness tests of the driver (dense $\WS$, Jarzynski against the dense determinant ratio,
+the option-2 Schur step, the sampled distribution) pass with the difference form; and on the benchmark of
+Table~\ref{tab:diff} every block, Schur and swap decision is that of the default path. At equal tolerance $\WS$ is
+15--50 times more accurate than with the default path: the solve stops relative to $|s|$, the change of the hops
+on the moved links, and the larger part of $S_R$, $\eta^\dagger\eta$, has no solver error.
+
+\begin{table}[t]
+\centering\footnotesize
+\begin{tabular}{llllll}
+\toprule
+option, $\ns$ & default & difference, $10^{-6}$ & difference, $10^{-5}$ & Schur part & whole-lattice Schur solves\\
+\midrule
+1, 4 & 0.1983(56) & 0.1714(15) [1.16] & 0.1561(74) [1.27] & 0.0850 / 0.0576 / 0.0423 & 2 $\to$ 0.99\\
+1, 8 & 0.3461(15) & 0.3241(3) [1.07] & 0.3153(2) [1.10] & 0.0803 / 0.0578 / 0.0502 & 2 $\to$ 1.00\\
+2, 4 & 0.3810(96) & 0.2689(93) [1.42] & 0.2152(73) [1.77] & 0.2674 / 0.1555 / 0.1021 & 6 $\to$ 2.59\\
+2, 8 & 0.8851(120) & 0.6316(69) [1.40] & 0.5163(120) [1.71] & 0.6188 / 0.3651 / 0.2476 & 14 $\to$ 6.09\\
+\bottomrule
+\end{tabular}
+\caption{Seconds per swap attempt at $16^4$, $10^4$ block at margin 4, two replicas per attempt: the setting of the row
+``all speed-ups'' of Table~\ref{tab:cost}, rerun (``default'', Schur tolerance $10^{-6}$), and the difference form at Schur
+tolerance $10^{-6}$ and $10^{-5}$, with the speed-up in brackets; the Schur part of an attempt in the three cases; the
+whole-lattice Schur solves ($\DR$ and full) per replica and protocol, default $\to$ difference form. 5 repetitions after
+one warm-up. Jobs 66844139, 66844727 and 66845325.}
+\label{tab:diff}
+\end{table}
+
+The gain is in the Schur part only (the block part is unchanged to 1\%), and it is largest for option~2, which
+draws $\phi$ at every update (Table~\ref{tab:diff}; at $8^4$, where the solves weigh less, the speed-up is 1.02--1.05 for
+option~1 and 1.13--1.15 for option~2). The source recommends a Schur tolerance of $10^{-5}$ with the difference form:
+its error on the work is then at or below that of the default path at $10^{-6}$, and no decision changed. With it
+an $\ns=4$ step in the $16^4$ geometry of the cost paragraph above (HMC 8.17\,s and 8 attempts) costs 9.4\,s (option~1)
+and 9.9\,s (option~2), 1.15 and 1.21 times a plain REX step, against 1.20 and 1.38. The Schur part is then 27\%
+(option~1) and 47\% (option~2) of an $\ns=4$ attempt; the block updates, 0.113\,s, are the larger part in both. The
+ladder runs of this section were made before the difference form existed and use the default path.
+
+\paragraph{The plaquette at $c=1$ at $16^4$.} The previous version of these notes left open a difference between
+plain REX and O-REX at $c=1$. Against the thermalisation window of section~4, 0.564978(32) (trajectories 150--300),
+the three O-REX runs at $L_d=2$ of Table~\ref{tab:ladder} were low ($-3.0\sigma$ to $-4.6\sigma$), and over 14 runs at $16^4$
+(5 plain REX, 9 O-REX) REX minus O-REX was $+203(49)\times10^{-6}$. The low O-REX values came from the reference: plain
+HMC continued from the same 16 chains for 202 trajectories gives 0.564838(47), and the nine O-REX runs give
+0.564860(28), $+0.4\sigma$ from it. The reference is now trajectories 150--503 together, 0.564898(37) (section~7). The
+REX--O-REX difference is a fluctuation. A dedicated job (66512278) ran two plain-REX and two O-REX runs (option~1,
+$\ns=8$, $L_d=2$, two ladders each) from the continued HMC at trajectory 503, with the start configurations swapped
+between the pairs. Their $c=1$ plaquettes minus 0.564898(37), in units of $10^{-6}$, are $-131(77)$ and $+259(97)$ (REX),
+$+279(116)$ and $-73(101)$ (O-REX); pooled, $+11(65)$ and $+74(80)$, so REX minus O-REX is $-63(89)$ ($-0.7\sigma$). Two runs of
+the same algorithm differ by 390(124) (REX) and 352(154) (O-REX): the $c=1$ plaquette of a single short run scatters
+by about $215\times10^{-6}$, two to three times its quoted error, and with that scatter the earlier $+203\times10^{-6}$ has an
+error of about $120\times10^{-6}$ ($1.7\sigma$). The $L_d=3$ scan agrees: against the same reference, O-REX minus REX is
+$-135(77)\times10^{-6}$ and $-24(71)\times10^{-6}$ for the O-REX runs started at trajectories 301 and 503, and single runs lie
+between $-212(80)\times10^{-6}$ and $+361(105)\times10^{-6}$. A difference between REX and O-REX below about $2\times10^{-4}$
+at $c=1$ is not excluded at this statistics.
+
 \section{Consequences and trade-off}
 \begin{itemize}\tight
-\item \emph{Option 1} costs about two global solves per replica and swap attempt, whatever $\ns$, but its noise does not
+\item \emph{Option 1} costs about two global solves per replica and swap attempt (at most one in the difference
+form of section~5), whatever $\ns$, but its noise does not
 shrink with protocol length: $\Var\WS$ sits on a plateau after a few updates while $\Var\Wg$ falls with $\ns$ (16$^4$,
 $10^4$ block at margin 4: $\Var\WS/\Var\Wg=0.062(27)$, 0.13(8), 0.28(19) at $\ns=2,4,8$). It wins for short protocols
 and large margins, and loses when the gauge work becomes small (long protocols, a good flow in NEO-REX):
 then the Schur floor sets the acceptance. The $\ns$ scan of section~5 shows this floor at margin 5 ($\Var\WS$ near
 0.033 against $\Var\Wg=0.069$ and 0.040 at $\ns=64$, 128), and a larger margin lowers it (0.011--0.012 at margin 6).
-The crossover with option 2 has not been measured: option 2 is not in the scan.
+At $L_d=3$ the floor comes earlier: at margin 4 $\Var\WS$ is above $\Var\Wg$ at $\ns=32$, and margin 5 brings it to
+0.068--0.075. The crossover with option 2 has not been measured: option 2 is not in the scans.
 \item \emph{Option 2} has no Schur term in the work and true intermediate distributions, at one refresh and one full
-solve per update in the driver. For the $10^4$ block at margin 4 its Schur acceptance per update on the real
+solve per update in the driver (one $\DL$ solve per update and one full solve per update that moved in the
+difference form). For the $10^4$ block at margin 4 its Schur acceptance per update on the real
 path is 0.881--0.908 (section 4 estimated 0.90--0.92 along the option-1 path). Its cost grows linearly with $\ns$.
 On the full ladders at $\ns=4$ its acceptance equals that of option 1 within errors, at a higher cost per step
-($16^4$, $L_d=2$: 10.47\,s against 8.85\,s). In the $16^4$ pilot of the driver (top pair, $\ns=4$) its $\Var\Wg$ was
+($16^4$, $L_d=2$: 10.47\,s against 8.85\,s); with the difference form the gap shrinks to 9.9 against 9.4\,s per step
+in the benchmark geometry of section~5. In the $16^4$ pilot of the driver (top pair, $\ns=4$) its $\Var\Wg$ was
 larger, 0.87(5) against 0.61(4) for option 1; a plausible reason, not tested, is that the Schur step undoes
 12\% of the block moves on top of the 12--13\% that the block HMC rejects. In the $8^4$ pilot (top five rungs, four pairs),
 where the block HMC accepts 0.99, option 2 was the better option at $\ns=8$: 0.566(14) against 0.520(12).
 \item \emph{Block choice.} The driver runs at $16^4$ use blocks whose core holds every $c$-dependent link, of side
 $L_d+2\ell$: $10^4$ at margin 4 for $L_d=2$ (and $12^4$, $14^4$ at margins 5, 6 in the $\ns$ scan), $11^4$ at margin 4 for
-$L_d=3$. The $8^4$ block at margin 3, the cheaper choice according to section 4 (block solves 92 iterations
+$L_d=3$ (and $13^4$ at margin 5 in its $\ns$ scan). The $8^4$ block at margin 3, the cheaper choice according to section 4 (block solves 92 iterations
 instead of 113; swap estimate 0.35--0.51 against 0.38--0.76 without the Schur term; option 2 0.72--0.83), was
 not used in the driver runs. The $6^4$ block at margin 2 is not viable: section 4 estimated 0.07--0.10 (option 2
 0.39--0.46) at $16^4$, and at $8^4$ the driver confirms it (option-2 Schur acceptance 0.23--0.24, mean swap
 acceptance 0.4405(24) at $\ns=4$ against 0.5366(25) at margin 3). The $6^4$ block at margin 3 is the low-noise
 choice if only the 32 links next to the defect move ($\Var\WS$ 0.03--0.07, option 2 about 0.90); at $8^4$ it gives
 0.5343(39) at $\ns=4$. A larger margin is cheaper than more noise fields (which are in any case not exact in a
-swap): each layer divides $\Var\WS$ by 6--13 between margins 2 and 4 and by 4 from margin 4 to 5, for a larger
+swap): each layer divides $\Var\WS$ by 6--13 between margins 2 and 4 and by 4 from margin 4 to 5 (at $L_d=3$, from
+0.246--0.286 to 0.068--0.075 at $\ns=8$--32), for a larger
 $\Lambda$ (more $\DL$ iterations, a larger $R$) at the same number of full solves.
 \item \emph{NEO-REX} (plan, not started): a flow layer on the core adds $\Delta S_g-\ln J$ and the change of $\ln|\det\DL|^2$
 (exact with a dense block determinant, otherwise one more stochastic term) to the work, plus the Schur
@@ -750,25 +913,18 @@ treatment of the option in use; flowed links must stay at the chosen margin.
 
 \section{Open points}
 \begin{enumerate}\tight
-\item \emph{The $c=1$ plaquette at $16^4$.} Plain REX is high at $c=1$ against O-REX. REX minus O-REX is
-$+203(49)\times10^{-6}$ over all 14 runs at $16^4$ (4.2$\sigma$ with the per-run errors; 3.2--3.4$\sigma$ with these errors
-scaled by 1.2, the factor suggested by the per-rung $\chi^2$ within each algorithm), and $+216(55)\times10^{-6}$ (3.9$\sigma$)
-at $L_d=2$ alone. The two algorithms agree at $L_d=2$ on rungs 0--7 ($\chi^2=5.3$ for 8 values) and on the mean
-over all rungs ($+0.5\sigma$), and at $8^4$ at $c=1$ ($+0.1\sigma$). A two-way fit of the plaquette in walker and rung
-gives $c=1$ excesses within walkers of $+135(34)\times10^{-6}$ (REX) and $+82(30)\times10^{-6}$ (O-REX), 1.2$\sigma$ apart: the
-gap comes from which walkers sit at $c=1$, with 3.5--12 effective walkers per run. The earlier low O-REX
-values were traced to the HMC reference: plain HMC continued from the same 16 chains gives 0.564838(47), the
-nine O-REX runs at $16^4$ give 0.564860(28) ($+0.4\sigma$ from it), and five REX runs give 0.565063(40) ($+3.8\sigma$). A
-job comparing REX and O-REX at $c=1$ from disjoint subsets of the continued HMC (66512278) was submitted on
-6 December and has not been read; until it is, the difference is not explained.
-\item \emph{$L_d=3$ and 4.} At $16^4$, $L_d=3$ has one ladder per run, at margin 4 with $\ns=1$, 4, 8 only (153--283
-measured steps), not the statistics of the $L_d=2$ scan. Its block HMC (2000 active links, $\tau=1$, 3 Omelyan steps)
-accepts only 0.70--0.79 and has not been tuned; the tuning of section~5 was done at $L_d=2$, margin 5, on the
-top three rungs. $L_d=3$ at $8^4$ and $L_d=4$ have no run; the $L_d=4$ block at margin 4 is $12^4$, 32\% of the $16^4$
-volume.
-\item \emph{Option 2 at large $\ns$.} Every run of the $\ns$ scan is option 1. Option 2 has full-ladder runs at $\ns=4$,
-and at $\ns=8$ only with the $8^4$ margin-2 block. Whether, without the Schur floor, it overtakes option 1 at
-large $\ns$, and at what cost, is not known.
+\item \emph{The $c=1$ plaquette at $16^4$, below $2\times10^{-4}$.} The difference between plain REX and O-REX left open
+in the previous version is a fluctuation (section~5). The $c=1$ plaquette of a single short run scatters by about
+$2\times10^{-4}$, two to three times its quoted error, so a difference between the two algorithms below about
+$2\times10^{-4}$ is not excluded.
+\item \emph{$L_d=4$, and $L_d=3$ beyond the scan.} At $16^4$, $L_d=3$ now has a tuned block HMC and an $\ns$ scan up to
+32 at margins 4 and 5 (section~5), with 2--3 runs of one ladder per setting and 33--53 measured steps per run at
+$\ns=32$; margin 6, $\ns$ above 32 and a step between 0.2 and 0.333 were not run. $L_d=3$ at $8^4$ and $L_d=4$ have no
+run; the $L_d=4$ block at margin 4 is $12^4$, 32\% of the $16^4$ volume.
+\item \emph{Option 2 at large $\ns$.} Every run of the $\ns$ scans ($L_d=2$ and 3) is option 1. Option 2 has full-ladder
+runs at $\ns=4$, and at $\ns=8$ only with the $8^4$ margin-2 block. Whether, without the Schur floor, it overtakes
+option 1 at large $\ns$, and at what cost, is not known; the difference form of section~5 makes its attempts
+1.40--1.77 times cheaper at $16^4$.
 \item \emph{No $\tau_{\rm int}$, no topology.} Claims of better sampling need cost times $\tau_{\rm int}(Q^2)$, the project's
 criterion. No run measures $\tau_{\rm int}$ of a physical observable or the topological charge along the O-REX
 chains (the runs are debug jobs of about 28 minutes); this proof of principle compares swap acceptance, work
@@ -783,7 +939,8 @@ $c=1$ agrees with plain HMC (section~5).
 the drift; no charge history; errors 10--20\% with 16 chains. The reference window of section~4,
 0.564978(32) (trajectories 150--300), has the error $53\times10^{-6}$ with the 16 chains as replicas ($\tau_{\rm int}=8.3$).
 Plain HMC continued for 202 trajectories gives 0.564838(47), $140(71)\times10^{-6}$ below that window (2.0$\sigma$);
-trajectories 150--503 together give 0.564898(37), with a slope of $-49(36)\times10^{-6}$ per 100 trajectories, so a slow
+trajectories 150--503 together give 0.564898(37), the reference used since (section~5), with a slope of
+$-49(36)\times10^{-6}$ per 100 trajectories, so a slow
 residual drift cannot be told from a high fluctuation of the window. The reference value 0.564978(32) lies
 $1.1\times10^{-3}$ below the $8^4$ value on the same path, 0.566059(62); the source states this without discussing its
 cause.
@@ -823,10 +980,13 @@ and 0.056--0.114 at margin 4 (section~4), and margin 5 cuts it by a further fact
 saturates at $\ns=6$--8; at margin 5 the saturation is gone (0.830(18) at $\ns=64$, 0.866(16) at $\ns=128$). At large $\ns$
 $\Var\WS$ is a floor (near 0.033 at margin 5, a third to a half of the work at $\ns=64$--128). Margin 6 brings it to
 0.011--0.012 at 1.8 times the cost per update, about the same per unit cost as margin 5 with twice the $\ns$.
+At $L_d=3$ the picture repeats: at margin 4 $\Var\WS$ grows from 0.133 to 0.286 over $\ns=2$--32 and the acceptance
+saturates; margin 5 holds $\Var\WS$ at 0.068--0.075, and the acceptance reaches 0.751(18) at $\ns=32$.
 Two questions stay open. (i) How the margin grows towards lighter quarks: ours are heavy ($am_\pi\le0.72$), and we
 expect the margin needed for a given $\Var\WS$ to grow roughly like $1/(am_\pi)$, and with it the block volume like
 the fourth power; untested. (ii) A better estimator of the Schur ratio, which would lower the floor at a given
-margin (e.g.\ a split of $R$ into factors, or a deflated or dense treatment of its largest modes): not tried.
+margin (e.g.\ a split of $R$ into factors, or a deflated or dense treatment of its largest modes): not tried
+(the difference form of section~5 makes the same estimator cheaper, not less noisy).
 Several noise fields are not exact inside a Metropolis swap (they are valid for the Jarzynski and NE-MCMC
 weights), and option 2 trades the noise for a refresh and a full solve per update.
 \item \emph{Not measured.} $30^4$; lighter quarks (we expect the block propagator to decay more slowly, and the factor
