@@ -224,6 +224,21 @@ class CompactMDTest(unittest.TestCase):
                 self.assertTrue(torch.equal(Uc[~ac], U[~ac]), "rejected configurations not bitwise unchanged")
         print("\n" + "\n".join(lines))
 
+    def test_rejected_configurations_restored(self):
+        """The bitwise restore checked above is vacuous when every trajectory is accepted (review
+        2026-12-12, 06a9): seeds until the compact path rejects a configuration, then the check."""
+        blocks, sub, ref, new = md_pair("wrap", B=4)
+        U = links(blocks.geometry, 4, 41, scale=0.35)
+        for seed in range(7, 37):
+            Ur, ar, _, _ = ref.trajectory(U, torch.Generator().manual_seed(seed))
+            Uc, ac, _, _ = new.trajectory(U, torch.Generator().manual_seed(seed))
+            self.assertTrue(torch.equal(ar, ac))
+            if bool((~ac).any()) and bool(ac.any()):
+                break
+        self.assertTrue(bool((~ac).any()) and bool(ac.any()), "no seed with both an accepted and a rejected trajectory")
+        self.assertTrue(torch.equal(Uc[~ac], U[~ac]))
+        self.assertFalse(torch.equal(Uc[ac], U[ac]))
+
     def test_reversibility(self):
         blocks, sub, ref, new = md_pair("4d_core", box=True, B=2)
         U_s = sub.gather_links(links(blocks.geometry, 2, 51, scale=0.35))

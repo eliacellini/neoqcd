@@ -470,6 +470,15 @@ def _rows(path):
         return list(csv.DictReader(handle))
 
 
+def _paired_rows(test, a, b):
+    """The observables.csv rows of two runs, paired, after asserting the same nonzero row count (a zip
+    alone passes when one run wrote nothing; review 2026-12-12, 06a8)."""
+    ra, rb = _rows(a), _rows(b)
+    test.assertEqual(len(ra), len(rb), f"row counts of {a} and {b}")
+    test.assertGreater(len(ra), 0, f"no rows in {a}")
+    return zip(ra, rb)
+
+
 class DriverTest(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -497,7 +506,7 @@ class DriverTest(unittest.TestCase):
             for extra in (["--kernel", "cpu"], ["--kernel", "cpu", "--md-kernels", "all"]):
                 with self.subTest(layout=layout, extra=extra):
                     out = self.run_main(base + extra, f"fused_{len(layout)}_{layout[-1]}_{len(extra)}")
-                    for x, y in zip(_rows(ref), _rows(out)):
+                    for x, y in _paired_rows(self, ref, out):
                         self.assertLess(abs(float(x["dH"]) - float(y["dH"])), 1e-9)
                         self.assertLess(abs(float(x["plaquette"]) - float(y["plaquette"])), 1e-10)
                         for col in ("accepted", "solves"):
@@ -550,7 +559,7 @@ class DriverTest(unittest.TestCase):
         MAIN.main(base + ["--n-traj", "2", "--out", str(part)])
         MAIN.main(base + ["--n-traj", "4", "--out", str(part), "--resume"])
         keep = ("traj", "replica", "plaquette", "dH", "accepted", "solves", "cg_iter", "cg_iter_replica")
-        for a, b in zip(_rows(full), _rows(part)):
+        for a, b in _paired_rows(self, full, part):
             self.assertEqual([a[c] for c in keep], [b[c] for c in keep])
         for other in (["--kernel", "cpu", "--md-kernels", "cg"], ["--kernel", "cpu"], []):
             argv = COMMON + other + ["--n-traj", "5", "--out", str(part), "--resume"]

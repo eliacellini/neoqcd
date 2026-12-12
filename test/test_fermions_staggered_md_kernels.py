@@ -347,6 +347,15 @@ def _rows(path):
         return list(csv.DictReader(handle))
 
 
+def _paired_rows(test, a, b):
+    """The observables.csv rows of two runs, paired, after asserting the same nonzero row count (a zip
+    alone passes when one run wrote nothing; review 2026-12-12, 06a8)."""
+    ra, rb = _rows(a), _rows(b)
+    test.assertEqual(len(ra), len(rb), f"row counts of {a} and {b}")
+    test.assertGreater(len(ra), 0, f"no rows in {a}")
+    return zip(ra, rb)
+
+
 class StaggeredDriverTest(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -439,7 +448,7 @@ class StaggeredDriverTest(unittest.TestCase):
                 extra = json.loads((none / "checkpoint.json").read_text())["extra"]
                 self.assertNotIn("md_kernels", extra)
                 self.assertNotIn("resolved_kernels", extra)
-                for a, b in zip(_rows(plain), _rows(none)):
+                for a, b in _paired_rows(self, plain, none):
                     self.assertEqual([a[c] for c in DETERMINISTIC], [b[c] for c in DETERMINISTIC])
 
     def test_resume_key(self):
@@ -453,7 +462,7 @@ class StaggeredDriverTest(unittest.TestCase):
         part = self.tmp / "part"
         MAIN.main(base + ["--md-kernels", "all", "--n-traj", "2", "--out", str(part)])
         MAIN.main(base + ["--md-kernels", "gauge_force,update", "--n-traj", "4", "--out", str(part), "--resume"])
-        for a, b in zip(_rows(full), _rows(part)):
+        for a, b in _paired_rows(self, full, part):
             self.assertEqual([a[c] for c in DETERMINISTIC], [b[c] for c in DETERMINISTIC])
         for other in (["--md-kernels", "gauge_force"], ["--md-kernels", "update"], []):
             argv = base + other + ["--n-traj", "5", "--out", str(part), "--resume"]
@@ -487,7 +496,7 @@ class CudaStaggeredDriverTest(unittest.TestCase):
                     out = Path(tmp) / md
                     MAIN.main(base + ["--md-kernels", md, "--out", str(out)])
                     worst = 0.0
-                    for x, y in zip(_rows(ref), _rows(out)):
+                    for x, y in _paired_rows(self, ref, out):
                         worst = max(worst, abs(float(x["dH"]) - float(y["dH"])))
                         self.assertLess(abs(float(x["dH"]) - float(y["dH"])), 1e-9)
                         for col in ("accepted", "solves"):

@@ -461,6 +461,15 @@ def _rows(path):
         return list(csv.DictReader(handle))
 
 
+def _paired_rows(test, a, b):
+    """The observables.csv rows of two runs, paired, after asserting the same nonzero row count (a zip
+    alone passes when one run wrote nothing; review 2026-12-12, 06a8)."""
+    ra, rb = _rows(a), _rows(b)
+    test.assertEqual(len(ra), len(rb), f"row counts of {a} and {b}")
+    test.assertGreater(len(ra), 0, f"no rows in {a}")
+    return zip(ra, rb)
+
+
 class DriverTest(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -523,7 +532,7 @@ class DriverTest(unittest.TestCase):
             with self.subTest(other=other), self.assertRaises(SystemExit):
                 MAIN.main(other + ["--n-traj", "3", "--out", str(part), "--resume"])
         MAIN.main(base + ["--n-traj", "3", "--out", str(part), "--resume"])
-        for a, b in zip(_rows(full), _rows(part)):
+        for a, b in _paired_rows(self, full, part):
             self.assertEqual([a[c] for c in DETERMINISTIC], [b[c] for c in DETERMINISTIC])
         default = self.tmp / "default"
         MAIN.main(COMMON + ["--fast", "--n-traj", "1", "--out", str(default)])

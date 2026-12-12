@@ -389,6 +389,24 @@ class TrajectoryTest(unittest.TestCase):
         for name in ("wrap", "odd", "odd_ext", "halo"):
             self._check(name, beta=5.0, tau=1.0, n_steps=2)
 
+    def test_rejected_configurations_restored(self):
+        """The bitwise restore of `_check` is vacuous when every trajectory is accepted (review
+        2026-12-12, 06a9): seeds until both paths reject a configuration, then the check."""
+        blocks, sub, full, term, dm, g, (beta, tau, n_steps, substeps) = trajectory_pair("wrap", beta=5.0, tau=1.0,
+                                                                                         n_steps=2)
+        U = links(g, 6, 41, scale=0.35)
+        c = torch.linspace(0.2, 1.0, 6, dtype=torch.float64)
+        for seed in range(7, 37):
+            (Uf, af, dHf, _), (Us, as_, dHs, _), _ = run_both(blocks, sub, full, term, dm, c, U, seed, beta, tau,
+                                                               n_steps, substeps)
+            self.assertTrue(torch.equal(af, as_))
+            if bool((~af).any()) and bool(af.any()):
+                break
+        self.assertTrue(bool((~af).any()) and bool(af.any()), "no seed with both an accepted and a rejected trajectory")
+        self.assertTrue(torch.equal(Us[~af], U[~af]))
+        self.assertTrue(torch.equal(Uf[~af], U[~af]))
+        self.assertFalse(torch.equal(Us[af], U[af]))
+
     def test_4d(self):
         self._check("4d", B=4, beta=5.6, tau=1.0, n_steps=2)
         self._check("4d_span", B=2, beta=5.6, tau=0.5, n_steps=2, precision="mixed")

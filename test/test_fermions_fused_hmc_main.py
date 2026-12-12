@@ -60,6 +60,15 @@ def _rows(path):
         return list(csv.DictReader(handle))
 
 
+def _paired_rows(test, a, b):
+    """The observables.csv rows of two runs, paired, after asserting the same nonzero row count (a zip
+    alone passes when one run wrote nothing; review 2026-12-12, 06a8)."""
+    ra, rb = _rows(a), _rows(b)
+    test.assertEqual(len(ra), len(rb), f"row counts of {a} and {b}")
+    test.assertGreater(len(ra), 0, f"no rows in {a}")
+    return zip(ra, rb)
+
+
 def _cpu_reason():
     for status in (F.backend_status("cpu"), M.md_backend_status("cpu")):
         if not status[0]:
@@ -124,7 +133,7 @@ class MDKernelsDriverTest(unittest.TestCase):
                 none = self.run_main(base + kernel + ["--md-kernels", "none"], f"none_{kernel[1]}")
                 ckpt = json.loads((none / "checkpoint.json").read_text())
                 self.assertNotIn("md_kernels", ckpt.get("extra", {}))
-                for a, b in zip(_rows(plain), _rows(none)):
+                for a, b in _paired_rows(self, plain, none):
                     self.assertEqual([a[c] for c in DETERMINISTIC], [b[c] for c in DETERMINISTIC])
         argv = COMMON + ["--n-traj", "2", "--kernel", "auto", "--md-kernels", "all"]
         argv.remove("--quiet")
@@ -134,7 +143,7 @@ class MDKernelsDriverTest(unittest.TestCase):
         info = json.loads((out / "run_meta.json").read_text())["run"]["md_kernels"]
         self.assertIsNone(info["target"])
         self.assertIn("no compiled target", log.getvalue())
-        for a, b in zip(_rows(self.tmp / "plain_auto"), _rows(out)):
+        for a, b in _paired_rows(self, self.tmp / "plain_auto", out):
             self.assertEqual([a[c] for c in DETERMINISTIC], [b[c] for c in DETERMINISTIC])
 
     def test_argument_checks(self):
@@ -164,7 +173,7 @@ class MDKernelsDriverTest(unittest.TestCase):
         part = self.tmp / "part"
         MAIN.main(base + ["--n-traj", "2", "--out", str(part)])
         MAIN.main(base + ["--n-traj", "4", "--out", str(part), "--resume"])
-        for a, b in zip(_rows(full), _rows(part)):
+        for a, b in _paired_rows(self, full, part):
             self.assertEqual([a[c] for c in DETERMINISTIC], [b[c] for c in DETERMINISTIC])
         for other in (["--md-kernels", "gauge_force"], []):
             argv = COMMON + ["--kernel", "cpu"] + other + ["--n-traj", "5", "--out", str(part), "--resume"]
@@ -227,7 +236,7 @@ class CudaDriverTest(unittest.TestCase):
                 with self.subTest(md=md):
                     out = Path(tmp) / md
                     MAIN.main(base + ["--md-kernels", md, "--out", str(out)])
-                    for x, y in zip(_rows(ref), _rows(out)):
+                    for x, y in _paired_rows(self, ref, out):
                         self.assertLess(abs(float(x["dH"]) - float(y["dH"])), 1e-9)
                         for col in ("accepted", "solves"):
                             self.assertEqual(x[col], y[col], col)

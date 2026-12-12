@@ -85,8 +85,13 @@ class BlockOnlyUpdateTest(unittest.TestCase):
         self.assertFalse(bool((changed & inactive).any()))
         self.assertTrue(bool(torch.isfinite(dH).all()))
         self.assertLess(dH.abs().max().item(), 1.0)
-        if bool(acc.all()):
-            self.assertTrue(bool(changed[:, bd.active_links.reshape(2, -1)].all()))
+        # per configuration (review 06a9: the old check ran only if every trajectory was accepted):
+        # an accepted one moved every active link, a rejected one no link at all
+        for b in range(acc.shape[0]):
+            if bool(acc[b]):
+                self.assertTrue(bool(changed[b][bd.active_links.reshape(2, -1)].all()), b)
+            else:
+                self.assertFalse(bool(changed[b].any()), b)
 
 
 class MeasurementScriptTest(unittest.TestCase):
