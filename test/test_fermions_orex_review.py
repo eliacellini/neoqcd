@@ -135,7 +135,8 @@ class EvenOddParityTest(unittest.TestCase):
 
     def test_orex(self):
         U0 = O.smooth(3 * 4, 22, scale=0.6)
-        E = O.make_orex(K=[1, 3], n_chains=4, U=U0.clone(), swap_parity="even_odd")
+        E = O.make_orex(K=[1, 3], n_chains=4, U=U0.clone())
+        E.swap_parity = "even_odd"  # make_orex fixes "alternating" in its call; read at every step
         A = O.make_orex(K=[1, 3], n_chains=4, U=U0.clone())
         self.assertEqual([E.n_step_of(s) for s in range(4)], [1, 3, 1, 3])  # the cycle advances every step
         self.assertEqual([A.n_step_of(s) for s in range(4)], [1, 1, 3, 3])
